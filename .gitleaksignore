@@ -1,0 +1,2 @@
+# Fake JWT ({"alg":"HS256"}, sub 1234567890) used to test that secrets are redacted from the guard log.
+tests/test_guard_run.py:jwt:154

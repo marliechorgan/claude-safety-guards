@@ -1,0 +1,57 @@
+[
+  {
+    "name": "gap3 ansi-c tee shell start-up file",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo x | $'tee' ~/.zshrc"
+      }
+    },
+    "expect": "block",
+    "why": "the quoted word is the plain command name"
+  },
+  {
+    "name": "gap3 ansi-c sed -i shell start-up file",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "$'sed' -i 's/a/b/' ~/.zshrc"
+      }
+    },
+    "expect": "block",
+    "why": "the quoted word is the plain command name"
+  },
+  {
+    "name": "gap3 ansi-c cp over a secret file",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "$'cp' notes.txt .env"
+      }
+    },
+    "expect": "block",
+    "why": "the quoted word is the plain command name"
+  },
+  {
+    "name": "gap3 ansi-c cat a project file",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "$'cat' notes.txt"
+      }
+    },
+    "expect": "allow",
+    "why": "a read"
+  },
+  {
+    "name": "gap3 ansi-c tee a project file",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo x | $'tee' out.log"
+      }
+    },
+    "expect": "allow",
+    "why": "an ordinary file"
+  }
+]

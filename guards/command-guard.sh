@@ -105,6 +105,99 @@ def compute(data):
     cfg, expand = load_config(session_cwd)
     unattended = str(cfg.get("unattended", 0)) == "1"
 
+    # ---- what echo and printf print ---------------------------------------------------------
+    def c_unescape(text):
+        # The backslash escapes that printf, echo -e and $'...' decode; an unknown one stays as written.
+        simple = {"a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t",
+                  "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+        def one(m):
+            e = m.group(1)
+            if e[0] in "xu":
+                ch = chr(int(e[1:], 16))
+            elif e[0] in "01234567":
+                ch = chr(int(e, 8) & 0xFF)
+            elif e in simple:
+                ch = simple[e]
+            else:
+                return m.group(0)
+            return ch
+        return re.sub(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{4}|0[0-7]{0,3}|[1-7][0-7]{0,2}|.)", one, text,
+                      flags=re.S)
+
+    def echo_output(name, args):
+        """The text `echo ARGS` or `printf ARGS` writes, or None when it cannot be known (an
+        unsupported printf conversion). Arguments are already dequoted; ~ and $HOME stay as
+        written, since the guard resolves them later. A NUL (printf '%s\\0') stays a NUL."""
+        args = list(args)
+        if name == "echo":
+            newline, escapes = True, False
+            while args and re.fullmatch(r"-[neE]+", args[0]):
+                flag = args.pop(0)
+                newline = newline and "n" not in flag
+                if "e" in flag:
+                    escapes = True
+                if "E" in flag:
+                    escapes = False
+            text = " ".join(args)
+            return (c_unescape(text) if escapes else text) + ("\n" if newline else "")
+        if name != "printf":
+            return None
+        if args and args[0] == "--":
+            args.pop(0)
+        if not args:
+            return None
+        fmt, vals = args[0], args[1:]
+        parts = re.split(r"(%[-+ #0-9.*]*[a-zA-Z%])", fmt)
+        convs = [p for p in parts if p.startswith("%") and p != "%%"]
+        if any(not re.fullmatch(r"%[-0-9.]*[sbdiu]", c) for c in convs):
+            return None
+        out = []
+        while True:
+            for part in parts:
+                if part == "%%":
+                    out.append("%")
+                elif part.startswith("%") and len(part) > 1:
+                    v = vals.pop(0) if vals else ""
+                    out.append(c_unescape(v) if part.endswith("b") else v)
+                else:
+                    out.append(c_unescape(part))
+            if not vals or not convs:
+                break
+        return "".join(out)
+
+    def ansi_plain(text):
+        # $'rm' holds no escape, so it is just rm; $'a b' is the one word 'a b'; $'rm\x20-rf' is
+        # the word 'rm -rf'. Only outside quotes: in "..." or '...' a $' is ordinary text
+        # (grep 'x$' file 'y').
+        out, i, n, single, double = [], 0, len(text), False, False
+        while i < n:
+            c = text[i]
+            if c == "\\" and not single and i + 1 < n:
+                out.append(text[i:i + 2]); i += 2; continue
+            if c == "'" and not double:
+                single = not single
+            elif c == '"' and not single:
+                double = not double
+            elif c == "$" and not single and not double and text.startswith("$'", i) \
+                    and (i == 0 or text[i - 1] != "$"):
+                j = i + 2
+                while j < n and text[j] != "'":
+                    j += 2 if text[j] == "\\" else 1
+                body = text[i + 2:j]
+                if j < n:
+                    if "\\" in body:
+                        body = c_unescape(body)
+                    out.append(body if re.fullmatch(r"[A-Za-z0-9_.=/~+-]+", body)
+                               else "'" + body.replace("'", "'\\''") + "'")
+                else:
+                    out.append(text[i:j + 1])
+                i = j + 1
+                continue
+            out.append(c)
+            i += 1
+        return "".join(out)
+
     # ---- a command name can be spelled at run time ------------------------------------
     # rm${IFS}-rf, $(echo rm), `echo rm` and $'\x72\x6d' all run rm, but a parser that reads
     # the first token literally sees an unknown word. Rewrite the forms that have exactly one
@@ -119,23 +212,30 @@ def compute(data):
             text = re.sub(r"\$\{IFS\}|\$IFS(?![A-Za-z0-9_])", " ", text)
 
             def _echo(m):
-                # $(echo rm), $(printf '\162\155'), $(echo -e '\x72\x6d'): one literal reading.
-                body = m.group(1).strip()
-                e = re.fullmatch(r"(echo|printf)((?:\s+-[neE]+)*)\s+(?:'([^'%]*)'|\"([^\"%$`]*)\""
-                                 r"|([^\s|;&<>$`'\"%\\]+(?:\s+[^\s|;&<>$`'\"%\\-][^\s|;&<>$`'\"%\\]*)*))", body)
-                if not e:
+                # $(echo rm), $(printf '\162\155'), $(echo -e '\x72\x6d'), $(echo ~), $(printf %s "$HOME"):
+                # one literal reading.
+                try:
+                    words = shlex.split(m.group(1))
+                except ValueError:
                     return m.group(0)
-                lit = next(g for g in e.group(3, 4, 5) if g is not None)
-                if e.group(5) is None and "\\" in lit and (e.group(1) == "printf" or "e" in e.group(2)):
-                    try:
-                        lit = lit.encode("utf-8").decode("unicode_escape")
-                    except Exception:
-                        return m.group(0)
-                if not re.fullmatch(r"[\w./ -]+", lit):
+                if words[:1] == ["cat"] and len(words) == 3 and words[1] == "<<<":
+                    lit = words[2] + "\n"             # $(cat <<< 'text')
+                elif words[:1] == ["cat"] and len(words) == 2 and words[1].startswith("<<<"):
+                    lit = words[1][3:] + "\n"
+                elif words and words[0] in ("echo", "printf"):
+                    lit = echo_output(words[0], words[1:])
+                else:
                     return m.group(0)
-                return lit.strip()
-            text = re.sub(r"\$\(([^()$`]*)\)", _echo, text)
-            text = re.sub(r"`([^`$]*)`", _echo, text)
+                if lit is None:
+                    return m.group(0)
+                lit = lit.rstrip("\n").strip()         # a substitution drops trailing newlines
+                if not lit or not re.fullmatch(r"(?:[\w./ ~@:+,=-]|\$HOME(?!\w)|\$\{HOME\})+", lit):
+                    return m.group(0)
+                if m.start() and m.string[m.start() - 1] == "=" and " " in lit:
+                    return "'" + lit + "'"              # x=$(echo a b) is one value, not two words
+                return lit
+            text = re.sub(r"\$\(((?:[^()$`]|\$HOME(?!\w)|\$\{HOME\})*)\)", _echo, text)
+            text = re.sub(r"`((?:[^`$]|\$HOME(?!\w)|\$\{HOME\})*)`", _echo, text)
 
             # $'...' must start a word and hold only escapes and plain word characters, so a
             # regex anchor such as grep 'x$' followed by a quote is never mistaken for one.
@@ -150,6 +250,7 @@ def compute(data):
                 except Exception:
                     return m.group(0)
             text = re.sub(r"(?<![\w!-])\$'([^']*)'", _ansi, text)
+            text = ansi_plain(text)
         return text
 
     command = spell_out_literals(command)
@@ -160,7 +261,7 @@ def compute(data):
                           "timeout": ("-s", "--signal", "-k", "--kill-after"),
                           "stdbuf": ("-i", "-o", "-e"), "nice": ("-n", "--adjustment"),
                           "ionice": ("-c", "-n", "-p")}
-    NESTED_SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "ash", "fish"}
+    NESTED_SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "ash", "fish", "csh", "tcsh", "$shell", "${shell}"}
     # Words that only ever precede a command; peeled like a wrapper.
     SHELL_GRAMMAR = {"!", "{", "then", "do", "else", "elif", "if", "while", "until"}
     # Paths that must never be the target of a delete, move or recursive mode change.
@@ -177,9 +278,16 @@ def compute(data):
     EXEC_MARKERS = [
         "os.system(", "os.popen(", "subprocess.call(", "subprocess.run(", "subprocess.popen(",
         "subprocess.check_call(", "subprocess.check_output(", "commands.getoutput(",
-        "commands.getstatusoutput(", ".exec(", ".execsync(", ".spawn(", ".spawnsync(",
+        "commands.getstatusoutput(", "subprocess.getoutput(", "subprocess.getstatusoutput(", ".exec(", ".execsync(", ".spawn(", ".spawnsync(",
         ".execfile(", ".execfilesync(", "system(", "shell_exec(", "passthru(", "proc_open(",
         "popen(", "doshellscript(",
+        # bare calls (destructured imports, perl and ruby builtins) and Open3
+        "exec(", "execsync(", "execfile(", "execfilesync(", "spawn(", "spawnsync(",
+        "capture2(", "capture2e(", "capture3(", "popen2(", "popen2e(", "popen3(",
+        "os.execv(", "os.execvp(", "os.execl(", "os.execlp(", "os.execve(", "os.execvpe(", "os.execle(",
+        "os.execlpe(", "os.spawnl(", "os.spawnle(", "os.spawnlp(", "os.spawnlpe(", "os.spawnv(",
+        "os.spawnve(", "os.spawnvp(", "os.spawnvpe(", "os.posix_spawn(", "os.posix_spawnp(",
+        "create_subprocess_shell(", "create_subprocess_exec(",
     ]
     # Calls that delete a path directly from python, node, ruby, perl or php.
     LIB_DELETE_MARKERS = [
@@ -189,6 +297,8 @@ def compute(data):
         "fileutils.rm_rf(", "fileutils.rm_r(", "fileutils.rm_f(", "fileutils.rm(",
         "rmtree(", "remove_tree(",
         ".rm_rf(", ".rm_r(", "file.delete(", "dir.delete(",
+        ".rm(", "rmdir(", "remove_entry(", "remove_entry_secure(", "remove_dir(",
+        "rimraf(", "rimraf.sync(", ".removesync(", ".emptydirsync(", "del.sync(",
     ]
     LIB_MOVE_MARKERS = ("os.rename(", "os.renames(", "os.replace(", "shutil.move(")
     # Trees that a package manager or tool rebuilds: deletable wherever they live.
@@ -286,10 +396,12 @@ def compute(data):
         # Honours single and double quotes and backslash escapes. None when unbalanced.
         tokens, current = [], []
         single = double = escaped = started = False
-        for ch in segment:
+        for pos, ch in enumerate(segment):
             if escaped:
                 current.append(ch); escaped = False; started = True; continue
-            if ch == "\\" and not single:
+            if ch == "\\" and double and segment[pos + 1:pos + 2] not in ("$", "`", '"', "\\", "\n"):
+                current.append(ch); started = True      # "\x20" keeps its backslash
+            elif ch == "\\" and not single:
                 escaped = True; started = True
             elif ch == "'" and not double:
                 single = not single; started = True
@@ -330,6 +442,9 @@ def compute(data):
                 paren = max(0, paren - 1); current.append(ch)
             elif single or double or backtick or paren > 0:
                 current.append(ch)
+            elif ch == "\n" and segments and segments[-1][1] in ("|", "&&", "||") \
+                    and not "".join(current).strip():
+                pass                        # a line ending in | or && continues on the next line
             elif ch in ("\n", ";"):
                 segments.append(("".join(current), ch)); current = []
             elif ch == "&" and ((current and current[-1] in "<>") or
@@ -444,6 +559,46 @@ def compute(data):
                        "login", "remove-timestamp", "reset-timestamp", "list", "non-interactive",
                        "preserve-groups", "stdin", "shell", "version", "validate")
 
+    XARGS_INPUT = "$XARGS_INPUT"        # stands for the text xargs reads: unknown until run time
+
+    def xargs_parse(tokens):
+        """Read xargs's options (GNU and BSD) off the front of tokens. Returns (placeholder or
+        None, the command and its arguments, whether items are NUL-separated). -I R / -IR / -J R / -i[R] / --replace[=R] name the
+        placeholder; the letters that take a value use the rest of their word, or the next word."""
+        tokens, repl, null = list(tokens), None, False
+        while tokens and tokens[0].startswith("-") and tokens[0] != "-":
+            opt = tokens.pop(0)
+            if opt == "--":
+                break
+            if opt.startswith("--"):
+                name, eq, val = opt[2:].partition("=")
+                if name and "null".startswith(name):
+                    null = True
+                if len(name) >= 3 and "replace".startswith(name):
+                    repl = val or "{}"
+                elif not eq and name and any(l.startswith(name) for l in (
+                        "arg-file", "delimiter", "max-args", "max-chars", "max-lines", "max-procs",
+                        "process-slot-var")) and tokens:
+                    tokens.pop(0)
+                continue
+            for k, ch in enumerate(opt[1:]):
+                rest = opt[k + 2:]
+                if ch == "0":
+                    null = True
+                if ch in "IJ":
+                    repl = rest or (tokens.pop(0) if tokens else None)
+                    break
+                if ch == "i":
+                    repl = rest or "{}"
+                    break
+                if ch in "aEdLnPsRS":
+                    if not rest and tokens:
+                        tokens.pop(0)
+                    break
+                if ch in "le":
+                    break
+        return repl, tokens, null
+
     def strip_wrappers(tokens):
         tokens = list(tokens)
         while tokens:
@@ -498,10 +653,14 @@ def compute(data):
                     if cut == len(opt) - 2 and tokens:
                         tokens.pop(0)
             elif base == "xargs":
-                while tokens and tokens[0].startswith("-"):
-                    opt = tokens.pop(0)
-                    if opt in ("-I", "-n", "-P", "-d", "-E", "-L", "-s") and tokens:
-                        tokens.pop(0)
+                # What xargs reads from stdin is unknown here: it takes the place of the
+                # placeholder (-I{}, -i, --replace, -J %), or follows the command. The caller of
+                # xargs_fed() judges the case where the producer is an echo or printf.
+                repl, tokens, _null = xargs_parse(tokens)
+                if repl:
+                    tokens = [t.replace(repl, XARGS_INPUT) for t in tokens]
+                elif tokens:
+                    tokens.append(XARGS_INPUT)
             else:
                 takes = WRAPPER_VALUE_OPTS.get(base, ())
                 while tokens and (tokens[0].startswith("-") or is_assignment(tokens[0])
@@ -1371,9 +1530,23 @@ def compute(data):
             return False
         base, args = base_name(tokens[0]), tokens[1:]
         if base in NESTED_SHELLS:
+            args = strip_redirections(args)             # sh 2>&1, bash < file
             if nested_shell_script(args) is not None:
                 return False
-            return "-s" in args or not any(not a.startswith("-") for a in args)
+            if any(re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", a) for a in args):
+                return False                    # sh -n only checks the syntax
+            if "-s" in args:
+                return True
+            skip, positional = False, []
+            for a in args:
+                if skip:
+                    skip = False                # -o pipefail, +o errexit: the option's value
+                elif re.fullmatch(r"[-+][A-Za-z]*[oO]", a) or a in ("--rcfile", "--init-file"):
+                    skip = True
+                elif a == "-" or not a.startswith(("-", "+")):
+                    positional.append(a)
+            # no file to run, or the file is stdin itself (bash /dev/stdin)
+            return all(x in ("-", "/dev/stdin", "/dev/fd/0") for x in positional)
         if base.startswith(STDIN_INTERPRETERS):
             for i, a in enumerate(args):
                 if a in ("-c", "-e", "-E", "-m", "-r"):
@@ -1387,7 +1560,30 @@ def compute(data):
             return True
         return False
 
+    def here_string(tokens):
+        # The word after <<< (or glued to it), else None.
+        for i, t in enumerate(tokens):
+            if t == "<<<":
+                return tokens[i + 1] if i + 1 < len(tokens) else None
+            if t.startswith("<<<"):
+                return t[3:]
+        return None
+
+    def stage_text(tokens):
+        # The text a pipeline stage writes when that is known from its words alone: echo, printf,
+        # and cat <<< 'text'.
+        if not tokens:
+            return None
+        name = base_name(tokens[0])
+        if name in ("echo", "printf"):
+            return echo_output(name, strip_redirections(tokens[1:]))
+        if name == "cat":
+            hs = here_string(tokens[1:])
+            return None if hs is None else hs + "\n"
+        return None
+
     def pipe_into_program(text, depth):
+        # A download or decoded text piped into an interpreter.
         stages = []
         for seg, conn in split_with_connectors(text):
             stages.append(seg)
@@ -1401,17 +1597,95 @@ def compute(data):
                     utoks = strip_wrappers(tokenize(up.strip()) or [])
                     if not utoks:
                         continue
-                    ub, ua = base_name(utoks[0]), utoks[1:]
+                    ub = base_name(utoks[0])
                     if ub in FETCHERS:
                         return ("CRADLE", "a download piped into an interpreter")
                     if decoder_stage(utoks):
                         return ("CRADLE", "decoded or obfuscated text piped into an interpreter")
-                    if ub in ("echo", "printf") and base_name(strip_wrappers(toks)[0]) in NESTED_SHELLS:
-                        r = scan(" ".join(a for a in ua if a not in ("-n", "-e", "-E")), depth + 1)
-                        if r:
-                            return r
             stages = []
         return None
+
+    def unwrap_group(text):
+        # { a; b; } and ( a; b ) as the commands inside.
+        t = text.strip()
+        while True:
+            if t.startswith("(") and t.endswith(")") and not t.startswith("(("):
+                t = t[1:-1].strip()
+            elif t.startswith("{") and t.rstrip("; \t").endswith("}"):
+                t = t.rstrip("; \t")[1:-1].strip()
+            else:
+                return t
+
+    def produced_texts(stages, k):
+        # What reaches stage k on stdin, when the nearest stage that writes it is an echo, a
+        # printf or cat <<< (possibly several, inside { ...; }). tee and a bare cat pass their
+        # input through; any other stage (sed, tr, grep) changes it, so nothing is known.
+        for j in range(k - 1, -1, -1):
+            found = [t for t in (stage_text(strip_wrappers(tokenize(seg.strip()) or []))
+                                 for seg in split_segments(unwrap_group(stages[j]))) if t is not None]
+            if found:
+                return found
+            toks = strip_wrappers(tokenize(unwrap_group(stages[j]).strip()) or [])
+            if not toks or base_name(toks[0]) not in ("tee", "cat"):
+                return []
+            if base_name(toks[0]) == "cat" and operands(strip_redirections(toks[1:])) not in ([], ["-"]):
+                return []
+        return []
+
+    def pipeline_checks(stages, depth):
+        """Judge a pipeline whose producer's text is known from its words (echo, printf,
+        cat <<<), at the point in the command where it runs (so a cd before it counts):
+          - text handed to a shell on stdin is a command line to judge, and text handed to
+            python, perl, ruby, node or php is a program to read like a one-liner;
+          - echo/printf feeding xargs: judge the command xargs runs with each item in place of
+            the placeholder (or after the command when there is none). Any other producer leaves
+            the item unknown (strip_wrappers puts $XARGS_INPUT there).
+        Returns (verdict or None, indexes of stages the ordinary pass should skip)."""
+        dropped = set()
+        for k in range(1, len(stages)):
+            toks = tokenize(stages[k].strip())
+            if not toks:
+                continue
+            stripped = strip_wrappers(toks)
+            if stripped and stdin_is_program(stripped):
+                for produced in produced_texts(stages, k):
+                    produced = produced.replace("\0", "\n")
+                    if base_name(stripped[0]) in NESTED_SHELLS:
+                        r = scan(produced, depth + 1)
+                    else:
+                        r = interpreter_text_effects(produced, depth, executed=True)
+                    if r:
+                        return r, dropped
+            at = next((j for j, t in enumerate(toks[:12]) if base_name(t) == "xargs"), None)
+            if at is None or strip_wrappers(toks[:at]):
+                continue
+            texts = produced_texts(stages, k)
+            repl, cmd, null = xargs_parse(toks[at + 1:])
+            if not texts or not cmd:
+                continue
+            runs = []
+            for produced in texts:
+                if repl:
+                    raw = re.split(r"\0", produced) if null else produced.split("\n")
+                    items = [x.strip("\n") if null else x.strip() for x in raw]
+                    runs += [[t.replace(repl, item) for t in cmd] for item in items if item]
+                elif null:
+                    items = [x for x in re.split(r"\0", produced) if x.strip("\n")]
+                    runs += [cmd + [x.strip("\n") for x in items]] if items else []
+                else:
+                    try:
+                        items = shlex.split(produced.replace("\0", "\n"))
+                    except ValueError:
+                        items = produced.split()
+                    runs += [cmd + items] if items else []
+            if not runs:
+                continue
+            dropped.add(k)
+            for words in runs[:16]:
+                r = scan(" ".join(shlex.quote(w) for w in words), depth + 1)
+                if r:
+                    return r, dropped
+        return None, dropped
 
     def substituted_fetch_executed(tokens):
         # bash <(curl ...), source <(curl ...), sh -c "$(curl ...)", eval "$(wget ...)".
@@ -1571,23 +1845,28 @@ def compute(data):
 
             def acts(b):
                 flat = "".join(b.split()).lower()
-                return any(mk in flat for mk in EXEC_MARKERS + LIB_DELETE_MARKERS)
+                return any(mk in flat for mk in EXEC_MARKERS + LIB_DELETE_MARKERS) \
+                    or "`" in b or "qx" in flat or "%x" in flat
 
             # Without a closing delimiter this was not a heredoc (arithmetic <<, a quoted
             # string): keep every line so nothing after it is hidden.
             if not terminated or shell_body:
                 out.extend(body)
             elif executed:
-                out.extend([b for b in body if acts(b)])
+                flat = "".join("\n".join(body).split()).lower()
+                if any(acts(b) for b in body) or any(mk in flat for mk in sum(alias_markers("\n".join(body)), [])):
+                    out.extend(body)    # a call can span lines: keep the whole program
             if terminated:
                 out.append(lines[i]); i += 1
         return "\n".join(out)
+
+    QUOTE_LIKE = re.compile(r"(qq|qw|q|%[qQwW])\s*([({\[<|!/])")
 
     def collect_string_literals(arg):
         literals, i = [], 0
         while i < len(arg):
             ch = arg[i]
-            if ch in ("'", '"'):
+            if ch in ("'", '"', "`"):
                 quote, value, cur, esc = ch, [], i + 1, False
                 while cur < len(arg):
                     inner = arg[cur]
@@ -1601,43 +1880,290 @@ def compute(data):
                         value.append(inner)
                     cur += 1
                 literals.append("".join(value)); i = cur + 1; continue
+            # q(...), qq(...), qw(...), %q(...), %Q(...), %w(...), %W[...] (perl, ruby)
+            m = QUOTE_LIKE.match(arg, i) if ch in "qQ%" and (i == 0 or not (arg[i - 1].isalnum() or arg[i - 1] in "_$@.")) else None
+            if m:
+                close = {"(": ")", "{": "}", "[": "]", "<": ">"}.get(m.group(2), m.group(2))
+                end = arg.find(close, m.end())
+                if end > 0:
+                    body = arg[m.end():end]
+                    literals.extend(body.split() if m.group(1).lower().endswith("w") else [body])
+                    i = end + 1
+                    continue
             i += 1
         return literals
 
-    def library_shell_commands(text):
+    # ---- one-liners in other languages -------------------------------------------------------
+    # python -c, perl -e, ruby -e, node -e and php -r can run a shell command or delete a tree
+    # without any shell word showing. The script text is read the way a person would: the home
+    # folder as each language spells it becomes ~, string pieces joined with + . / or join()
+    # become one literal, and the shell command inside a call that runs one is judged by the
+    # same rules as a plain command.
+    #
+    # Home spellings turned into ~: $ENV{HOME} (perl); ENV['HOME'], ENV.fetch('HOME'), Dir.home
+    # (ruby); os.environ['HOME'], os.environ.get('HOME'), os.getenv('HOME'), Path.home() (python);
+    # process.env.HOME, process.env['HOME'], os.homedir() (node); getenv('HOME'), $_SERVER['HOME']
+    # (php); also inside "...", f"{...}", "#{...}" and `${...}` strings. Not followed: a home folder
+    # read from the password file ((getpwuid($<))[7], pwd.getpwuid), from a variable set earlier
+    # in the script, or from another file.
+    # Joins folded: 'a' + 'b', 'a' . 'b', 'a' / 'b' (pathlib), and join(...)/joinpath(...) of
+    # literals. A path held in a variable is judged only when the variable's literal value
+    # appears in the script. Not followed: a command or path built at run time from non-literal pieces.
+    HOME_EXPR = re.compile("|".join([
+        r"\$ENV\s*\{\s*['\"]?HOME['\"]?\s*\}",
+        r"\bENV\s*(?:\[\s*['\"]HOME['\"]\s*\]|\.fetch\(\s*['\"]HOME['\"][^)]*\))",
+        r"\bos\.environ\s*\[\s*['\"]HOME['\"]\s*\]",
+        r"\bos\.environ\.get\(\s*['\"]HOME['\"][^)]*\)",
+        r"\b(?:os\.)?getenv\(\s*['\"]HOME['\"][^)]*\)",
+        r"\bprocess\.env(?:\.HOME\b|\s*\[\s*['\"]HOME['\"]\s*\])",
+        r"(?:\brequire\(\s*['\"](?:node:)?os['\"]\s*\)\s*\.\s*|\bos\.)?\bhomedir\(\s*\)",
+        r"\bDir\.home(?:\(\s*\))?(?!\w)",
+        r"\b(?:pathlib\.)?Path\.home\(\s*\)",
+        r"\$_SERVER\s*\[\s*['\"]HOME['\"]\s*\]",
+    ]))
+    LIT = r"""(?:'[^'\\\n]*'|"[^"\\\n]*"|`[^`\\\n$]*`)"""
+    LIT_CONCAT = re.compile(r"""(['"`])([^'"`\\\n]*)\1\s*([+./])\s*(['"`])([^'"`\\\n]*)\4""")
+    LIT_JOIN = re.compile(r"(?:\b\w+\.)*(?:join|joinpath|resolve|normalize)\(\s*(%s(?:\s*,\s*%s)*)\s*\)" % (LIT, LIT))
+    LIT_METHOD_JOIN = re.compile(r"""(['"`])((?:~|/|\.)[^'"`\\\n]*)\1\s*\.\s*(?:joinpath|join)\(\s*(%s(?:\s*,\s*%s)*)\s*\)""" % (LIT, LIT))
+    LIT_WRAPPED = re.compile(r"\b(?:os\.path\.(?:expanduser|abspath|realpath)|expanduser|File\.(?:expand_path|realpath)"
+                             r"|Pathname\.new|PurePath|Path|str|String|path\.(?:resolve|normalize)|realpath)"
+                             r"\(\s*(%s)\s*\)" % LIT)
+
+    def string_mask(s):
+        # True for each character that sits inside a quoted string.
+        mask, q, i = [False] * len(s), None, 0
+        while i < len(s):
+            c = s[i]
+            if q:
+                mask[i] = True
+                if c == "\\":
+                    if i + 1 < len(s):
+                        mask[i + 1] = True
+                    i += 2
+                    continue
+                if c == q:
+                    q = None
+            elif c in "'\"`":
+                q = c
+            i += 1
+        return mask
+
+    # system "cmd", exec 'cmd', FileUtils.rm_rf '~', rmtree "~/x": ruby and perl call without parentheses
+    NOPAREN_CALL = re.compile(
+        r"\b(rm_rf|rm_r|rm_f|remove_entry_secure|remove_entry|remove_dir|rmtree|remove_tree|unlink|"
+        r"system|exec|spawn|shell_exec|passthru|popen)[ \t]+"
+        r"(?=['\"`]|\$\w|glob\b|(?:qq?|qw)\s*[({\[<|!/]|%[qQwW][({\[<|!/]|[A-Za-z_]\w*[ \t]*(?:[;\n)}]|$))")
+
+    def wrap_noparen(s):
+        # Put the parentheses back: name ARGS; becomes name(ARGS);
+        mask = string_mask(s)
+        out, last, pos = [], 0, 0
+        while True:
+            m = NOPAREN_CALL.search(s, pos)
+            if not m:
+                break
+            if mask[m.start()]:
+                pos = m.start() + 1
+                continue
+            end, depth = m.end(), 0
+            while end < len(s):
+                c = s[end]
+                if not mask[end]:
+                    if c in ";\n":
+                        break
+                    if c in "([{":
+                        depth += 1
+                    elif c in ")]}":
+                        if depth == 0:
+                            break
+                        depth -= 1
+                end += 1
+            out.append(s[last:m.start()])
+            out.append(m.group(1) + "(" + s[m.end():end].rstrip() + ")")
+            last, pos = end, end
+        out.append(s[last:])
+        return "".join(out)
+
+    def sub_outside(rx, fn, s):
+        # rx.sub(fn, s), except that a match must start outside a string literal (an opening
+        # quote counts as outside), so a closing quote is never read as an opening one.
+        mask = string_mask(s)
+        out, last, pos = [], 0, 0
+        while True:
+            m = rx.search(s, pos)
+            if not m:
+                break
+            if mask[m.start()]:
+                pos = m.start() + 1
+                continue
+            out.append(s[last:m.start()])
+            out.append(fn(m))
+            last, pos = m.end(), max(m.end(), m.start() + 1)
+        out.append(s[last:])
+        return "".join(out)
+
+    def join_literals(lit_run):
+        parts = [x[1:-1] for x in re.findall(LIT, lit_run)]
+        return "/".join(p.strip("/") if i else p.rstrip("/") for i, p in enumerate(parts)) \
+            if len(parts) > 1 else (parts[0] if parts else "")
+
+    def fold_script(s, home=True):
+        # See the note above. Returns text with the same quotes, so it can go through the
+        # same literal readers as the raw command. home=False leaves the home spellings alone.
+        if not s or len(s) > 20000:
+            return s
+        mask = string_mask(s)
+        out, last = [], 0
+        for m in (HOME_EXPR.finditer(s) if home else ()):
+            a, b = m.span()
+            if mask[a]:
+                if a >= 1 and s[a - 1] == "{" and s[b:b + 1] == "}":
+                    a -= 1
+                    b += 1
+                    if a >= 1 and s[a - 1] in "$#":
+                        a -= 1
+                rep = "~"
+            else:
+                rep = "'~'"
+            if a < last:
+                continue
+            out.append(s[last:a])
+            out.append(rep)
+            last = b
+        out.append(s[last:])
+        s = "".join(out)
+        s = re.sub(r"__import__\(\s*(['\"])([\w.]+)\1\s*\)", r"\2", s)
+        s = re.sub(r"\brequire\(\s*['\"](rimraf|del)['\"]\s*\)", r"\1", s)
+        s = wrap_noparen(s)
+        for _ in range(8):
+            prev = s
+            s = sub_outside(LIT_WRAPPED, lambda m: m.group(1), s)
+            s = sub_outside(LIT_METHOD_JOIN, lambda m: "'" + join_literals("'%s' , %s" % (m.group(2), m.group(3))) + "'", s)
+            s = sub_outside(LIT_JOIN, lambda m: "'" + join_literals(m.group(1)) + "'", s)
+            s = sub_outside(LIT_CONCAT, lambda m: m.group(1) + m.group(2) + (
+                ("" if m.group(2).endswith("/") or m.group(5).startswith("/") else "/")
+                if m.group(3) == "/" else "") + m.group(5) + m.group(1), s)
+            if s == prev:
+                break
+        return s
+
+    def marker_calls(text, markers):
+        # (marker, text between the call's parentheses, where the marker starts) for each call of a
+        # marker. Whitespace is ignored when finding the marker, so os . system ( is found too.
         stripped, index_map = [], []
         for idx, ch in enumerate(text):
             if not ch.isspace():
                 stripped.append(ch.lower()); index_map.append(idx)
         stripped = "".join(stripped)
-        out = []
-        for marker in EXEC_MARKERS:
+        for marker in markers:
             frm = 0
             while True:
                 found = stripped.find(marker, frm)
                 if found < 0:
                     break
                 frm = found + 1
+                before = text[index_map[found] - 1] if index_map[found] else " "
+                if marker[0].isalnum() and (before.isalnum() or before == "_"):
+                    continue            # system( inside my_system(
                 arg = extract_paren_arg(text, index_map[found + len(marker) - 1])
-                if arg is None:
-                    continue
-                lits = collect_string_literals(arg)
-                if lits:
-                    out.append(" ".join(lits))
-                    out.append("".join(lits))
+                if arg is not None:
+                    yield marker, arg, index_map[found]
+
+    def first_argument(arg):
+        # The text of a call's arguments up to the first comma that is not inside quotes or brackets.
+        mask, depth = string_mask(arg), 0
+        for i, c in enumerate(arg):
+            if mask[i]:
+                continue
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth -= 1
+            elif c == "," and depth == 0:
+                return arg[:i]
+        return arg
+
+    def held_literals(text, arg):
+        # A call whose first argument is one variable (os.system(c), subprocess.run(args, shell=True),
+        # system $c) stands for the literal value the script gave it, if it gave one.
+        name = first_argument(arg).strip()
+        if not re.fullmatch(r"[$@]?\w+", name):
+            return arg
+        values = re.findall(r"(?<![\w$@])%s\s*=\s*(%s(?:\s*[+.]\s*%s)*|\[[^\]]*\]|\([^)]*\))"
+                            % (re.escape(name), LIT, LIT), text)
+        return " ".join(values) if values else arg
+
+    def library_shell_commands(text):
+        # The shell command each exec-style call in a script would run. Three readings of the
+        # string literals in the call: separated by spaces (os.system('rm ' ...), 'rm', '-rf', x),
+        # joined ('rm -r' + 'f ~'), and as an argument list (spawn('sh', ['-c', 'a b'])).
+        text = fold_script(text)
+        out = []
+
+        def add(lits):
+            if lits:
+                out.append(" ".join(lits))
+                out.append("".join(lits))
+                if len(lits) > 1:
+                    out.append(" ".join(shlex.quote(x) for x in lits))
+        extra_exec, _ = alias_markers(text)
+        for _marker, arg, _at in marker_calls(text, EXEC_MARKERS + extra_exec):
+            add(collect_string_literals(held_literals(text, arg)))
+        # qx(...) and %x(...) with any of ( { [ < or a repeated symbol as the delimiter
+        for m in re.finditer(r"(?:\bqx|%x)\s*([({\[<|!/])", text):
+            close = {"(": ")", "{": "}", "[": "]", "<": ">"}.get(m.group(1), m.group(1))
+            end = text.find(close, m.end())
+            if end > 0:
+                out.append(text[m.end():end])
         return out
 
-    def library_delete_reason(text):
+    # A path literal: absolute, ~ or $HOME-led; and, in a program that is really being run, a relative one
+    # (./x, ../x, ..) too.
+    PATH_ABS = re.compile(r"""['"`]((?:~|/|\$\{?HOME\}?(?=/|['"`]))[A-Za-z0-9_./*?\-]*)\\?['"`]""")
+    PATH_REL = re.compile(r"""['"`](\.\.?(?=/|['"`])[A-Za-z0-9_./*?\-]*)\\?['"`]""")
+    FIRST_LITERAL = re.compile(r"\s*(?:'([^'\\\n]*)'|\"([^\"\\\n]*)\"|`([^`\\\n$]*)`)\s*(?:,|$)")
+
+    def first_literal(arg):
+        # The whole first argument of a call when it is one string literal (rmtree('build', ...)),
+        # else None: 'getcwd() + "/build"' has a piece of a path, not a path.
+        m = FIRST_LITERAL.match(first_argument(arg) + ",")
+        return next((g for g in m.groups() if g is not None), None) if m else None
+
+    def library_delete_reason(text, executed=False):
         # Quoting nests arbitrarily in python -c "...", so take quoted path literals straight
-        # from the text. Only a literal that could be handed to the call counts.
-        condensed = "".join(text.split()).lower()
-        deletes = any(m in condensed for m in LIB_DELETE_MARKERS)
+        # from the text. Only a literal that could be handed to the call counts. A literal that
+        # is the home folder written the way a language spells it counts only inside the
+        # arguments of a delete or move call, so a script that deletes build/ and prints
+        # $ENV{HOME} is not read as deleting the home folder.
+        # executed: the text is a program that is really being run (python -c, a program on
+        # stdin), not text that merely mentions a call (grep 'rmtree(..)' src). Only then are
+        # relative paths and the allowed roots judged.
+        with_home, plain = fold_script(text), fold_script(text, home=False)
+        extra_exec, extra_delete = alias_markers(with_home)
+        condensed = "".join(with_home.split()).lower()
+        calls = list(marker_calls(with_home, LIB_DELETE_MARKERS + extra_delete))
+        deletes = bool(calls) or any(m in condensed for m in LIB_DELETE_MARKERS)
         moves = any(m in condensed for m in LIB_MOVE_MARKERS)
         if not (deletes or moves):
             return None
-        cands = re.findall(r"""['"]((?:~|/|\$HOME/|\$\{HOME\}/)[A-Za-z0-9_./\-]*)\\?['"]""", text)
-        recursive = moves or any(m in condensed for m in ("rmtree(", "rm_rf(", "rm_r(", "rmsync(", "removedirs("))
-        for c in cands:
+        mask = string_mask(plain)
+        cands = [m.group(1) for m in PATH_ABS.finditer(plain) if not mask[m.start()]]
+        for marker, arg, at in calls + list(marker_calls(with_home, list(LIB_MOVE_MARKERS))):
+            if executed and marker.startswith(".") and not arg.strip():
+                # (Path.home() / '.ssh').unlink(): the path is what the method is called on
+                arg = with_home[max(with_home.rfind(";", 0, at), with_home.rfind("\n", 0, at)) + 1:at]
+            held = held_literals(with_home, arg)
+            held_mask = string_mask(held)
+            cands += [m.group(1) for m in PATH_ABS.finditer(held) if not held_mask[m.start()]]
+            if executed:
+                cands += [m.group(1) for m in PATH_REL.finditer(held) if not held_mask[m.start()]]
+                first = first_literal(held)
+                if first:
+                    cands.append(first)
+        recursive = moves or "recursive" in condensed or any(
+            m in condensed for m in ("rmtree(", "rm_rf(", "rm_r(", "rmsync(", "removedirs(", "remove_tree(",
+                                     "remove_entry", "remove_dir(", "rimraf"))
+        for c in dict.fromkeys(cands):
             r = resolve(c)
             if not r:
                 continue
@@ -1649,6 +2175,131 @@ def compute(data):
             if p:
                 return ("PROTECTED", "a library %s call on a protected path (%s)"
                         % ("move" if moves and not deletes else "delete", p))
+        if not executed:
+            return None
+        # A recursive delete call whose whole first argument is one literal path that leaves the
+        # allowed roots (the call's own argument, so an unrelated path elsewhere in the script, or
+        # a piece of a path built from non-literals, does not count).
+        for marker, arg, _at in calls:
+            if not (any(k in marker for k in ("rmtree", "rm_rf", "rm_r(", "remove_tree", "remove_entry",
+                                              "removedirs", "rmsync", "remove_dir", "rimraf"))
+                    or "recursive" in arg.lower()):
+                continue
+            c = first_literal(held_literals(with_home, arg))
+            r = resolve(c) if c else None
+            if r and (session_folder_itself([c]) or not (inside_allowed_real(r, c) or reproducible(r))):
+                return (SOFT, "a library recursive delete outside the allowed roots (%s)" % c)
+        return None
+
+    # What a script imports under another name: from os import system as s; import subprocess
+    # as sp; const {execSync: run} = require('child_process'); import {rmSync} from 'fs'.
+    ALIAS_EXEC = {"os": ("system", "popen"),
+                  "subprocess": ("run", "call", "popen", "check_call", "check_output", "getoutput",
+                                 "getstatusoutput"),
+                  "commands": ("getoutput", "getstatusoutput"),
+                  "child_process": ("exec", "execsync", "execfile", "execfilesync", "spawn", "spawnsync")}
+    ALIAS_DELETE = {"shutil": ("rmtree",), "os": ("remove", "unlink", "removedirs", "rmdir"),
+                    "fs": ("rm", "rmsync", "rmdir", "rmdirsync", "unlink", "unlinksync"),
+                    "fs/promises": ("rm", "rmdir", "unlink"),
+                    "fs-extra": ("remove", "removesync", "emptydir", "emptydirsync"),
+                    "rimraf": ("", "sync", "rimrafsync"), "del": ("", "sync"),
+                    "fileutils": ("rm_rf", "rm_r", "rm_f", "rm", "remove_entry", "remove_entry_secure", "remove_dir")}
+
+    def alias_markers(text):
+        # (exec markers, delete markers) for the names the script imported, as marker_calls reads them.
+        ex, de = [], []
+
+        def one(mod, name, alias):
+            mod, n = mod.lower().replace("node:", ""), name.lower()
+            if n in ALIAS_EXEC.get(mod, ()):
+                ex.append(alias.lower() + "(")
+            if n in ALIAS_DELETE.get(mod, ()):
+                de.append(alias.lower() + "(")
+
+        def whole(mod, alias):
+            mod = mod.lower().replace("node:", "")
+            ex.extend(alias.lower() + "." + n + "(" for n in ALIAS_EXEC.get(mod, ()))
+            de.extend(alias.lower() + ("." + n if n else "") + "(" for n in ALIAS_DELETE.get(mod, ()))
+        for m in re.finditer(r"\bfrom\s+([\w.]+)\s+import\s+\(?([^\n);]*)", text):
+            for part in m.group(2).split(","):
+                w = part.split()
+                if w == ["*"]:                  # from subprocess import *
+                    mod = m.group(1).lower()
+                    ex.extend(n + "(" for n in ALIAS_EXEC.get(mod, ()))
+                    de.extend(n + "(" for n in ALIAS_DELETE.get(mod, ()))
+                elif w:
+                    one(m.group(1), w[0], w[2] if len(w) >= 3 and w[1] == "as" else w[0])
+        for m in re.finditer(r"\bimport\s+([\w.]+)\s+as\s+(\w+)", text):
+            whole(m.group(1), m.group(2))
+        for m in re.finditer(r"\{([^{}]*)\}\s*=\s*require\(\s*['\"]([\w:/.-]+)['\"]\s*\)", text):
+            for part in m.group(1).split(","):
+                w = [x.strip() for x in part.split(":")]
+                if w and w[0]:
+                    one(m.group(2), w[0], w[-1])
+        for m in re.finditer(r"\bimport\s*\{([^{}]*)\}\s*from\s*['\"]([\w:/.-]+)['\"]", text):
+            for part in m.group(1).split(","):
+                w = part.split()
+                if w:
+                    one(m.group(2), w[0], w[2] if len(w) >= 3 and w[1] == "as" else w[0])
+        for m in re.finditer(r"\b(\w+)\s*=\s*require\(\s*['\"]([\w:/.-]+)['\"]\s*\)", text):
+            whole(m.group(2), m.group(1))
+        for m in re.finditer(r"\bimport\s+(?:\*\s+as\s+)?(\w+)\s+from\s*['\"]([\w:/.-]+)['\"]", text):
+            whole(m.group(2), m.group(1))
+        return ex, de
+
+    # python, perl, ruby, node and php take their program on the command line
+    INTERPRETER_PREFIXES = ("python", "perl", "ruby", "node", "php")
+
+    def interpreter_scripts(base, args):
+        # The program text of python -c, perl -e/-E, ruby -e, node -e/-p/--eval, php -r.
+        script_flags = "c" if base.startswith("python") else "eE" if base.startswith("perl") else \
+            "e" if base.startswith("ruby") else "ep" if base.startswith("node") else "r"
+        glued = "MmIiFxdD" if base.startswith("perl") else "rIC" if base.startswith("ruby") else \
+            "mWX" if base.startswith("python") else "r" if base.startswith("node") else ""
+        scripts, i = [], 0
+        while i < len(args):
+            a = args[i]
+            i += 1
+            if a.startswith("--"):
+                name, eq, val = a[2:].partition("=")
+                if name in ("eval", "print", "command") and base.startswith(("node", "python")) or \
+                        name == "eval" and base.startswith("ruby"):
+                    scripts.append(val if eq else (args[i] if i < len(args) else ""))
+                    i += 0 if eq else 1
+                continue
+            if not (a.startswith("-") and len(a) > 1):
+                break           # the program is a file; later -c or -e belong to it
+            for k, ch in enumerate(a[1:]):
+                rest = a[k + 2:]
+                if ch in script_flags:
+                    scripts.append(rest or (args[i] if i < len(args) else ""))
+                    if not rest:
+                        i += 1
+                    break
+                if ch in glued:
+                    if not rest and ch in "WXrIC" and i < len(args):
+                        i += 1
+                    break
+                if not ch.isalpha():
+                    break
+        return scripts
+
+    def interpreter_text_effects(script, depth, executed=True):
+        # A program's text, from -c/-e or from stdin: its deletes, and the shell commands it runs.
+        r = library_delete_reason(script, executed=executed)
+        if r:
+            return r
+        for inner in library_shell_commands(script):
+            r = scan(inner, depth + 1)
+            if r:
+                return (r[0], r[1] + ", run through a library exec call")
+        return None
+
+    def interpreter_effects(base, args, depth):
+        for script in interpreter_scripts(base, args):
+            r = interpreter_text_effects(script, depth)
+            if r:
+                return r
         return None
 
     # ---- the scan ------------------------------------------------------------------------
@@ -1716,10 +2367,22 @@ def compute(data):
             script = nested_shell_script(args)
             if script is not None:
                 return scan(script, depth + 1)
-            if "<<<" in tokens[1:]:
-                i = tokens.index("<<<")
-                if i + 1 < len(tokens):
-                    return scan(tokens[i + 1], depth + 1)
+            hs = here_string(tokens[1:])
+            if hs is not None:
+                return scan(hs, depth + 1)
+        if base in NESTED_SHELLS or base in ("source", "."):
+            # bash <(echo 'cmd'), bash < <(printf ...): the shell runs what the substitution writes
+            for m in re.finditer(r"<\(", segment):
+                body = extract_paren_arg(segment, m.end() - 1)
+                produced = stage_text(strip_wrappers(tokenize(body.strip()) or [])) if body else None
+                if produced is not None:
+                    r = scan(produced.replace("\0", "\n"), depth + 1)
+                    if r:
+                        return r
+        if base.startswith(INTERPRETER_PREFIXES):
+            r = interpreter_effects(base, args, depth)
+            if r:
+                return r
         for check in (lambda: check_writes(segment, base, args),
                       lambda: check_mode_change(base, args),
                       lambda: check_relocate(base, args),
@@ -1733,6 +2396,8 @@ def compute(data):
 
     def scan(text, depth):
         saved = CWD[0]
+        if depth > 0:
+            text = spell_out_literals(text)     # sh -c "$'rm' -rf X" decodes $'..' in the inner shell
         try:
             return _scan(text, depth)
         finally:
@@ -1759,7 +2424,24 @@ def compute(data):
         r = note(library_delete_reason(text))
         if r:
             return r
-        segments = split_segments(text)
+        pieces = split_with_connectors(text)
+        segments = [seg for seg, _ in pieces]
+        # pipelines of two or more stages, by the index of their first piece; each stage is the
+        # list of pieces it spans (a { a; b; } group spans several)
+        pipelines, stages, cur, bal = {}, [], [], 0
+        for idx, (seg, conn) in enumerate(pieces):
+            cur.append(idx)
+            words = seg.split()
+            bal += words.count("{") - words.count("}")
+            if bal > 0:
+                continue
+            stages.append(cur)
+            cur, bal = [], 0
+            if conn != "|":
+                if len(stages) > 1:
+                    pipelines[stages[0][0]] = stages
+                stages = []
+        skip = set()
         variables = collect_assignments(segments)
         assign_count, multi_values = {}, {}
         for seg in segments:
@@ -1830,7 +2512,29 @@ def compute(data):
         seen = {}
         assigned_before = set()
         positional = []
-        for segment in segments:
+
+        def substitute_known(segment):
+            # The values of single-assigned names, where they are known literals.
+            for name, value in mktemp_vars.items():
+                ref = r"\$(?:\{%s\}|%s(?!\w))(?![^\s\"']*\.\.)" % (name, name)
+                segment = re.sub(ref, lambda _m, v=value: v, segment)
+            for name, value in seen.items():
+                if value.startswith(("$", "`")) or "$(" in value or '"' in value or "'" in value:
+                    continue
+                segment = re.sub(r"\$(?:\{%s\}|%s(?!\w))" % (name, name), lambda _m, v=value: v, segment)
+            return segment
+
+        for idx, segment in enumerate(segments):
+            if idx in pipelines:
+                r, dropped = pipeline_checks(
+                    [substitute_known("; ".join(segments[j].strip() for j in ids)) for ids in pipelines[idx]], depth)
+                r = note(r)
+                if r:
+                    return r
+                for k in dropped:
+                    skip.update(pipelines[idx][k])
+            if idx in skip:
+                continue
             segment = segment.strip()
             if not segment:
                 continue
@@ -1851,13 +2555,7 @@ def compute(data):
                         v = re.sub(r"\$(?:\{%s\}|%s(?!\w))" % (name, name), lambda _m, val=value: val, v)
                     seen[k] = v
                 continue
-            for name, value in mktemp_vars.items():
-                ref = r"\$(?:\{%s\}|%s(?!\w))(?![^\s\"']*\.\.)" % (name, name)
-                segment = re.sub(ref, lambda _m, v=value: v, segment)
-            for name, value in seen.items():
-                if value.startswith(("$", "`")) or "$(" in value or '"' in value or "'" in value:
-                    continue
-                segment = re.sub(r"\$(?:\{%s\}|%s(?!\w))" % (name, name), lambda _m, v=value: v, segment)
+            segment = substitute_known(segment)
             # A multi-valued name (see multi_values) is judged with each of its values; the
             # segment passes only if every variant does.
             variants = [segment]

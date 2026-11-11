@@ -1,0 +1,101 @@
+[
+  {
+    "name": "gap3 ansi-c ngrok",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "$'ngrok' http 8080"
+      }
+    },
+    "expect": "block",
+    "why": "the quoted word is the plain command name"
+  },
+  {
+    "name": "gap3 ansi-c cloudflared",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "$'cloudflared' tunnel --url http://localhost:3000"
+      }
+    },
+    "expect": "block",
+    "why": "the quoted word is the plain command name"
+  },
+  {
+    "name": "gap3 ansi-c sudo ngrok",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sudo $'ngrok' http 3000"
+      }
+    },
+    "expect": "block",
+    "why": "the quoted word is the plain command name"
+  },
+  {
+    "name": "gap3 ansi-c python http.server",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "$'python3' -m http.server --bind 0.0.0.0"
+      }
+    },
+    "expect": "block",
+    "why": "the quoted word is the plain command name"
+  },
+  {
+    "name": "gap3 ansi-c docker publish",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "$'docker' run -p 5432:5432 postgres"
+      }
+    },
+    "expect": "block",
+    "why": "a port published on every interface"
+  },
+  {
+    "name": "gap3 ansi-c loopback bind",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "$'python3' -m http.server --bind 127.0.0.1"
+      }
+    },
+    "expect": "allow",
+    "why": "bound to this machine only"
+  },
+  {
+    "name": "gap3 ansi-c ngrok version",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "$'ngrok' version"
+      }
+    },
+    "expect": "allow",
+    "why": "not a tunnel"
+  },
+  {
+    "name": "gap3 ansi-c echo",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "$'echo' ngrok http 8080"
+      }
+    },
+    "expect": "allow",
+    "why": "echo prints its arguments"
+  },
+  {
+    "name": "gap3 ansi-c grep anchor",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -c 'x$' notes.txt"
+      }
+    },
+    "expect": "allow",
+    "why": "a regex anchor, not an ANSI-C string"
+  }
+]

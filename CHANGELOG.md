@@ -1,9 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 - New guard, `icloud-walk-guard` (macOS only): refuses a recursive `find`, `bfs`, `du`, `rg`, `grep -r`, `fd`, `tree` or `ls -R` that would walk into iCloud-synced folders (`~/Desktop`, `~/Documents`, `~/Library/Mobile Documents`) without keeping out of them, because walking into an evicted file or package downloads it. It denies with the pruned form of the command as a hint. 205 new test cases.
 - New setting `icloud_paths` to name the synced folders (see `config.example.json` and `CONTRACT.md`).
 - `tests/run_cases.py`: a `$TESTS` in a case's `env` value stands for the tests folder, so a case can point at a config file kept there. `test-kit/probe.py` sets `CLAUDE_SAFETY_FORCE_PLATFORM=darwin` so the new guard is probed on Linux runners too.
+- Holes closed, with 616 new test cases (1,596 in all with the new guard's 205, up from 775). They live in `tests/<guard>.gaps.cases.json`; 370 of them fail on 0.3.0, and the rest are look-alikes that must stay allowed (a one-liner that only prints a dangerous command, `xargs -I{} echo {}`, `echo 'git status' | sh`, `$'echo' hello`, a delete inside the project). Found by running about 1,600 disguised variants of 25 destructive commands against the guards, then by two rounds of independent review of the fix.
+  - `command-guard`:
+    - A shell command or a recursive delete inside a one-liner: `python -c`, `perl -e`, `ruby -e`, `node -e` and `php -r`, and the same program on stdin or in a here-document. The command inside a call that runs a shell (`os.system`, `subprocess.*` as a string or a list, `Popen`, `exec`, backticks, `qx`, `%x`, `Open3`, `child_process.*`) is judged by the same rules as a plain command, also when the call is imported under another name, written without parentheses, held in a variable, or quoted with `q()`, `qq()`, `qw()`, `%q()` or `%w[]`. Native deletes (`rmtree`, `remove_tree`, `fs.rmSync`, `fs.rm`, `FileUtils.rm_rf`, `shutil.rmtree`, `rimraf`, `Path(...).unlink()`) are judged against protected folders and, for a recursive delete of one literal path, the allowed roots. The home folder is understood in each language's spelling (`$ENV{HOME}`, `os.homedir()`, `Dir.home`, `Path.home()`, `os.path.expanduser('~')`, `process.env.HOME`), string pieces joined with `+`, `.`, `/` or `join()` are read as one path, and a relative path counts after a `cd` earlier in the command. A path built from non-literals (`getcwd() + '/build'`) is left alone.
+    - ANSI-C quoted words: `$'rm' -rf ~`, `$'rm\x20-rf\x20~'`, and the same inside `sh -c "…"`.
+    - `xargs` with a placeholder (`-I{}`, `-I %`, `-i`, `--replace[=R]`, `-J %`) or none, and `-0`: when `echo`, `printf` or `cat <<<` feeds it, each item is judged on the command xargs runs; a list of unknown items is judged as unknown, so `rm -rf {}` behind it is refused as targets fed in at run time.
+    - A command handed to a shell on stdin: `printf` (with its format), `echo -e` and `cat <<<` piped into `sh`/`bash`/`$SHELL` (also through `tee`, from inside `{ …; }` or `( … )`, with `2>&1`, `-euo pipefail` or `/dev/stdin` after the shell), `bash <<<'…'`, `bash <(echo '…')`, a command held in a variable, and a command held in `$(cat <<< '…')`. `sh -n` only checks syntax and is left alone.
+    - A path built by substitution: `"$(echo ~)"/Documents`, `$(printf %s "$HOME")/…`.
+    - A backslash inside double quotes is kept unless it escapes `$`, a backtick, `"`, `\` or a newline, as the shell does; a line that ends in `|`, `&&` or `||` continues on the next line.
+    - Text inside `sh -c "…"` gets the same literal spelling pass as the outer command.
+  - `git-guard`: the same one-liner, `xargs` (`-J %`, long options with a separate value, items from `echo`/`printf`), stdin-to-shell, process-substitution and here-string forms, `find -exec`, and python/perl/ruby/node programs on stdin or in a here-document, for the git commands it blocks.
+  - `listen-bind-guard`: `$'ngrok' http 8080` and other ANSI-C quoted command names.
+  - `tests/run_cases.py` reads `tests/<guard>.<topic>.cases.json` as cases for `<guard>`, and `python3 tests/run_cases.py command-guard.gaps` runs one file.
+  - Not covered, and listed in the README's known limits: a command or path built at run time from non-literal pieces in a one-liner, script files, `xargs` fed by anything but `echo`/`printf` for anything but `rm`, a `chdir` inside a one-liner, emptying a file with a language's own `open(path, 'w')`, `dd`/`cp /dev/null` over a file that does not exist yet, and launchers such as `npx rimraf`.
 
 ## 0.3.0
 - The guards have their own repository, `claude-safety-guards`, split out of `claude-setup`. Install with `safety@claude-safety-guards`.

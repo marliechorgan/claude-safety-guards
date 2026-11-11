@@ -18,9 +18,11 @@
 #   ref-delete           git update-ref -d
 #   history-rewrite      git filter-branch, git filter-repo
 # It sees through git -C <dir>, -c key=val (including aliases defined with -c or
-# GIT_CONFIG_* variables), env prefixes, sudo/env/xargs wrappers, chains, pipes,
-# subshells, sh -c and eval, and dequotes words the way the shell does, so
-# git "re"set --hard is still reset --hard. Everything else is allowed: status, diff,
+# GIT_CONFIG_* variables), env prefixes, sudo/env/xargs wrappers (-I{}, -I %, -i, --replace,
+# -J %), chains, pipes, subshells, sh -c and eval, and dequotes words the way the shell does, so
+# git "re"set --hard is still reset --hard. A command handed to a shell on stdin is judged too:
+# echo/printf/cat <<< text piped into sh or bash, and bash <<< 'text'. So is the string literal
+# inside a one-liner that runs a shell command (python -c, perl -e, ruby -e, node -e, php -r). Everything else is allowed: status, diff,
 # commit, pull, fetch, a plain push, checkout of a branch, restore --staged.
 #
 # Contract (CONTRACT.md): exit 0 allows, exit 2 blocks with a message on stderr. A command
@@ -42,7 +44,9 @@ WRAPPERS = {
     "env": {"-u", "-C", "-P", "--unset", "--chdir"}, "command": set(), "exec": {"-a"},
     "nohup": set(), "builtin": set(), "nice": {"-n"}, "caffeinate": {"-t", "-w"},
     "stdbuf": {"-i", "-o", "-e"}, "timeout": {"-s", "-k", "--signal", "--kill-after"},
-    "xargs": {"-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a"}, "npx": {"-p", "--package"},
+    "xargs": {"-I", "-J", "-n", "-P", "-L", "-s", "-d", "-E", "-a", "-R", "-S", "--max-args", "--max-procs",
+              "--delimiter", "--arg-file", "--max-lines", "--max-chars", "--process-slot-var"},
+    "npx": {"-p", "--package"},
     "bunx": set(), "pnpx": set(),
 }
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
@@ -123,13 +127,22 @@ def unheredoc(cmd):
             body.append(lines[i])
             i += 1
         i += 1
-        if any(os.path.basename(w) in SHELLS for w in re.split(r"[\s|;&()]+", line)):
+        names = [os.path.basename(w) for w in re.split(r"[\s|;&()]+", line)]
+        if any(n in SHELLS for n in names):
             out.extend(body)
+        else:
+            interp = next((n for n in names if n.startswith(INTERPRETERS)), None)
+            if interp and body:
+                # python3 <<'EOF' ... EOF reads like python3 -c '...'
+                flag = "-r" if interp.startswith("php") else "-c" if interp.startswith("python") else "-e"
+                head = re.sub(r"(?<!<)<<-?\s*(['\"]?)[\w.-]+\1", "", line)
+                out[-1] = re.sub(r"\s-(\s|$)", " ", head).rstrip() + " " + flag + " " + shlex.quote("\n".join(body))
     return "\n".join(out)
 
 
 def segments(cmd):
-    """Split a command line into simple commands, dequoted like the shell would."""
+    """Split a command line into simple commands, dequoted like the shell would. Yields
+    (words, separator before it, here-string words given to it)."""
     text = lift(unheredoc(cmd))
     try:
         return list(lex_segments(text.replace("\n", " ; ")))
@@ -148,22 +161,26 @@ def lex_segments(text):
     lex = shlex.shlex(text, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     lex.commenters = ""
-    seg, skip = [], False
+    seg, skip, sep, here, herestring = [], False, "", [], False
     for tok in lex:
         if skip:
             skip = False
-            continue
+            if tok != "<(":                     # sh < <(cmd): the substitution, not a file
+                if herestring:
+                    here.append(tok)
+                continue
         if tok and all(c in "();<>|&" for c in tok):
             if any(c in "();|" for c in tok) or tok in ("&", "&&"):
                 if seg:
-                    yield seg
-                seg = []
+                    yield seg, sep, here
+                seg, here = [], []
+                sep = tok
             else:
-                skip = True  # a redirection and its target
+                skip, herestring = True, tok == "<<<"  # a redirection and its target
             continue
         seg.append(tok)
     if seg:
-        yield seg
+        yield seg, sep, here
 
 
 def takes_next(opt, takes):
@@ -213,24 +230,431 @@ def unwrap(words):
     return env, words[i:]
 
 
+def c_unescape(text):
+    """The backslash escapes that printf and echo -e decode; an unknown one stays as written."""
+    simple = {"a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t",
+              "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+    def one(m):
+        e = m.group(1)
+        if e[0] in "xu":
+            ch = chr(int(e[1:], 16))
+        elif e[0] in "01234567":
+            ch = chr(int(e, 8) & 0xFF)
+        elif e in simple:
+            ch = simple[e]
+        else:
+            return m.group(0)
+        return "\n" if ch == "\x00" else ch
+    return re.sub(r"\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{4}|0[0-7]{0,3}|[1-7][0-7]{0,2}|.)", one, text, flags=re.S)
+
+
+def echo_output(name, args):
+    """The text `echo ARGS` or `printf ARGS` writes, or None when it cannot be known (an
+    unsupported printf conversion)."""
+    args = list(args)
+    if name == "echo":
+        newline, escapes = True, False
+        while args and re.fullmatch(r"-[neE]+", args[0]):
+            flag = args.pop(0)
+            newline = newline and "n" not in flag
+            if "e" in flag:
+                escapes = True
+            if "E" in flag:
+                escapes = False
+        text = " ".join(args)
+        return (c_unescape(text) if escapes else text) + ("\n" if newline else "")
+    if name != "printf":
+        return None
+    if args and args[0] == "--":
+        args.pop(0)
+    if not args:
+        return None
+    fmt, vals = args[0], args[1:]
+    parts = re.split(r"(%[-+ #0-9.*]*[a-zA-Z%])", fmt)
+    convs = [p for p in parts if p.startswith("%") and p != "%%"]
+    if any(not re.fullmatch(r"%[-0-9.]*[sbdiu]", c) for c in convs):
+        return None
+    out = []
+    while True:
+        for part in parts:
+            if part == "%%":
+                out.append("%")
+            elif part.startswith("%") and len(part) > 1:
+                v = vals.pop(0) if vals else ""
+                out.append(c_unescape(v) if part.endswith("b") else v)
+            else:
+                out.append(c_unescape(part))
+        if not vals or not convs:
+            break
+    return "".join(out)
+
+
+def stage_text(words, here):
+    """The text a pipeline stage writes, when its own words say what it is: echo, printf, and
+    cat <<< 'text'. None otherwise."""
+    if not words:
+        return None
+    name = os.path.basename(words[0])
+    if name in ("echo", "printf"):
+        return echo_output(name, words[1:])
+    if name == "cat" and here:
+        return " ".join(here) + "\n"
+    return None
+
+
+def reads_program_from_stdin(words):
+    """A shell with no -c script and no script file reads its program from stdin (sh, bash -s,
+    bash -, bash /dev/stdin). sh -n only checks the syntax. A bare number is the 2 of 2>&1."""
+    args = [a for a in words[1:] if not a.isdigit()]
+    if any(a == "-c" or re.fullmatch(r"-[a-z]*c[a-z]*", a) for a in args):
+        return False
+    if any(re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", a) for a in args):
+        return False
+    if "-s" in args:
+        return True
+    skip, positional = False, []
+    for a in args:
+        if skip:
+            skip = False
+        elif re.fullmatch(r"[-+][A-Za-z]*[oO]", a) or a in ("--rcfile", "--init-file"):
+            skip = True
+        elif a == "-" or not a.startswith(("-", "+")):
+            positional.append(a)
+    return all(x in ("-", "/dev/stdin", "/dev/fd/0") for x in positional)
+
+
+def produced_by(chain):
+    """The text the nearest stage before this one writes, looking through tee and a bare cat."""
+    for words, here in reversed(chain):
+        text = stage_text(words, here)
+        if text is not None:
+            return [text]
+        name = os.path.basename(words[0]) if words else ""
+        if name == "tee" or (name == "cat" and all(a.startswith("-") or a == "-" for a in words[1:])):
+            continue
+        break
+    return []
+
+
+# Calls that run a shell command from inside another language. The command is the string
+# literal(s) in the call.
+EXEC_CALLS = ("os.system(", "os.popen(", "subprocess.call(", "subprocess.run(", "subprocess.popen(",
+              "subprocess.check_call(", "subprocess.check_output(", "commands.getoutput(",
+              "commands.getstatusoutput(", ".exec(", ".execsync(", ".spawn(", ".spawnsync(",
+              ".execfile(", ".execfilesync(", "system(", "shell_exec(", "passthru(", "proc_open(",
+              "popen(", "exec(", "execsync(", "execfile(", "execfilesync(", "spawn(", "spawnsync(",
+              "capture2(", "capture2e(", "capture3(", "popen2(", "popen2e(", "popen3(",
+              "os.execv(", "os.execvp(", "os.execl(", "os.execlp(")
+INTERPRETERS = ("python", "perl", "ruby", "node", "php")
+LITERAL = r"""(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
+
+
+def string_literals(text):
+    return [m[1:-1].replace("\\" + m[0], m[0]) for m in re.findall(LITERAL, text)]
+
+
+def paren_arg(text, open_at):
+    """The text between the parenthesis at open_at and its partner, quotes respected."""
+    depth, quote, i = 0, None, open_at
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in "'\"":
+            quote = c
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_at + 1:i]
+        i += 1
+    return None
+
+
+def interpreter_scripts(name, args):
+    """The program text of python -c, perl -e/-E, ruby -e, node -e/-p/--eval, php -r."""
+    flags = "c" if name.startswith("python") else "eE" if name.startswith("perl") else \
+        "e" if name.startswith("ruby") else "ep" if name.startswith("node") else "r"
+    glued = "MmIiFxdD" if name.startswith("perl") else "rIC" if name.startswith("ruby") else \
+        "mWX" if name.startswith("python") else "r" if name.startswith("node") else ""
+    scripts, i = [], 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a.startswith("--"):
+            key, eq, val = a[2:].partition("=")
+            if key in ("eval", "print") and name.startswith("node") or key == "eval" and name.startswith("ruby"):
+                scripts.append(val if eq else (args[i] if i < len(args) else ""))
+                i += 0 if eq else 1
+            continue
+        if not (a.startswith("-") and len(a) > 1):
+            break  # the program is a file; a later -c or -e belongs to it
+        for k, ch in enumerate(a[1:]):
+            rest = a[k + 2:]
+            if ch in flags:
+                scripts.append(rest or (args[i] if i < len(args) else ""))
+                i += 0 if rest else 1
+                break
+            if ch in glued:
+                if not rest and ch in "WXrIC" and i < len(args):
+                    i += 1
+                break
+            if not ch.isalpha():
+                break
+    return scripts
+
+
+# What a script imports under another name: from os import system as s; import subprocess as sp;
+# const {execSync: run} = require('child_process'); import {exec} from 'child_process'.
+ALIAS_EXEC = {"os": ("system", "popen"),
+              "subprocess": ("run", "call", "popen", "check_call", "check_output", "getoutput", "getstatusoutput"),
+              "commands": ("getoutput", "getstatusoutput"),
+              "child_process": ("exec", "execsync", "execfile", "execfilesync", "spawn", "spawnsync")}
+
+
+def alias_markers(text):
+    """Call markers for the exec functions the script imported (lowercase, as script_commands matches them)."""
+    out = []
+
+    def one(mod, name, alias):
+        if name.lower() in ALIAS_EXEC.get(mod.lower().replace("node:", ""), ()):
+            out.append(alias.lower() + "(")
+
+    def whole(mod, alias):
+        out.extend(alias.lower() + "." + n + "(" for n in ALIAS_EXEC.get(mod.lower().replace("node:", ""), ()))
+    for m in re.finditer(r"\bfrom\s+([\w.]+)\s+import\s+\(?([^\n);]*)", text):
+        for part in m.group(2).split(","):
+            w = part.split()
+            if w == ["*"]:                      # from subprocess import *
+                out.extend(n + "(" for n in ALIAS_EXEC.get(m.group(1).lower(), ()))
+            elif w:
+                one(m.group(1), w[0], w[2] if len(w) >= 3 and w[1] == "as" else w[0])
+    for m in re.finditer(r"\bimport\s+([\w.]+)\s+as\s+(\w+)", text):
+        whole(m.group(1), m.group(2))
+    for m in re.finditer(r"\{([^{}]*)\}\s*=\s*require\(\s*['\"]([\w:/.-]+)['\"]\s*\)", text):
+        for part in m.group(1).split(","):
+            w = [x.strip() for x in part.split(":")]
+            if w and w[0]:
+                one(m.group(2), w[0], w[-1])
+    for m in re.finditer(r"\bimport\s*\{([^{}]*)\}\s*from\s*['\"]([\w:/.-]+)['\"]", text):
+        for part in m.group(1).split(","):
+            w = part.split()
+            if w:
+                one(m.group(2), w[0], w[2] if len(w) >= 3 and w[1] == "as" else w[0])
+    for m in re.finditer(r"\b(\w+)\s*=\s*require\(\s*['\"]([\w:/.-]+)['\"]\s*\)", text):
+        whole(m.group(2), m.group(1))
+    for m in re.finditer(r"\bimport\s+(?:\*\s+as\s+)?(\w+)\s+from\s*['\"]([\w:/.-]+)['\"]", text):
+        whole(m.group(2), m.group(1))
+    return out
+
+
+def first_argument(arg):
+    """A call's arguments up to the first comma outside quotes and brackets."""
+    depth, quote, i = 0, None, 0
+    while i < len(arg):
+        c = arg[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in "'\"`":
+            quote = c
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "," and depth == 0:
+            return arg[:i]
+        i += 1
+    return arg
+
+
+def script_commands(name, script):
+    """The shell commands a one-liner would run, read from the string literals in each call
+    that runs one. Three readings of the literals: space-separated, joined, and as an argument
+    list. Not followed: a command built at run time from non-literal pieces."""
+    script = re.sub(r"__import__\(\s*(['\"])([\w.]+)\1\s*\)", r"\2", script)
+    out = []
+
+    def add(lits):
+        if lits:
+            out.append(" ".join(lits))
+            out.append("".join(lits))
+            if len(lits) > 1:
+                out.append(" ".join(shlex.quote(x) for x in lits))
+
+    def held(arg):  # os.system(c), run(args, shell=True): c stands for the value the script gave it
+        var = first_argument(arg).strip()
+        if re.fullmatch(r"[$@]?\w+", var):
+            vals = re.findall(r"(?<![\w$@])%s\s*=\s*(%s(?:\s*[+.]\s*%s)*|\[[^\]]*\]|\([^)]*\))"
+                              % (re.escape(var), LITERAL, LITERAL), script)
+            if vals:
+                return " ".join(vals)
+        return arg
+    squeezed = re.sub(r"\s+", "", script).lower()
+    # find each call with the whitespace inside its name ignored
+    index = [i for i, c in enumerate(script) if not c.isspace()]
+    for marker in EXEC_CALLS + tuple(alias_markers(script)):
+        at = squeezed.find(marker)
+        while at >= 0:
+            before = script[index[at] - 1] if index[at] else " "
+            arg = None if marker[0].isalnum() and (before.isalnum() or before == "_") \
+                else paren_arg(script, index[at + len(marker) - 1])
+            if arg is not None:
+                add(string_literals(held(arg)) + quote_likes(held(arg)))
+            at = squeezed.find(marker, at + 1)
+    # system "cmd", exec $cmd, spawn q(cmd): perl and ruby call without parentheses
+    for m in re.finditer(r"\b(?:system|exec|spawn|shell_exec|passthru|popen)[ \t]+(?=\S)", script):
+        end = m.end()
+        while end < len(script) and script[end] not in ";\n":
+            end += 1
+        rest = script[m.end():end]
+        held_rest = held(rest) if re.fullmatch(r"[$@]?\w+\s*", rest) else rest
+        add(string_literals(held_rest) + quote_likes(held_rest))
+    for m in re.finditer(r"(?:\bqx|%x)\s*([({\[<|!/])", script):
+        close = {"(": ")", "{": "}", "[": "]", "<": ">"}.get(m.group(1), m.group(1))
+        end = script.find(close, m.end())
+        if end > 0:
+            out.append(script[m.end():end])
+    if name.startswith(("perl", "ruby", "php")):
+        out += re.findall(r"`([^`]+)`", script)
+    return out
+
+
+def quote_likes(text):
+    """q(...), qq(...), %q(...) bodies, and the words of qw(...) and %w[...] (perl, ruby)."""
+    found = []
+    for m in re.finditer(r"(?<![\w$@.])(qq|qw|q|%[qQwW])\s*([({\[<|!/])", text):
+        close = {"(": ")", "{": "}", "[": "]", "<": ">"}.get(m.group(2), m.group(2))
+        end = text.find(close, m.end())
+        if end > 0:
+            body = text[m.end():end]
+            found += body.split() if m.group(1).lower().endswith("w") else [body]
+    return found
+
+
+def xargs_parts(seg):
+    """(placeholder or None, command words, NUL-separated) when seg is [wrappers] xargs [options] CMD..."""
+    at = next((j for j, w in enumerate(seg[:12]) if os.path.basename(w) == "xargs"), None)
+    if at is None or unwrap(seg[:at])[1]:
+        return None
+    rest, repl, null = list(seg[at + 1:]), None, False
+    while rest and rest[0].startswith("-") and rest[0] != "-":
+        opt = rest.pop(0)
+        if opt == "--":
+            break
+        if opt.startswith("--"):
+            key, eq, val = opt[2:].partition("=")
+            if key and "null".startswith(key):
+                null = True
+            if len(key) >= 3 and "replace".startswith(key):
+                repl = val or "{}"
+            elif not eq and key and any(l.startswith(key) for l in (
+                    "arg-file", "delimiter", "max-args", "max-chars", "max-lines", "max-procs",
+                    "process-slot-var")) and rest:
+                rest.pop(0)
+            continue
+        for k, ch in enumerate(opt[1:]):
+            tail = opt[k + 2:]
+            if ch == "0":
+                null = True
+            if ch in "IJ":
+                repl = tail or (rest.pop(0) if rest else None)
+                break
+            if ch == "i":
+                repl = tail or "{}"
+                break
+            if ch in "aEdLnPsRS":
+                if not tail and rest:
+                    rest.pop(0)
+                break
+            if ch in "le":
+                break
+    return repl, rest, null
+
+
+def xargs_runs(parts, texts):
+    """The commands xargs would run for echo/printf text: one per item with a placeholder, one
+    with all the items after the command without."""
+    repl, cmd, null = parts
+    runs = []
+    for text in texts:
+        if repl:
+            raw = text.split("\0") if null else text.split("\n")
+            items = [x.strip("\n") if null else x.strip() for x in raw]
+            runs += [[w.replace(repl, item) for w in cmd] for item in items if item]
+        elif null:
+            items = [x.strip("\n") for x in text.split("\0") if x.strip("\n")]
+            runs += [cmd + items] if items else []
+        else:
+            try:
+                items = shlex.split(text.replace("\0", "\n"))
+            except ValueError:
+                items = text.split()
+            runs += [cmd + items] if items else []
+    return runs[:16]
+
+
 def commands(cmd, depth=0):
-    """Yield (assignments, words) for every simple command, following sh -c and eval."""
-    for seg in segments(cmd):
+    """Yield (assignments, words) for every simple command, following sh -c, eval, a command
+    handed to a shell on stdin, the shell command inside an interpreter one-liner, xargs fed by
+    echo or printf, and find -exec."""
+    chain, prev = [], []  # earlier stages of this pipeline; the words of the segment before
+    for seg, sep, here in segments(cmd):
         env, words = unwrap(seg)
         if not words:
             if env:
                 yield env, []
             continue
+        piped = chain if sep in ("|", "|&") else []
+        chain, before = piped + [(words, here)], prev
+        prev = words
         name = os.path.basename(words[0])
+        if depth < 4:
+            parts = xargs_parts(seg)
+            if parts and parts[1]:
+                texts = produced_by(piped)
+                for run in xargs_runs(parts, texts):
+                    yield from commands(" ".join(shlex.quote(w) for w in run), depth + 1)
+        if depth < 4 and sep == "<(" and (os.path.basename(before[0]) in SHELLS or
+                                          os.path.basename(before[0]) in ("source", ".") if before else False):
+            text = stage_text(words, here)       # bash <(echo 'cmd')
+            if text is not None:
+                yield from commands(text.replace("\0", "\n"), depth + 1)
         if depth < 4 and name in SHELLS:
             for j in range(1, len(words) - 1):
                 w = words[j]
                 if w == "-c" or (re.fullmatch(r"-[a-z]*c[a-z]*", w) is not None):
                     yield from commands(words[j + 1], depth + 1)
                     break
+            else:
+                if reads_program_from_stdin(words):
+                    texts = [" ".join(here)] if here else produced_by(piped)
+                    for text in texts:
+                        yield from commands(text.replace("\0", "\n"), depth + 1)
         elif depth < 4 and name == "eval":
             yield from commands(" ".join(words[1:]), depth + 1)
             continue
+        elif depth < 4 and name.startswith(INTERPRETERS):
+            scripts = interpreter_scripts(name, words[1:])
+            if not scripts and all(a == "-" or a.startswith("-") for a in words[1:]):
+                # a program on stdin: python3 -, ruby, node
+                scripts = [" ".join(here)] if here else [t.replace("\0", "\n") for t in produced_by(piped)]
+            for script in scripts:
+                for inner in script_commands(name, script):
+                    yield from commands(inner, depth + 1)
+        elif depth < 4 and name == "find":
+            for j, w in enumerate(words):
+                if w in ("-exec", "-execdir", "-ok", "-okdir"):
+                    run = [x.replace("{}", "x") for x in words[j + 1:] if x not in (";", "+")]
+                    if run:
+                        yield from commands(" ".join(shlex.quote(x) for x in run), depth + 1)
         yield env, words
 
 

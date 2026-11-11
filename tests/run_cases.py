@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """run_cases.py: run every guard's test cases through the wrapper, as Claude Code would.
 
-  python3 tests/run_cases.py [guard-name ...] [-v]
+  python3 tests/run_cases.py [guard-name | case-file-name ...] [-v]
 
-Each tests/<guard>.cases.json holds [{"name", "payload", "expect": "allow"|"block", "why"}], with
-optional "env" (a $TESTS in a value becomes this tests folder), "platforms" (the sys.platform
-values a case applies to) and, for PostToolUse
+Each tests/<guard>.cases.json (or tests/<guard>.<topic>.cases.json, which judges <guard> too)
+holds [{"name", "payload", "expect": "allow"|"block", "why"}], with optional "env" (a $TESTS in
+a value becomes this tests folder), "platforms" (the sys.platform values a case applies to) and,
+for PostToolUse
 guards, "out" ("none"|"context"|"rewrite"), "contains" and "lacks" (text the output must or must
 not hold).
 $HOME and $CWD inside a payload are replaced by a throwaway home and working directory, and
@@ -40,7 +41,8 @@ def main(argv):
     names = [a for a in argv if not a.startswith("-")]
     files = sorted(glob.glob(os.path.join(HERE, "*.cases.json")))
     if names:
-        files = [f for f in files if os.path.basename(f).split(".cases.json")[0] in names]
+        files = [f for f in files if os.path.basename(f).split(".cases.json")[0] in names
+                 or os.path.basename(f).split(".")[0] in names]
     if not files:
         print("no case files found", file=sys.stderr)
         return 2
@@ -58,7 +60,8 @@ def main(argv):
     total = fails = 0
     try:
         for f in files:
-            guard = os.path.basename(f).split(".cases.json")[0]
+            stem = os.path.basename(f).split(".cases.json")[0]
+            guard = stem.split(".")[0]      # command-guard.gaps.cases.json judges command-guard
             script = os.path.join(ROOT, "guards", guard + ".sh")
             if not os.path.exists(script):
                 script = os.path.join(ROOT, "guards", guard + ".py")
@@ -87,12 +90,12 @@ def main(argv):
                 if got != want:
                     fails += 1
                     gfail += 1
-                    print(f"FAIL {guard} :: {c['name']}: expected {want}, got {got}")
+                    print(f"FAIL {stem} :: {c['name']}: expected {want}, got {got}")
                     if p.stderr.strip():
                         print("     " + p.stderr.strip().splitlines()[0][:200])
                 elif verbose:
-                    print(f"ok   {guard} :: {c['name']}")
-            print(f"{guard}: {grun - gfail}/{grun} passed")
+                    print(f"ok   {stem} :: {c['name']}")
+            print(f"{stem}: {grun - gfail}/{grun} passed")
     finally:
         shutil.rmtree(base, ignore_errors=True)
     print(f"TOTAL {total - fails}/{total} passed")

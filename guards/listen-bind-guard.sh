@@ -63,9 +63,45 @@ def unheredoc(cmd):
     return "\n".join(out)
 
 
+def decode_ansi_c(text):
+    """Rewrite $'...' (outside other quotes) into the single-quoted word it decodes to, so
+    $'ngrok' http 3000 reads as ngrok http 3000. Quoted text is left alone: in '...' or "..." a
+    $' is ordinary."""
+    out, i, n, single, double = [], 0, len(text), False, False
+    while i < n:
+        c = text[i]
+        if c == "\\" and not single and i + 1 < n:
+            out.append(text[i:i + 2])
+            i += 2
+        elif c == "'" and not double:
+            single = not single
+            out.append(c)
+            i += 1
+        elif c == '"' and not single:
+            double = not double
+            out.append(c)
+            i += 1
+        elif c == "$" and text[i + 1:i + 2] == "'" and not single and not double:
+            j, buf = i + 2, []
+            while j < n and text[j] != "'":
+                buf.append(text[j:j + 2] if text[j] == "\\" else text[j])
+                j += len(buf[-1])
+            body = "".join(buf)
+            try:
+                body = body.encode("latin-1", "backslashreplace").decode("unicode_escape")
+            except Exception:
+                pass
+            out.append("'" + body.replace("'", "'\\''") + "'")
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
 def segments(cmd):
     """Split a command line into simple commands, dequoted like the shell would."""
-    text = unheredoc(cmd).replace("`", " ; ")
+    text = decode_ansi_c(unheredoc(cmd)).replace("`", " ; ")
     try:
         return list(lex_segments(text.replace("\n", " ; ")))
     except ValueError:

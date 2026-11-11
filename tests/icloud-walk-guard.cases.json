@@ -1,0 +1,2904 @@
+[
+  {
+    "name": "find from home (tilde)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -name notes.txt"
+      }
+    },
+    "expect": "block",
+    "why": "a walk from the home folder reaches Desktop and Documents",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find from home ($HOME)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find $HOME -name notes.txt"
+      }
+    },
+    "expect": "block",
+    "why": "same start, spelled as a variable",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find from home (${HOME})",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ${HOME} -type f"
+      }
+    },
+    "expect": "block",
+    "why": "same start, braced variable",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find from home (quoted variable)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find \"$HOME\" -type f -size +1G"
+      }
+    },
+    "expect": "block",
+    "why": "quotes do not change the start",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find from home (absolute path)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find $HOME -iname '*.pdf'"
+      }
+    },
+    "expect": "block",
+    "why": "the absolute spelling of the home folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find from home with a trailing slash",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find $HOME/ -name x"
+      }
+    },
+    "expect": "block",
+    "why": "a trailing slash is the same folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find from root",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find / -name '*.log'"
+      }
+    },
+    "expect": "block",
+    "why": "root contains every home",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find from the parent of home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find $HOME/.. -name x"
+      }
+    },
+    "expect": "block",
+    "why": "an ancestor of the home folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find from two levels above home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find $HOME/../.. -name x"
+      }
+    },
+    "expect": "block",
+    "why": "any ancestor of a synced folder counts",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find from ~/Library",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Library -name '*.plist'"
+      }
+    },
+    "expect": "block",
+    "why": "the Mobile Documents folder sits under Library",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find in a Library subfolder that is not synced",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Library/Caches -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "Caches is not above or inside a synced folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "bfs from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "bfs ~ -name notes.txt"
+      }
+    },
+    "expect": "block",
+    "why": "bfs walks like find",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "gfind from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "gfind ~ -name notes.txt"
+      }
+    },
+    "expect": "block",
+    "why": "the GNU spelling of find",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "du of home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du -sh ~"
+      }
+    },
+    "expect": "block",
+    "why": "du walks every folder below its start",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "du with -d 1 from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du -d 1 -h ~"
+      }
+    },
+    "expect": "block",
+    "why": "du -d limits what is printed, not what is walked",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "du with --max-depth from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du --max-depth=1 ~"
+      }
+    },
+    "expect": "block",
+    "why": "same: the walk still happens",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "rg from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token ~"
+      }
+    },
+    "expect": "block",
+    "why": "ripgrep reads file contents, so it downloads evicted files",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "rg of a synced folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg -n token ~/Documents"
+      }
+    },
+    "expect": "block",
+    "why": "starting inside a synced folder with no depth limit",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "rg with no path in the home folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token"
+      },
+      "cwd": "$HOME"
+    },
+    "expect": "block",
+    "why": "a missing path means the working folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep -r from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -r secret ~"
+      }
+    },
+    "expect": "block",
+    "why": "recursive grep from home",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep -rn of Desktop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -rn secret ~/Desktop"
+      }
+    },
+    "expect": "block",
+    "why": "recursive grep inside a synced folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep -R",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -R secret ~"
+      }
+    },
+    "expect": "block",
+    "why": "capital R is recursive too",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep --recursive",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep --recursive secret ~"
+      }
+    },
+    "expect": "block",
+    "why": "long form",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep -d recurse",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -d recurse secret ~"
+      }
+    },
+    "expect": "block",
+    "why": "the directories option can also recurse",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep -rI cluster",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -rnI secret ~"
+      }
+    },
+    "expect": "block",
+    "why": "options clustered after -r",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "egrep -r",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "egrep -r 'a|b' ~"
+      }
+    },
+    "expect": "block",
+    "why": "egrep is grep",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "rgrep",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rgrep secret ~"
+      }
+    },
+    "expect": "block",
+    "why": "rgrep is always recursive",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "fd from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "fd report ~"
+      }
+    },
+    "expect": "block",
+    "why": "fd walks like find",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "fd with a pattern only, in home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "fd -e pdf"
+      },
+      "cwd": "$HOME"
+    },
+    "expect": "block",
+    "why": "no path means the working folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "fd with --search-path",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "fd --search-path ~ report"
+      }
+    },
+    "expect": "block",
+    "why": "the search path option names the start",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "ls -R of home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "ls -R ~"
+      }
+    },
+    "expect": "block",
+    "why": "a recursive listing descends into the folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "ls -lR of Desktop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "ls -lR ~/Desktop"
+      }
+    },
+    "expect": "block",
+    "why": "options clustered with R",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "ls --recursive",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "ls --recursive ~/Documents"
+      }
+    },
+    "expect": "block",
+    "why": "long form",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "tree of home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "tree ~"
+      }
+    },
+    "expect": "block",
+    "why": "tree walks the whole start",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "tree of Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "tree ~/Documents"
+      }
+    },
+    "expect": "block",
+    "why": "inside a synced folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "tree with a deep limit",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "tree -L 5 ~"
+      }
+    },
+    "expect": "block",
+    "why": "a limit deeper than the synced folders does not stop above them",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "start ~/Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Documents -name x"
+      }
+    },
+    "expect": "block",
+    "why": "inside a synced folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "start $HOME/Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find $HOME/Documents -name x"
+      }
+    },
+    "expect": "block",
+    "why": "variable spelling",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "start ${HOME}/Desktop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ${HOME}/Desktop -name x"
+      }
+    },
+    "expect": "block",
+    "why": "braced variable spelling",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "start under Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Documents/projects/app -name x"
+      }
+    },
+    "expect": "block",
+    "why": "any path under a synced folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "start Library/Mobile Documents, escaped space",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Library/Mobile\\ Documents -name x"
+      }
+    },
+    "expect": "block",
+    "why": "the iCloud Drive folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "start Library/Mobile Documents, quoted",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find \"$HOME/Library/Mobile Documents\" -name x"
+      }
+    },
+    "expect": "block",
+    "why": "quoted path with a space",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "start with different case",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/documents -name x"
+      }
+    },
+    "expect": "block",
+    "why": "the default Mac volume ignores case",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "start with a dot-dot detour",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find $HOME/Projects/../Documents -name x"
+      }
+    },
+    "expect": "block",
+    "why": "dot-dot resolves to Documents",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "start in the working folder, home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find . -name x"
+      },
+      "cwd": "$HOME"
+    },
+    "expect": "block",
+    "why": "relative start resolves against cwd",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find with no start in home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find -name x"
+      },
+      "cwd": "$HOME"
+    },
+    "expect": "block",
+    "why": "an omitted start is the working folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "relative folder name",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token Documents"
+      },
+      "cwd": "$HOME"
+    },
+    "expect": "block",
+    "why": "relative start under a home cwd",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "relative ./Desktop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ./Desktop -name x"
+      },
+      "cwd": "$HOME"
+    },
+    "expect": "block",
+    "why": "dot-slash relative start",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "relative parent",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find .. -name x"
+      },
+      "cwd": "$HOME/Projects"
+    },
+    "expect": "block",
+    "why": "parent of a folder inside home is home",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "relative start inside Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -r token ."
+      },
+      "cwd": "$HOME/Documents"
+    },
+    "expect": "block",
+    "why": "cwd is a synced folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "relative start in a project folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find . -name x"
+      },
+      "cwd": "$HOME/Projects/app"
+    },
+    "expect": "allow",
+    "why": "a project folder outside the synced folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "relative start beside a synced folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token ../Documents"
+      },
+      "cwd": "$HOME/Projects"
+    },
+    "expect": "block",
+    "why": "sibling folder reached through ..",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "start in the working folder, unrelated",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token"
+      },
+      "cwd": "$CWD"
+    },
+    "expect": "allow",
+    "why": "nothing here is synced",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "glob start",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/D* -name x"
+      }
+    },
+    "expect": "block",
+    "why": "the glob expands to Desktop and Documents, which are walked",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "glob start with maxdepth 0",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/D* -maxdepth 0"
+      }
+    },
+    "expect": "allow",
+    "why": "nothing below the matches is read",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "ls -R glob",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "ls -R ~/*"
+      }
+    },
+    "expect": "block",
+    "why": "every folder the glob matches is walked",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "after cd into Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "cd ~/Documents && find . -name x"
+      }
+    },
+    "expect": "block",
+    "why": "cd moves the working folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "after cd with a quoted variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "cd \"$HOME/Desktop\" && du -sh ."
+      }
+    },
+    "expect": "block",
+    "why": "cd to a quoted path",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "after cd on a new line",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "cd ~/Desktop\nrg token"
+      }
+    },
+    "expect": "block",
+    "why": "cd on one line, walk on the next",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "after pushd",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "pushd ~/Documents && find . -name x"
+      }
+    },
+    "expect": "block",
+    "why": "pushd moves the working folder too",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "cd out of home first",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "cd $CWD && find . -name x"
+      },
+      "cwd": "$HOME"
+    },
+    "expect": "allow",
+    "why": "the walk starts in an unrelated folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "cd to /tmp first",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "cd /tmp && grep -r token ."
+      },
+      "cwd": "$HOME"
+    },
+    "expect": "allow",
+    "why": "the walk starts in /tmp",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "cd to a project folder first",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "cd ~/Projects/app && rg token"
+      },
+      "cwd": "$HOME"
+    },
+    "expect": "allow",
+    "why": "the cd leaves home",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "cd to home then walk",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "cd /tmp; cd ~ && rg token"
+      }
+    },
+    "expect": "block",
+    "why": "the last cd wins",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "cd back with cd",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "cd ~/Projects && cd .. && find . -name x"
+      },
+      "cwd": "$CWD"
+    },
+    "expect": "block",
+    "why": "dot-dot after cd lands on home",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "variable holds a synced folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "D=~/Documents; find $D -name x"
+      }
+    },
+    "expect": "block",
+    "why": "a variable set earlier in the command is followed",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "exported variable holds home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "export D=$HOME; rg token $D"
+      }
+    },
+    "expect": "block",
+    "why": "export is followed too",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "variable the command did not set",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find $SOMEDIR -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "its value is unknown, so the guard cannot tell",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "start from a substitution",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find \"$(pwd)\" -name x"
+      },
+      "cwd": "$HOME"
+    },
+    "expect": "allow",
+    "why": "a command-substitution result is not resolved",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "cd to a substitution",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "cd $(mktemp -d) && find . -name x"
+      },
+      "cwd": "$HOME"
+    },
+    "expect": "allow",
+    "why": "unknown folder after cd",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "quoted tilde is not home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find '~' -name x"
+      },
+      "cwd": "$CWD"
+    },
+    "expect": "allow",
+    "why": "a quoted ~ is a folder literally called ~",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "escaped tilde is not home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find \\~/Documents -name x"
+      },
+      "cwd": "$CWD"
+    },
+    "expect": "allow",
+    "why": "an escaped ~ is not expanded",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "double-quoted tilde is not home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find \"~/Documents\" -name x"
+      },
+      "cwd": "$CWD"
+    },
+    "expect": "allow",
+    "why": "no tilde expansion inside double quotes",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune of all three",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ \\( -path ~/Desktop -o -path ~/Documents -o -path \"$HOME/Library/Mobile Documents\" \\) -prune -o -name x -print"
+      }
+    },
+    "expect": "allow",
+    "why": "-prune keeps find out of all of them",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune by name",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -name Desktop -prune -o -name Documents -prune -o -name 'Mobile Documents' -prune -o -name x -print"
+      }
+    },
+    "expect": "allow",
+    "why": "-name tests with -prune",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune of directories only",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -type d \\( -path ~/Desktop -o -path ~/Documents -o -path \"$HOME/Library/Mobile Documents\" \\) -prune -o -type f -print"
+      }
+    },
+    "expect": "allow",
+    "why": "-type d does not narrow which folders are pruned",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune with ipath",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ \\( -ipath \"*/desktop\" -o -ipath \"*/documents\" -o -ipath \"*/mobile documents\" \\) -prune -o -print"
+      }
+    },
+    "expect": "allow",
+    "why": "case-insensitive path tests",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune by wildcard path",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ \\( -path '*/Desktop' -o -path '*/Documents' -o -path '*/Mobile Documents' \\) -prune -o -name x -print"
+      }
+    },
+    "expect": "allow",
+    "why": "wildcard path tests match the folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune, relative start",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find . \\( -path ./Desktop -o -path ./Documents -o -path './Library/Mobile Documents' \\) -prune -o -name x -print"
+      },
+      "cwd": "$HOME"
+    },
+    "expect": "allow",
+    "why": "paths are matched as find prints them",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find from root, every route pruned",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find / \\( -path '*/Desktop' -o -path '*/Documents' -o -path '*/Mobile Documents' \\) -prune -o -name x -print"
+      }
+    },
+    "expect": "allow",
+    "why": "the wildcard covers the Data volume route too",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find with maxdepth 1 from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -maxdepth 1 -name '.*'"
+      }
+    },
+    "expect": "allow",
+    "why": "stops above the synced folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find with maxdepth 2 from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -maxdepth 2 -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "lists the synced folders but not what is inside",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find with maxdepth 3 from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -maxdepth 3 -name x"
+      }
+    },
+    "expect": "block",
+    "why": "deep enough to enter Desktop's contents",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find with maxdepth 1 in Desktop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Desktop -maxdepth 1 -name '*.png'"
+      }
+    },
+    "expect": "allow",
+    "why": "one level only",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find with maxdepth 0",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Documents -maxdepth 0"
+      }
+    },
+    "expect": "allow",
+    "why": "the folder itself, nothing inside",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find with maxdepth 2 in Desktop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Desktop -maxdepth 2 -name x"
+      }
+    },
+    "expect": "block",
+    "why": "two levels reach inside a package",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find -exclude (bfs)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "bfs ~ -exclude \\( -name Desktop -o -name Documents -o -name 'Mobile Documents' \\) -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "bfs -exclude keeps out of the folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "du -I all three",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du -I Desktop -I Documents -I 'Mobile Documents' -sh ~"
+      }
+    },
+    "expect": "allow",
+    "why": "-I skips them",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "du --exclude all three",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du --exclude=Desktop --exclude=Documents --exclude='Mobile Documents' -sh ~"
+      }
+    },
+    "expect": "allow",
+    "why": "long form",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "du -I Library",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du -I Desktop -I Documents -I Library -sh ~"
+      }
+    },
+    "expect": "allow",
+    "why": "excluding Library also covers what is under it",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "rg globs",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token --glob '!Desktop' --glob '!Documents' --glob '!Library' ~"
+      }
+    },
+    "expect": "allow",
+    "why": "negated globs keep rg out",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "rg globs with =",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg --glob='!Desktop' --glob='!Documents' --glob='!Library' token ~"
+      }
+    },
+    "expect": "allow",
+    "why": "equals form",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "rg glued -g",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg -g'!Desktop' -g'!Documents' -g'!Library' token ~"
+      }
+    },
+    "expect": "allow",
+    "why": "short option glued to its value",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "rg with max-depth 1",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg --max-depth 1 token ~"
+      }
+    },
+    "expect": "allow",
+    "why": "does not go below the home folder's children",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "rg max-depth 1 inside Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg -d 1 token ~/Documents"
+      }
+    },
+    "expect": "allow",
+    "why": "one level inside a synced folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep --exclude-dir",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -r --exclude-dir=Desktop --exclude-dir=Documents --exclude-dir=Library secret ~"
+      }
+    },
+    "expect": "allow",
+    "why": "excluded folders are not entered",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep --exclude-dir, spaced",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -r --exclude-dir Desktop --exclude-dir Documents --exclude-dir Library secret ~"
+      }
+    },
+    "expect": "allow",
+    "why": "value as the next word",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep --exclude-dir, abbreviated",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -r --exclude-d=Desktop --exclude-d=Documents --exclude-d=Library secret ~"
+      }
+    },
+    "expect": "allow",
+    "why": "GNU accepts an unambiguous abbreviation",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "fd -E",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "fd -E Desktop -E Documents -E Library report ~"
+      }
+    },
+    "expect": "allow",
+    "why": "fd exclusions",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "fd --exclude",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "fd --exclude Desktop --exclude Documents --exclude Library report ~"
+      }
+    },
+    "expect": "allow",
+    "why": "long form",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "fd -d 1",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "fd -d 1 report ~"
+      }
+    },
+    "expect": "allow",
+    "why": "depth one stops above the synced folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "tree -I",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "tree -I 'Desktop|Documents|Library' ~"
+      }
+    },
+    "expect": "allow",
+    "why": "tree ignore patterns",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "tree -L 1",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "tree -L 1 ~"
+      }
+    },
+    "expect": "allow",
+    "why": "one level",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "tree -L 2 from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "tree -L 2 ~"
+      }
+    },
+    "expect": "allow",
+    "why": "lists the synced folders but nothing inside them",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find with ! -path",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ ! -path ~/Desktop ! -path ~/Documents ! -path \"$HOME/Library/Mobile Documents\" -name x"
+      }
+    },
+    "expect": "block",
+    "why": "! -path filters the output; find still walks",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find with -not -path",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -not -path '*/Desktop/*' -not -path '*/Documents/*' -name x"
+      }
+    },
+    "expect": "block",
+    "why": "same: -not does not stop descent",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune of only some",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ \\( -path ~/Desktop -o -path ~/Documents \\) -prune -o -name x -print"
+      }
+    },
+    "expect": "block",
+    "why": "Mobile Documents is not excluded",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune of only Desktop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -path ~/Desktop -prune -o -name x -print"
+      }
+    },
+    "expect": "block",
+    "why": "the other folders are still walked",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune with trailing slashes",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ \\( -path ~/Desktop/ -o -path ~/Documents/ -o -path \"$HOME/Library/Mobile Documents/\" \\) -prune -o -name x -print"
+      }
+    },
+    "expect": "block",
+    "why": "find -path never matches a trailing slash",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune with the wrong case",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ \\( -path ~/desktop -o -path ~/documents -o -path \"$HOME/library/mobile documents\" \\) -prune -o -name x -print"
+      }
+    },
+    "expect": "block",
+    "why": "-path is case-sensitive, so these match nothing",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune in quotes with a tilde",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ \\( -path '~/Desktop' -o -path '~/Documents' -o -path '~/Library/Mobile Documents' \\) -prune -o -name x -print"
+      }
+    },
+    "expect": "block",
+    "why": "a quoted ~ reaches find unexpanded and matches nothing",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune placed before the tests",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -prune -o -path ~/Desktop -o -path ~/Documents -o -path \"$HOME/Library/Mobile Documents\" -print"
+      }
+    },
+    "expect": "block",
+    "why": "tests after the -prune are not exclusions",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune narrowed by another test",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ \\( -path ~/Desktop -o -path ~/Documents -o -path \"$HOME/Library/Mobile Documents\" \\) -name x -prune -o -print"
+      }
+    },
+    "expect": "block",
+    "why": "the prune only applies where -name x also matches, so the folders are still walked",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune with -delete",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ \\( -path ~/Desktop -o -path ~/Documents -o -path \"$HOME/Library/Mobile Documents\" \\) -prune -o -name '*.tmp' -delete"
+      }
+    },
+    "expect": "block",
+    "why": "-delete turns -prune off",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune with -depth",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -depth \\( -path ~/Desktop -o -path ~/Documents -o -path \"$HOME/Library/Mobile Documents\" \\) -prune -o -name x -print"
+      }
+    },
+    "expect": "block",
+    "why": "-depth turns -prune off",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find prune, Data volume not covered",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find / \\( -path $HOME/Desktop -o -path $HOME/Documents -o -path \"$HOME/Library/Mobile Documents\" \\) -prune -o -name x -print"
+      }
+    },
+    "expect": "block",
+    "why": "from / the Data volume is a second route to the same home",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find -xdev",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -xdev -name x"
+      }
+    },
+    "expect": "block",
+    "why": "staying on one volume does not leave the synced folders out",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find from root with -xdev",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find / -xdev -name x"
+      }
+    },
+    "expect": "block",
+    "why": "not trusted to keep out of the Data volume",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find with a name test only",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -name 'Desktop' -o -name x"
+      }
+    },
+    "expect": "block",
+    "why": "no -prune, so nothing is skipped",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "du without exclusions, -d 0",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du -d 0 ~"
+      }
+    },
+    "expect": "block",
+    "why": "du still walks",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "du excluding only Desktop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du -I Desktop -sh ~"
+      }
+    },
+    "expect": "block",
+    "why": "Documents is still walked",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "du with wrong-case masks",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du -I desktop -I documents -I library -sh ~"
+      }
+    },
+    "expect": "block",
+    "why": "masks are case-sensitive",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "du --exclude-from",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du --exclude-from=skip.txt -sh ~"
+      }
+    },
+    "expect": "block",
+    "why": "a list file is not read",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "rg with a positive glob",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token --glob 'Desktop' ~"
+      }
+    },
+    "expect": "block",
+    "why": "a glob without ! includes, it does not exclude",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "rg excluding file types",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token --glob '!*.txt' ~"
+      }
+    },
+    "expect": "block",
+    "why": "does not match the folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "rg excluding only Desktop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token -g '!Desktop' ~"
+      }
+    },
+    "expect": "block",
+    "why": "Documents is still searched",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "rg with a deep limit",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg --max-depth 4 token ~"
+      }
+    },
+    "expect": "block",
+    "why": "too deep to stop above the folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep with --exclude",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -r --exclude=Desktop --exclude=Documents secret ~"
+      }
+    },
+    "expect": "block",
+    "why": "--exclude is for files, not folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep with --include",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -r --include='*.md' secret ~"
+      }
+    },
+    "expect": "block",
+    "why": "include does not skip folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep excluding only Desktop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -r --exclude-dir=Desktop secret ~"
+      }
+    },
+    "expect": "block",
+    "why": "Documents is still searched",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "fd excluding file patterns",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "fd -E '*.log' report ~"
+      }
+    },
+    "expect": "block",
+    "why": "does not match the folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "fd excluding only Desktop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "fd -E Desktop report ~"
+      }
+    },
+    "expect": "block",
+    "why": "other synced folders remain",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "fd with a deep limit",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "fd -d 5 report ~"
+      }
+    },
+    "expect": "block",
+    "why": "too deep",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "tree -I of only Desktop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "tree -I Desktop ~"
+      }
+    },
+    "expect": "block",
+    "why": "other synced folders remain",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "tree -P",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "tree -P '*.md' ~"
+      }
+    },
+    "expect": "block",
+    "why": "-P filters files, it does not skip folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "tree -d",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "tree -d ~"
+      }
+    },
+    "expect": "block",
+    "why": "directories only is still a walk",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "tree -L 3 from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "tree -L 3 ~"
+      }
+    },
+    "expect": "block",
+    "why": "enters Desktop's contents",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "ls -R has no exclusion",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "ls -R -I Desktop ~"
+      }
+    },
+    "expect": "block",
+    "why": "ls offers no way to skip a folder here",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "sudo",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sudo find ~ -name x"
+      }
+    },
+    "expect": "block",
+    "why": "wrapper is read through",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "sudo -u",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sudo -u root rg token ~"
+      }
+    },
+    "expect": "block",
+    "why": "wrapper options are skipped",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "env with assignment",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "env LC_ALL=C find ~ -name x"
+      }
+    },
+    "expect": "block",
+    "why": "env prefix",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "assignment prefix",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "LC_ALL=C du -sh ~"
+      }
+    },
+    "expect": "block",
+    "why": "variable assignment prefix",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "timeout",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "timeout 30 find ~ -name x"
+      }
+    },
+    "expect": "block",
+    "why": "timeout and its duration are skipped",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "nice",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "nice -n 5 rg token ~"
+      }
+    },
+    "expect": "block",
+    "why": "nice",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "nohup",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "nohup find ~ -name x"
+      }
+    },
+    "expect": "block",
+    "why": "nohup",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "command",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "command grep -r token ~"
+      }
+    },
+    "expect": "block",
+    "why": "command builtin",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "time",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "time find ~ -name x"
+      }
+    },
+    "expect": "block",
+    "why": "time keyword",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "full path to the tool",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "/usr/bin/find ~ -name x"
+      }
+    },
+    "expect": "block",
+    "why": "only the program name counts",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "xargs",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo x | xargs find ~ -name"
+      }
+    },
+    "expect": "block",
+    "why": "xargs runs the command that follows",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "sh -c",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sh -c 'find ~ -name x'"
+      }
+    },
+    "expect": "block",
+    "why": "nested shell",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "bash -lc",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "bash -lc \"rg token $HOME\""
+      }
+    },
+    "expect": "block",
+    "why": "login shell with a combined flag",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "eval",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "eval 'du -sh ~'"
+      }
+    },
+    "expect": "block",
+    "why": "eval",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "chained after another command",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "cd /tmp && find ~ -name x"
+      }
+    },
+    "expect": "block",
+    "why": "second command of a chain",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "second line",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo start\nfind ~ -name x"
+      }
+    },
+    "expect": "block",
+    "why": "a command on a second line",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "backslash-newline continuation",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find \\\n  ~ -name x"
+      }
+    },
+    "expect": "block",
+    "why": "a continued line is one command",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "in a pipeline",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -name x | head"
+      }
+    },
+    "expect": "block",
+    "why": "left side of a pipe",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "in a subshell",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "(find ~ -name x)"
+      }
+    },
+    "expect": "block",
+    "why": "subshell",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "in a command substitution",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo $(find ~ -name x)"
+      }
+    },
+    "expect": "block",
+    "why": "the substitution runs",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "in backticks",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo `rg token ~`"
+      }
+    },
+    "expect": "block",
+    "why": "backtick substitution",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "in an if",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "if true; then rg token ~; fi"
+      }
+    },
+    "expect": "block",
+    "why": "compound command",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "heredoc fed to a shell",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "bash <<'EOF'\nfind ~ -name x\nEOF"
+      }
+    },
+    "expect": "block",
+    "why": "heredoc text that a shell runs",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "split quoting of the command word",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "f\"i\"nd ~ -name x"
+      }
+    },
+    "expect": "block",
+    "why": "dequoted like the shell",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find -exec of a recursive grep",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find /tmp -maxdepth 1 -exec grep -r token ~ \\;"
+      }
+    },
+    "expect": "block",
+    "why": "the -exec command is read too",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "sudo of a safe walk",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sudo find /tmp -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "wrapper, but the start is /tmp",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "xargs of a safe walk",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo x | xargs rg token /tmp"
+      }
+    },
+    "expect": "allow",
+    "why": "wrapper, safe start",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "sh -c of a safe walk",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sh -c 'find /tmp -name x'"
+      }
+    },
+    "expect": "allow",
+    "why": "nested shell, safe start",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "walk text in an echo",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo \"find ~ -name x\""
+      }
+    },
+    "expect": "allow",
+    "why": "text, not a command",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "walk text in a commit message",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git commit -m 'find ~ is slow, use -prune'"
+      }
+    },
+    "expect": "allow",
+    "why": "text, not a command",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "walk text in a heredoc to cat",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "cat <<'EOF'\nfind ~ -name x\nEOF"
+      }
+    },
+    "expect": "allow",
+    "why": "heredoc to cat is data",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "walk text in a comment line",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "# find ~ -name x\nls /tmp"
+      }
+    },
+    "expect": "allow",
+    "why": "a comment runs nothing",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "walk text after echo on one line",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo hi # find ~ -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "a comment runs nothing",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "ls of Desktop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "ls ~/Desktop"
+      }
+    },
+    "expect": "allow",
+    "why": "listing one folder downloads nothing",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "ls -la of Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "ls -la ~/Documents"
+      }
+    },
+    "expect": "allow",
+    "why": "not recursive",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "ls -d of a folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "ls -dR ~/Desktop"
+      }
+    },
+    "expect": "allow",
+    "why": "-d lists the folder itself, nothing inside",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "ls -R of a project folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "ls -R $HOME/Projects/app"
+      }
+    },
+    "expect": "allow",
+    "why": "outside the synced folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "stat of a file",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "stat ~/Documents/report.pdf"
+      }
+    },
+    "expect": "allow",
+    "why": "stat does not read content",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "cat of a file",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "cat ~/Documents/notes.txt"
+      }
+    },
+    "expect": "allow",
+    "why": "one named file, not a walk",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep of a file",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep token ~/Documents/notes.txt"
+      }
+    },
+    "expect": "allow",
+    "why": "not recursive",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep of the home folder without -r",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep token ~/Desktop/notes.txt ~/Documents/b.txt"
+      }
+    },
+    "expect": "allow",
+    "why": "named files only",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "grep -r in a project",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -r token $HOME/Projects/app"
+      }
+    },
+    "expect": "allow",
+    "why": "outside the synced folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find in a project folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find $HOME/Projects/app -name '*.py'"
+      }
+    },
+    "expect": "allow",
+    "why": "outside the synced folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find in /tmp",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find /tmp -name '*.log'"
+      }
+    },
+    "expect": "allow",
+    "why": "unrelated folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "find in the working folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find . -name '*.py'"
+      },
+      "cwd": "$CWD"
+    },
+    "expect": "allow",
+    "why": "unrelated working folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "rg in a project folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token $CWD/src"
+      }
+    },
+    "expect": "allow",
+    "why": "unrelated folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "du of /tmp",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du -sh /tmp"
+      }
+    },
+    "expect": "allow",
+    "why": "unrelated folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "fd in /tmp",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "fd report /tmp"
+      }
+    },
+    "expect": "allow",
+    "why": "unrelated folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "tree of a project",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "tree -L 2 $HOME/Projects"
+      }
+    },
+    "expect": "allow",
+    "why": "unrelated folder",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "mdfind in Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "mdfind -onlyin ~/Documents -name report"
+      }
+    },
+    "expect": "allow",
+    "why": "Spotlight walks nothing",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "a non-walking command",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git status"
+      }
+    },
+    "expect": "allow",
+    "why": "unrelated command",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "tilde user is not resolved",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~someone -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "~user is not judged",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "empty command",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": ""
+      }
+    },
+    "expect": "allow",
+    "why": "nothing to judge",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "not a Bash call",
+    "payload": {
+      "tool_name": "Write",
+      "tool_input": {
+        "command": "find ~ -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "only Bash is judged",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "config names a different folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Pictures/Shared -name x"
+      }
+    },
+    "expect": "block",
+    "why": "icloud_paths in the config replaces the default list",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin",
+      "CLAUDE_SAFETY_CONFIG": "$TESTS/config.icloud-custom.json"
+    }
+  },
+  {
+    "name": "above the folder the config names",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token ~/Pictures"
+      }
+    },
+    "expect": "block",
+    "why": "the parent of a configured folder is above it",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin",
+      "CLAUDE_SAFETY_CONFIG": "$TESTS/config.icloud-custom.json"
+    }
+  },
+  {
+    "name": "beside the folder the config names",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Pictures/Private -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "only the configured folder is guarded",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin",
+      "CLAUDE_SAFETY_CONFIG": "$TESTS/config.icloud-custom.json"
+    }
+  },
+  {
+    "name": "a default folder the config left out",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Documents -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "the config list replaces the defaults",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin",
+      "CLAUDE_SAFETY_CONFIG": "$TESTS/config.icloud-custom.json"
+    }
+  },
+  {
+    "name": "built-in defaults with no config file",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -name x"
+      }
+    },
+    "expect": "block",
+    "why": "built-in defaults apply",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin",
+      "CLAUDE_SAFETY_CONFIG": "/nonexistent/none.json"
+    }
+  },
+  {
+    "name": "built-in defaults name only three folders",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Pictures/Shared -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "built-in defaults name only the three folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin",
+      "CLAUDE_SAFETY_CONFIG": "/nonexistent/none.json"
+    }
+  },
+  {
+    "name": "home from HOME, not a user name",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find /opt/people/ann -name x"
+      }
+    },
+    "expect": "block",
+    "why": "folders are resolved from $HOME",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin",
+      "HOME": "/opt/people/ann"
+    }
+  },
+  {
+    "name": "another home, outside its folders",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find /opt/people/ann/code -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "a folder of that home that is not synced",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin",
+      "HOME": "/opt/people/ann"
+    }
+  },
+  {
+    "name": "another user's home is not guarded",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find /opt/people/ben -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "only the current home's folders",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin",
+      "HOME": "/opt/people/ann"
+    }
+  },
+  {
+    "name": "not macOS: find from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "nothing is evicted on other systems",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "linux"
+    }
+  },
+  {
+    "name": "not macOS: rg from root",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token /"
+      }
+    },
+    "expect": "allow",
+    "why": "no-op on other systems",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "linux"
+    }
+  },
+  {
+    "name": "override when attended",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "CLAUDE_GUARD_OVERRIDE='the user asked for a full scan' find ~ -name x"
+      }
+    },
+    "expect": "allow",
+    "why": "a person let it through",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"
+    }
+  },
+  {
+    "name": "override refused unattended",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "CLAUDE_GUARD_OVERRIDE='the user asked for a full scan' find ~ -name x"
+      }
+    },
+    "expect": "block",
+    "why": "nobody is there to mean it",
+    "env": {
+      "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin",
+      "CLAUDE_SAFETY_UNATTENDED": "1"
+    }
+  }
+]

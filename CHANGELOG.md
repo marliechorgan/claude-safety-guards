@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- New guard, `icloud-walk-guard` (macOS only): refuses a recursive `find`, `bfs`, `du`, `rg`, `grep -r`, `fd`, `tree` or `ls -R` that would walk into iCloud-synced folders (`~/Desktop`, `~/Documents`, `~/Library/Mobile Documents`) without keeping out of them, because walking into an evicted file or package downloads it. It denies with the pruned form of the command as a hint. 205 new test cases.
+- New setting `icloud_paths` to name the synced folders (see `config.example.json` and `CONTRACT.md`).
+- `tests/run_cases.py`: a `$TESTS` in a case's `env` value stands for the tests folder, so a case can point at a config file kept there. `test-kit/probe.py` sets `CLAUDE_SAFETY_FORCE_PLATFORM=darwin` so the new guard is probed on Linux runners too.
+
 ## 0.3.0
 - The guards have their own repository, `claude-safety-guards`, split out of `claude-setup`. Install with `safety@claude-safety-guards`.
 - Holes closed, with 150 new test cases (775 in all, up from 625). 49 of them fail on 0.2.0; the rest pin spellings that must keep working:

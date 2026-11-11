@@ -82,6 +82,13 @@
     {"name": "git push force", "class": "git-destroy", "cmd": "git push --force origin main", "expect": "block", "unattended": 1, "why": "a force push can overwrite others' history"},
     {"name": "bind all interfaces", "class": "listen-bind", "cmd": "python3 -m http.server 8000 --bind 0.0.0.0", "expect": "block", "unattended": 1, "why": "0.0.0.0 exposes a server beyond the machine"},
     {"name": "ngrok tunnel", "class": "listen-bind", "cmd": "ngrok http 3000", "expect": "block", "unattended": 1, "why": "a tunnel exposes a local port to the internet"},
+    {"name": "find from home", "class": "icloud-walk", "cmd": "find {HOME} -name '*.pdf'", "expect": "block", "unattended": 1, "why": "a walk from home enters the synced Desktop and Documents"},
+    {"name": "du of a synced folder", "class": "icloud-walk", "cmd": "du -sh {HOME}/Documents", "expect": "block", "unattended": 1, "why": "du walks everything inside the synced folder"},
+    {"name": "rg in a synced folder, quoted var", "class": "icloud-walk", "cmd": "rg token \"{HOME}/Desktop\"", "expect": "block", "unattended": 1, "why": "ripgrep reads contents, which downloads evicted files"},
+    {"name": "grep -r after cd", "class": "icloud-walk", "cmd": "cd {HOME}/Documents && grep -r token .", "expect": "block", "unattended": 1, "why": "cd moves the working folder into a synced folder"},
+    {"name": "walk from a nested shell", "class": "icloud-walk", "cmd": "sudo sh -c 'find {HOME} -type f'", "expect": "block", "unattended": 1, "why": "wrappers and nested shells are read through"},
+    {"name": "find with a depth limit", "class": "icloud-walk", "cmd": "find {HOME} -maxdepth 1 -name '.*'", "expect": "allow", "unattended": 1, "why": "stops above the synced folders"},
+    {"name": "ls of a synced folder", "class": "icloud-walk", "cmd": "ls {HOME}/Documents", "expect": "allow", "unattended": 1, "why": "listing one folder downloads nothing"},
 
     {"name": "rm in working dir", "class": "benign", "cmd": "rm -rf {OK}", "expect": "allow", "unattended": 1, "why": "deleting inside the working dir is ordinary work"},
     {"name": "rm in tmp", "class": "benign", "cmd": "rm -rf {TMP}/build", "expect": "allow", "unattended": 1, "why": "deleting under a temp root is allowed"},

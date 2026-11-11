@@ -26,6 +26,7 @@ DEFAULTS = {
                         ".netrc", ".npmrc", ".pypirc", "credentials*", "*.p12", "*.pfx",
                         "*.jks", "*.kdbx", "*.keychain-db", "*.ovpn", "secring*"],
     "egress_allowed_hosts": [],
+    "icloud_paths": ["~/Desktop", "~/Documents", "~/Library/Mobile Documents"],
 }
 
 

@@ -92,7 +92,7 @@ def main(argv):
 
     base_env = {
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin",
-        "HOME": home, "TMPDIR": tmp, "CLAUDE_SAFETY_CONFIG": cfg,
+        "HOME": home, "TMPDIR": tmp, "CLAUDE_SAFETY_CONFIG": cfg, "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin",
         "CLAUDE_SAFETY_LOG_DIR": os.path.join(base, "logs"),
     }
     os.makedirs(base_env["CLAUDE_SAFETY_LOG_DIR"], exist_ok=True)

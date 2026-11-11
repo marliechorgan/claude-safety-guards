@@ -4,7 +4,8 @@
   python3 tests/run_cases.py [guard-name ...] [-v]
 
 Each tests/<guard>.cases.json holds [{"name", "payload", "expect": "allow"|"block", "why"}], with
-optional "env", "platforms" (the sys.platform values a case applies to) and, for PostToolUse
+optional "env" (a $TESTS in a value becomes this tests folder), "platforms" (the sys.platform
+values a case applies to) and, for PostToolUse
 guards, "out" ("none"|"context"|"rewrite"), "contains" and "lacks" (text the output must or must
 not hold).
 $HOME and $CWD inside a payload are replaced by a throwaway home and working directory, and
@@ -70,7 +71,7 @@ def main(argv):
                 grun += 1
                 payload = expand(c["payload"], home, cwd)
                 payload.setdefault("cwd", cwd)
-                cenv = dict(env, **c.get("env", {}))
+                cenv = dict(env, **{k: v.replace("$TESTS", HERE) for k, v in c.get("env", {}).items()})
                 p = subprocess.run(["bash", WRAPPER, script], input=json.dumps(payload),
                                    capture_output=True, text=True, env=cenv, cwd=cwd, timeout=30)
                 got = {0: "allow", 2: "block"}.get(p.returncode, f"break(rc={p.returncode})")

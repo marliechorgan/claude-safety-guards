@@ -4,7 +4,7 @@ about: A command that got past a safety guard, or ordinary work that was blocked
 labels: safety
 ---
 
-**Guard:** (command-guard, config-guard, egress-guard, git-guard, listen-bind-guard, ingress-guard)
+**Guard:** (command-guard, config-guard, egress-guard, git-guard, listen-bind-guard, icloud-walk-guard, ingress-guard)
 
 **The exact command or tool call:**
 

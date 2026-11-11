@@ -38,6 +38,7 @@ Restart Claude Code so the hooks load. Then read [How to set it up well](#how-to
 | `egress-guard` | Bash, WebFetch | Sending local data to a host you haven't allowed: uploads and posts with curl or wget, `nc`, `scp`/`rsync` to remote machines |
 | `git-guard` | Bash | Git commands that destroy work: `reset --hard`, `clean -f`, `checkout .`, `restore .`, `stash drop/clear`, `push --force` (`--force-with-lease` is allowed), `branch -D` |
 | `listen-bind-guard` | Bash | Dev servers and tunnels exposed beyond your machine (`0.0.0.0`, `--host 0.0.0.0`, ngrok, cloudflared) |
+| `icloud-walk-guard` | Bash (macOS only) | Searches that would walk into iCloud-synced folders and pull evicted files back onto the disk: a recursive `find`, `bfs`, `du`, `rg`, `grep -r`, `fd`, `tree` or `ls -R` from `/`, your home folder or `~/Library`, or inside `~/Desktop` or `~/Documents`, unless it prunes or excludes them |
 | `ingress-guard` | Web fetches, web search, MCP tools (add `Bash` to its matcher in `hooks/hooks.json` to also scan `curl` output) | Hidden instructions in fetched content: invisible Unicode, tag characters, bidirectional controls |
 | `guard-run` | every guard | Runs each guard, keeps a log of what it blocked, and refuses to proceed if a guard file is missing, empty or half-written |
 
@@ -45,7 +46,7 @@ Every block tells Claude what to do instead, so the work carries on safely rathe
 
 **Letting one command through.** A blocked command can be re-run with the prefix `CLAUDE_GUARD_OVERRIDE='why' `, and the reason is logged. Be clear about what this is: Claude writes the commands, so it can add the prefix too. It's a logged speed bump that makes the agent stop and state a reason, not a lock. It is never accepted for the agent's own settings, hooks or instructions (config-guard), or for the hard floors (protected folders, disks, backups). To refuse all overrides, set `CLAUDE_SAFETY_UNATTENDED=1`, which is also the right setting for scheduled and headless runs.
 
-**Settings.** Copy `config.example.json` to `~/.config/claude-safety/config.json` and edit it: the folders that must never be deleted, where deletes are fine, your agent's control files, secret file patterns, and hosts data may be sent to. The example allows no upload hosts: add one only when the agent genuinely needs to send data there, because a code-hosting or package API also accepts uploads (allowing `api.github.com` lets an agent post any file to a public gist). See [CONTRACT.md](CONTRACT.md).
+**Settings.** Copy `config.example.json` to `~/.config/claude-safety/config.json` and edit it: the folders that must never be deleted, where deletes are fine, your agent's control files, secret file patterns, and hosts data may be sent to, and the folders iCloud syncs. The example allows no upload hosts: add one only when the agent genuinely needs to send data there, because a code-hosting or package API also accepts uploads (allowing `api.github.com` lets an agent post any file to a public gist). See [CONTRACT.md](CONTRACT.md).
 
 ## How to set it up well: the layers
 
@@ -71,9 +72,35 @@ No single control is enough. These are the layers, weakest first, and what each 
 
 **10. Know what guards can't do.** An agent that can write and run code can in principle do anything your user account can; guards raise the cost and catch the common and the accidental. For untrusted work (a stranger's repository, a scraped page you'll act on), use a container or a separate machine account. When you clone someone else's repo, rename its `CLAUDE.md`, `AGENTS.md` and `.claude/` before working in it (the `oss-contribute` skill in [claude-setup](https://github.com/marliechorgan/claude-setup) does this), because they load as instructions.
 
+## The iCloud walk guard
+
+macOS only; on any other system `icloud-walk-guard` allows everything.
+
+With iCloud Desktop and Documents sync on, macOS moves files and packages you have not opened lately to the cloud to save space. Walking into one, or reading it, downloads it again. An agent's search that starts at `/`, `~` or `~/Library` does that to thousands of items at once, and can pull tens of gigabytes back onto the disk in minutes. Listing a folder (`ls ~/Documents`) or naming one file does not.
+
+```text
+$ du -sh ~
+
+BLOCKED by icloud-walk-guard [walk-above]: `du` starting at `~` would walk into the iCloud-synced folders ~/Desktop, ~/Documents, ~/Library/Mobile Documents without keeping out of them. With iCloud Desktop and Documents sync, a file or package that has been evicted to the cloud is downloaded when a walk goes into it, so one wide search can pull tens of gigabytes back onto the disk.
+DO THIS INSTEAD: run the same search with the synced folders left out: `du -I Desktop -I Documents -I 'Mobile Documents' -sh ~`. Or start in a narrower folder that is not synced (a project folder, /tmp). If the whole walk really is needed, ask the person to run it in their own terminal.
+```
+
+It judges `find`, `bfs`, `du`, `rg`, `grep -r`, `fd`, `tree` and `ls -R`, through wrappers, `sh -c`, chains, `find -exec` and a `cd` earlier in the same command. A walk is refused when it starts above a synced folder (`/`, `/Users`, your home folder, `~/Library`) or inside one, unless the command keeps out in a way that really stops the walk: `find -prune`, `du -I`, `rg --glob '!x'`, `grep --exclude-dir`, `fd -E`, `tree -I`, or a depth limit that stops above the folder (inside a synced folder, a limit of 1). Look-alikes do not count: `find ! -path` only hides output, `du -d` only limits what is printed, `-prune` is ignored by `find` when `-delete` or `-depth` is present, and excluding some synced folders but not all of them still leaves the others open. From `/`, the Data volume (`/System/Volumes/Data`) is a second route to the same home, so each route needs its own exclusion.
+
+The folders come from `icloud_paths` in your settings (default `~/Desktop`, `~/Documents`, `~/Library/Mobile Documents`), resolved from `$HOME`. If you sync other folders, add them; if you keep a code folder under `~/Documents`, list the synced folders more narrowly, or set `[]` to switch the guard off.
+
+What it does not do:
+
+- It denies with a hint that carries the pruned form of the command. It never rewrites the command for you.
+- It sees shell tools, not programs. A walk made by a language's own file API (a script calling `os.walk`, `glob`, `Dir.glob`) is not seen, and neither is Spotlight, Finder, Quick Look, a backup tool or any other app. Walkers it does not know (`ag`, `ack`, `ncdu`, `dust`) are not judged.
+- It cannot judge a start it cannot resolve: a `$(...)` result, `${HOME:-x}`, `~user`, or a variable set outside the command. Those are allowed.
+- It does not follow links met during the walk, and a recursive tool pointed at a single file inside a synced folder is refused like any other walk (`rg token ~/Documents/a.txt`).
+- Inside a synced folder only a depth limit counts. Skipping package types (such as `*.app`) is not recognised.
+- Case-sensitive volumes are treated as case-insensitive, which can over-block.
+
 ## Known limits
 
-- **Speed.** Claude Code runs the guards in parallel, so a shell command waits about 0.15 seconds for all five (129 to 224 ms on an M-series Mac; about half a second if they ran one after another). Remove a guard from `hooks/hooks.json` if you don't need it.
+- **Speed.** Claude Code runs the guards in parallel, so a shell command waits about 0.15 seconds for the five guards that were timed (129 to 224 ms on an M-series Mac, measured before `icloud-walk-guard` was added; about half a second if they ran one after another). Remove a guard from `hooks/hooks.json` if you don't need it.
 - **Links made by something else.** A delete through a link is followed when the link is already on disk or the same command made it with `ln -s`. One made by `tar -x` or a script earlier in the command is not.
 - **One-word host names.** `curl -d @file intranet/in` is not judged, because a word with no dot can't be told from an ordinary argument. Dotted and numeric hosts are.
 - **Commands built at run time.** Text generated by `sed`, `awk` or a file and piped into `sh` is only partly visible to the guards; a script file the agent writes and then runs is judged by how it's run, not by what's inside it.
@@ -97,7 +124,7 @@ Needs bash and python3 only. Tested on macOS; Linux should work but is less test
 ```
 guards/      the hooks that block dangerous actions, plus the wrapper that runs them
 hooks/       the wiring that tells Claude Code when to run each guard
-tests/       775 test cases across the guards, and the wrapper's tests
+tests/       980 test cases across the guards, and the wrapper's tests
 test-kit/    tools to attack your own guards and replay real commands
 managed/     macOS installer that makes the guards impossible to switch off
 docs/        the visual walkthrough (PDF and interactive HTML)

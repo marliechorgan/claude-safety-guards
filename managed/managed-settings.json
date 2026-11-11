@@ -33,6 +33,12 @@
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
             "args": ["listen-bind-guard.sh"],
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
+            "args": ["icloud-walk-guard.sh"],
+            "timeout": 10
           }
         ]
       },

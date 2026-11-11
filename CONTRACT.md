@@ -30,6 +30,7 @@ It reads the first file that exists of `$CLAUDE_SAFETY_CONFIG`, `$CLAUDE_PLUGIN_
 | `control_files` | The agent's own rules: never written by the agent | `~/.claude/settings.json`, `~/.claude/settings.local.json`, `~/.claude/CLAUDE.md`, `~/.claude/hooks`, `~/.claude/agents`, `~/.claude/skills`, `~/.claude/plugins` (so the guards themselves can't be edited), `~/.config/claude-safety` (their settings), `~/.zshrc`, `~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshenv`, `~/.zprofile`, `~/.ssh`, `~/.gnupg`, `~/.gitconfig`, `~/.config/git`, `~/.config/fish`, `~/.config/gh/hosts.yml`, and in any project `.claude/settings.json`, `.claude/settings.local.json`, `.git/hooks`, `.git/config` |
 | `secret_patterns` | Files the agent must not write (reading is not blocked; keep secrets out of the project) | `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `.netrc`, `.npmrc`, `.pypirc`, `credentials*`, `*.p12`, `*.pfx`, `*.jks`, `*.kdbx`, `*.keychain-db`, `*.ovpn`, `secring*` |
 | `egress_allowed_hosts` | Hosts an agent may send data to | `[]` |
+| `icloud_paths` | Folders synced by iCloud, where a recursive search must not go unless it keeps out of them (`icloud-walk-guard`; macOS only) | `~/Desktop`, `~/Documents`, `~/Library/Mobile Documents` |
 | `unattended` | Stricter mode for scheduled or headless runs | `1` when `CLAUDE_SAFETY_UNATTENDED=1`, else `0` |
 
 ## Override and unattended mode

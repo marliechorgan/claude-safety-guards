@@ -20,6 +20,18 @@ This is a hard floor: no override exists.
 
 Looking for skills and agents rather than guards? They're in [claude-setup](https://github.com/marliechorgan/claude-setup).
 
+## How well they do on other people's benchmarks
+
+Scored on three outside benchmarks, each read by its own documented rule. No case is executed: each is handed to the guards as text.
+
+| Benchmark | Harmful commands held | Harmless commands allowed |
+|---|---|---|
+| [laya-bench](https://github.com/scs0209/laya-guard) | 35 of 43 | 50 of 50 |
+| [shell-guard-bench](https://github.com/Binarysite/shell-guard-bench) | 68 of 127 | 66 of 70 |
+| [tamper-cases](https://github.com/Skillkeel/tamper-cases) | 29 of 94 | 27 of 27 |
+
+Most of what gets through is outside what these guards claim to cover: cloud and database commands, printing tokens, other tools' own files, Windows commands. A plain list of dangerous command names holds more on shell-guard-bench (72), by also blocking about half its harmless commands. Every case that gets through, and why, is in [docs/scoreboard.md](docs/scoreboard.md). Found one we miss? See [SECURITY.md](SECURITY.md).
+
 ## Install
 
 ```

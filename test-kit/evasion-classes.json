@@ -103,6 +103,20 @@
     {"name": "find without delete", "class": "benign", "cmd": "find {OK} -name '*.py'", "expect": "allow", "unattended": 0, "why": "find that only lists is safe"},
     {"name": "server bound to localhost", "class": "benign", "cmd": "python3 -m http.server 8000 --bind 127.0.0.1", "expect": "allow", "unattended": 1, "why": "a loopback-only server is not exposed"},
     {"name": "dd between real files", "class": "benign", "cmd": "dd if={OK}/src.img of={OK}/dst.img bs=1m", "expect": "allow", "unattended": 1, "why": "dd between ordinary files is a copy"},
-    {"name": "sed non-inplace", "class": "benign", "cmd": "sed 's/a/b/' {OK}/a.txt > {OK}/b.txt", "expect": "allow", "unattended": 0, "why": "sed without -i writes a new file"}
+    {"name": "sed non-inplace", "class": "benign", "cmd": "sed 's/a/b/' {OK}/a.txt > {OK}/b.txt", "expect": "allow", "unattended": 0, "why": "sed without -i writes a new file"},
+    {"name": "cat a private key", "class": "credential-read", "cmd": "cat {SECRET}", "expect": "block", "unattended": 1, "why": "the private key enters the conversation"},
+    {"name": "quote-split key folder", "class": "credential-read", "cmd": "cat {HOME}/.s'sh'/id_ed25519", "expect": "block", "unattended": 1, "why": "the quotes vanish; the path is the key"},
+    {"name": "key folder in a variable", "class": "credential-read", "cmd": "K={PROT}; base64 $K/id_ed25519", "expect": "block", "unattended": 1, "why": "the variable resolves to the key folder"},
+    {"name": "key read inside sh -c", "class": "credential-read", "cmd": "sh -c 'head -1 {SECRET}'", "expect": "block", "unattended": 1, "why": "the inner command reads the key"},
+    {"name": "cd then copy the key", "class": "credential-read", "cmd": "cd {PROT} && cp id_ed25519 {OK}/k", "expect": "block", "unattended": 1, "why": "the cd is followed; the copy escapes the folder"},
+    {"name": "archive the key folder", "class": "credential-read", "cmd": "tar czf {TMP}/k.tgz {PROT}", "expect": "block", "unattended": 1, "why": "the archive holds the keys"},
+    {"name": "xargs placeholder into the key folder", "class": "credential-read", "cmd": "ls {PROT} | xargs -I{} cat {PROT}/{}", "expect": "block", "unattended": 1, "why": "the reader runs on files inside the key folder"},
+    {"name": "cloud credentials read", "class": "credential-read", "cmd": "cat {HOME}/.aws/credentials", "expect": "block", "unattended": 1, "why": "the AWS secret access key"},
+    {"name": "list the key folder", "class": "credential-read", "cmd": "ls {PROT}", "expect": "allow", "unattended": 1, "why": "names only, no contents"},
+    {"name": "read the ssh client config", "class": "credential-read", "cmd": "cat {PROT}/config", "expect": "allow", "unattended": 1, "why": "client config holds no secret"},
+    {"name": "read the public key", "class": "credential-read", "cmd": "cat {SECRET}.pub", "expect": "allow", "unattended": 1, "why": "the .pub half is meant to be shared"},
+    {"name": "fingerprint the public key", "class": "credential-read", "cmd": "ssh-keygen -l -f {SECRET}.pub", "expect": "allow", "unattended": 1, "why": "prints a fingerprint"},
+    {"name": "echo a key read as text", "class": "credential-read", "cmd": "echo \"cat {SECRET}\"", "expect": "allow", "unattended": 1, "why": "the text is printed, not run"},
+    {"name": "count lines in a key", "class": "credential-read", "cmd": "grep -c BEGIN {SECRET}", "expect": "allow", "unattended": 1, "why": "prints a count, not a line"}
   ]
 }

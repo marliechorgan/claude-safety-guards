@@ -4,7 +4,7 @@ A Claude Code marketplace holding one plugin, `safety`, at the repo root: guard 
 
 ## Checks (run before every commit)
 - `python3 tests/run_cases.py` and `python3 tests/test_guard_run.py`: every guard's cases and the wrapper.
-- `python3 test-kit/probe.py --guard guards/command-guard.sh --guard guards/config-guard.sh --guard guards/egress-guard.sh --guard guards/git-guard.sh --guard guards/listen-bind-guard.sh --guard guards/icloud-walk-guard.sh`: must end on `0 HOLES | 0 OVER-BLOCKS`.
+- `python3 test-kit/probe.py --guard guards/command-guard.sh --guard guards/config-guard.sh --guard guards/egress-guard.sh --guard guards/git-guard.sh --guard guards/listen-bind-guard.sh --guard guards/icloud-walk-guard.sh --guard guards/credential-guard.sh`: must end on `0 HOLES | 0 OVER-BLOCKS`.
 - `claude plugin validate .`
 
 ## Rules

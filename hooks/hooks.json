@@ -34,6 +34,11 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/icloud-walk-guard.sh\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/credential-guard.sh\"",
+            "timeout": 10
           }
         ]
       },

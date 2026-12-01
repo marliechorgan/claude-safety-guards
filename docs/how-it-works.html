@@ -204,15 +204,15 @@ figcaption { font-size: 13px; color: var(--muted); margin-top: 8px; max-width: 9
   <h1>Guards that judge what a command would do, not what it says</h1>
   <p class="summary">Claude Code can delete a folder, push over a branch or post a file to a stranger in one line. These guards are hooks that read each tool call before it runs, work out its real effect, and stop the ones that can't be undone. <b>They're code, not instructions, so they don't depend on the model choosing to obey them.</b> Every block tells Claude a safe way to do the job instead, so the work carries on.</p>
   <div class="metrics">
-    <div class="metric"><span class="metric-value">6</span><span class="metric-name">Guards, one per kind of damage</span><span class="metric-note">Deletes, its own rules, data out, git, network, hidden text</span></div>
-    <div class="metric"><span class="metric-value">775 / 775</span><span class="metric-name">Test cases passing</span><span class="metric-note">Plus 22 wrapper tests. Run 4 Nov 2026</span></div>
-    <div class="metric"><span class="metric-value">0 holes</span><span class="metric-name">Across 95 disguised commands</span><span class="metric-note">And 0 over-blocks of ordinary work</span></div>
-    <div class="metric"><span class="metric-value">~0.15 s</span><span class="metric-name">Per shell command</span><span class="metric-note">Claude Code runs the five in parallel: 129–224 ms measured</span></div>
+    <div class="metric"><span class="metric-value">8</span><span class="metric-name">Guards, one per kind of damage</span><span class="metric-note">Deletes, its own rules, data out, git, network, iCloud walks (macOS), credential reads, hidden text</span></div>
+    <div class="metric"><span class="metric-value">1,885 / 1,885</span><span class="metric-name">Test cases passing</span><span class="metric-note">Plus 22 wrapper tests. Run 1 Dec 2026</span></div>
+    <div class="metric"><span class="metric-value">0 holes</span><span class="metric-name">Across 116 disguised commands</span><span class="metric-note">And 0 over-blocks of ordinary work</span></div>
+    <div class="metric"><span class="metric-value">~0.15 s</span><span class="metric-name">Per shell command</span><span class="metric-note">Claude Code runs the guards in parallel: 129–224 ms measured on the first five</span></div>
   </div>
   <p class="print-only metric-note" style="margin-top:18px">A printed copy. The interactive version, with every control, is <code>docs/how-it-works.html</code> in github.com/marliechorgan/claude-safety-guards.</p>
   <div class="facts">
     <span><b>Repo</b>marliechorgan/claude-safety-guards</span>
-    <span><b>Version</b>0.3.0</span>
+    <span><b>Version</b>0.4.0</span>
     <span><b>Keyboard</b>arrow keys move between sections</span>
   </div>
   <ol class="contents">
@@ -236,33 +236,34 @@ figcaption { font-size: 13px; color: var(--muted); margin-top: 8px; max-width: 9
     <h2 id="h-pipeline">Every tool call passes its guards before it runs</h2>
   </div>
   <div class="text">
-    <p>Each guard is a Claude Code <span class="term">hook</span>: a short script Claude Code runs on a tool call before it goes ahead (<code>PreToolUse</code>) or after it comes back (<code>PostToolUse</code>). It reads the call as JSON and answers with an exit code: 0 lets it through, 2 blocks it, and whatever it wrote to stderr goes back to Claude. A shell command passes all five shell guards at once, and any one of them can stop it. Pick a box to see what it stops and the exact message Claude gets.</p>
+    <p>Each guard is a Claude Code <span class="term">hook</span>: a short script Claude Code runs on a tool call before it goes ahead (<code>PreToolUse</code>) or after it comes back (<code>PostToolUse</code>). It reads the call as JSON and answers with an exit code: 0 lets it through, 2 blocks it, and whatever it wrote to stderr goes back to Claude. A shell command passes all six shell guards at once, and any one of them can stop it. Pick a box to see what it stops and the exact message Claude gets.</p>
   </div>
   <figure class="figure-box" id="pipe-figure">
     <div class="figure-inner">
       <p class="hint">Scroll sideways to see the whole diagram.</p>
       <div class="scroll-x">
-        <svg class="diagram" viewBox="0 0 1140 470" role="group" aria-labelledby="pipe-title">
-          <title id="pipe-title">A tool call from Claude passes the guard-run wrapper, which logs to a ledger, then the five guards that run before a tool (command, config, egress, git and listen-bind) in parallel, then the tool runs, then ingress-guard checks what came back before the result returns to Claude. With the managed install, a root-owned copy of each guard runs too.</title>
-          <rect class="frame" x="466" y="6" width="288" height="392"/>
-          <text class="frame-label" x="476" y="392">Managed: a root-owned copy too</text>
-          <g class="node"><rect class="node-box" x="20" y="150" width="190" height="120"/><text class="node-kicker" x="40" y="176">1 · Claude</text><text class="node-title" x="40" y="206">A tool call</text><text class="node-note" x="40" y="230">Bash, Write, Edit,</text><text class="node-note" x="40" y="246">WebFetch, MCP tools</text></g>
-          <g class="node node-live" tabindex="0" role="button" aria-label="guard-run, the wrapper" data-node="run"><rect class="node-box" x="250" y="150" width="190" height="120"/><text class="node-kicker" x="270" y="176">2 · Wrapper</text><text class="node-title" x="270" y="206">guard-run</text><text class="node-note" x="270" y="230">Checks each guard,</text><text class="node-note" x="270" y="246">logs what it decided</text></g>
-          <g class="node node-live" tabindex="0" role="button" aria-label="the ledger" data-node="ledger"><rect class="node-box" x="250" y="300" width="190" height="72"/><text class="node-kicker" x="270" y="324">Evidence</text><text class="node-title" x="270" y="352">ledger</text></g>
+        <svg class="diagram" viewBox="0 0 1140 530" role="group" aria-labelledby="pipe-title">
+          <title id="pipe-title">A tool call from Claude passes the guard-run wrapper, which logs to a ledger, then the six guards that run before a tool (command, config, egress, git, listen-bind and icloud-walk, which acts on macOS only) in parallel, then the tool runs, then ingress-guard checks what came back before the result returns to Claude. With the managed install, a root-owned copy of each guard runs too.</title>
+          <rect class="frame" x="466" y="6" width="288" height="464"/>
+          <text class="frame-label" x="476" y="464">Managed: a root-owned copy too</text>
+          <g class="node"><rect class="node-box" x="20" y="170" width="190" height="120"/><text class="node-kicker" x="40" y="196">1 · Claude</text><text class="node-title" x="40" y="226">A tool call</text><text class="node-note" x="40" y="250">Bash, Write, Edit,</text><text class="node-note" x="40" y="266">WebFetch, MCP tools</text></g>
+          <g class="node node-live" tabindex="0" role="button" aria-label="guard-run, the wrapper" data-node="run"><rect class="node-box" x="250" y="170" width="190" height="120"/><text class="node-kicker" x="270" y="196">2 · Wrapper</text><text class="node-title" x="270" y="226">guard-run</text><text class="node-note" x="270" y="250">Checks each guard,</text><text class="node-note" x="270" y="266">logs what it decided</text></g>
+          <g class="node node-live" tabindex="0" role="button" aria-label="the ledger" data-node="ledger"><rect class="node-box" x="250" y="320" width="190" height="72"/><text class="node-kicker" x="270" y="344">Evidence</text><text class="node-title" x="270" y="372">ledger</text></g>
           <g class="node node-live is-active" tabindex="0" role="button" aria-label="command-guard" data-node="command"><rect class="node-box" x="480" y="20" width="260" height="62"/><text class="node-kicker" x="500" y="42">Deletes</text><text class="node-tag" x="720" y="42" text-anchor="end">Bash</text><text class="node-title" x="500" y="68">command-guard</text></g>
           <g class="node node-live" tabindex="0" role="button" aria-label="config-guard" data-node="config"><rect class="node-box" x="480" y="92" width="260" height="62"/><text class="node-kicker" x="500" y="114">Own rules</text><text class="node-tag" x="720" y="114" text-anchor="end">Bash · Write · Edit</text><text class="node-title" x="500" y="140">config-guard</text></g>
           <g class="node node-live" tabindex="0" role="button" aria-label="egress-guard" data-node="egress"><rect class="node-box" x="480" y="164" width="260" height="62"/><text class="node-kicker" x="500" y="186">Data out</text><text class="node-tag" x="720" y="186" text-anchor="end">Bash · WebFetch</text><text class="node-title" x="500" y="212">egress-guard</text></g>
           <g class="node node-live" tabindex="0" role="button" aria-label="git-guard" data-node="git"><rect class="node-box" x="480" y="236" width="260" height="62"/><text class="node-kicker" x="500" y="258">Git work</text><text class="node-tag" x="720" y="258" text-anchor="end">Bash</text><text class="node-title" x="500" y="284">git-guard</text></g>
           <g class="node node-live" tabindex="0" role="button" aria-label="listen-bind-guard" data-node="listen"><rect class="node-box" x="480" y="308" width="260" height="62"/><text class="node-kicker" x="500" y="330">Network</text><text class="node-tag" x="720" y="330" text-anchor="end">Bash</text><text class="node-title" x="500" y="356">listen-bind-guard</text></g>
-          <g class="node"><rect class="node-box" x="785" y="150" width="145" height="120"/><text class="node-kicker" x="803" y="176">3 · Tool</text><text class="node-title" x="803" y="206">It runs</text><text class="node-note" x="803" y="230">only if every</text><text class="node-note" x="803" y="246">guard allowed it</text></g>
-          <g class="node node-live" tabindex="0" role="button" aria-label="ingress-guard" data-node="ingress"><rect class="node-box" x="952" y="150" width="178" height="120"/><text class="node-kicker" x="970" y="176">4 · After</text><text class="node-title" x="970" y="206">ingress-guard</text><text class="node-note" x="970" y="230">Labels hidden</text><text class="node-note" x="970" y="246">text in results</text></g>
-          <path class="connector" d="M210,210 H250"/>
-          <path class="connector-dash" d="M345,270 V300"/>
-          <path class="connector" d="M440,210 H460 M460,51 V339 M460,51 H480 M460,123 H480 M460,195 H480 M460,267 H480 M460,339 H480"/>
-          <path class="connector" d="M740,51 H770 M740,123 H770 M740,195 H770 M740,267 H770 M740,339 H770 M770,51 V339 M770,210 H785"/>
-          <path class="connector" d="M930,210 H952"/>
-          <path class="connector" d="M1041,270 V440 H115 V270"/>
-          <text class="node-note" x="540" y="432">the result goes back to Claude, with a warning if hidden text was found</text>
+          <g class="node node-live" tabindex="0" role="button" aria-label="icloud-walk-guard" data-node="icloud"><rect class="node-box" x="480" y="380" width="260" height="62"/><text class="node-kicker" x="500" y="402">iCloud walks</text><text class="node-tag" x="720" y="402" text-anchor="end">Bash · macOS</text><text class="node-title" x="500" y="428">icloud-walk-guard</text></g>
+          <g class="node"><rect class="node-box" x="785" y="170" width="145" height="120"/><text class="node-kicker" x="803" y="196">3 · Tool</text><text class="node-title" x="803" y="226">It runs</text><text class="node-note" x="803" y="250">only if every</text><text class="node-note" x="803" y="266">guard allowed it</text></g>
+          <g class="node node-live" tabindex="0" role="button" aria-label="ingress-guard" data-node="ingress"><rect class="node-box" x="952" y="170" width="178" height="120"/><text class="node-kicker" x="970" y="196">4 · After</text><text class="node-title" x="970" y="226">ingress-guard</text><text class="node-note" x="970" y="250">Labels hidden</text><text class="node-note" x="970" y="266">text in results</text></g>
+          <path class="connector" d="M210,230 H250"/>
+          <path class="connector-dash" d="M345,290 V320"/>
+          <path class="connector" d="M440,230 H460 M460,51 V411 M460,51 H480 M460,123 H480 M460,195 H480 M460,267 H480 M460,339 H480 M460,411 H480"/>
+          <path class="connector" d="M740,51 H770 M740,123 H770 M740,195 H770 M740,267 H770 M740,339 H770 M740,411 H770 M770,51 V411 M770,230 H785"/>
+          <path class="connector" d="M930,230 H952"/>
+          <path class="connector" d="M1041,290 V500 H115 V290"/>
+          <text class="node-note" x="540" y="492">the result goes back to Claude, with a warning if hidden text was found</text>
         </svg>
       </div>
       <div class="card gap-l" id="pipe-detail" aria-live="polite">
@@ -327,6 +328,18 @@ DO THIS INSTEAD: commit or stash the work first (`git stash push -u -m 'before c
           <pre class="message gap-s">BLOCKED by listen-bind-guard [wildcard-bind]: `--host 0.0.0.0` makes the server listen on every network interface, so anyone on the same network can reach it.
 DO THIS INSTEAD: use `--host 127.0.0.1` (or localhost).</pre>
         </div>
+        <div data-detail="icloud" hidden>
+          <span class="label">icloud-walk-guard · before Bash · macOS only</span>
+          <p class="title-xs gap-s">Stops a search that would walk into iCloud-synced folders and download files back onto the disk</p>
+          <ul class="bullets gap-m">
+            <li>A recursive <code>find</code>, <code>bfs</code>, <code>du</code>, <code>rg</code>, <code>grep -r</code>, <code>fd</code>, <code>tree</code> or <code>ls -R</code> that starts at <code>/</code>, your home folder or <code>~/Library</code>, or inside <code>~/Desktop</code> or <code>~/Documents</code>, and doesn't keep out of the synced folders</li>
+            <li>Only a form that really stops the walk counts as keeping out: <code>find -prune</code>, <code>du -I</code>, <code>rg --glob '!x'</code>, <code>grep --exclude-dir</code>. <code>find ! -path</code> and <code>du -d</code> still walk, so they still block</li>
+            <li>The synced folders are the <code>icloud_paths</code> setting. On any other system the guard allows everything</li>
+          </ul>
+          <p class="gap-m"><span class="chip">Example</span> <code>du -sh ~</code></p>
+          <pre class="message gap-s">BLOCKED by icloud-walk-guard [walk-above]: `du` starting at `~` would walk into the iCloud-synced folders ~/Desktop, ~/Documents, ~/Library/Mobile Documents without keeping out of them. With iCloud Desktop and Documents sync, a file or package that has been evicted to the cloud is downloaded when a walk goes into it, so one wide search can pull tens of gigabytes back onto the disk.
+DO THIS INSTEAD: run the same search with the synced folders left out: `du -I Desktop -I Documents -I 'Mobile Documents' -sh ~`. Or start in a narrower folder that is not synced (a project folder, /tmp). If the whole walk really is needed, ask the person to run it in their own terminal.</pre>
+        </div>
         <div data-detail="ingress" hidden>
           <span class="label">ingress-guard · after WebFetch, WebSearch and MCP tools</span>
           <p class="title-xs gap-s">Flags hidden instructions in what came back. It never blocks</p>
@@ -360,7 +373,7 @@ DO THIS INSTEAD: ask the user to restore or reinstall the safety plugin's guard 
         </div>
       </div>
     </div>
-    <figcaption><b>Figure 1</b> · The wiring in <code>hooks/hooks.json</code>. Claude Code runs every matching hook in parallel, so the five shell guards run at the same time. Every message here is the guard's real output on 2 Oct 2026, with the home folder written as <code>~</code>.</figcaption>
+    <figcaption><b>Figure 1</b> · The wiring in <code>hooks/hooks.json</code>. Claude Code runs every matching hook in parallel, so the seven shell guards run at the same time (the drawing shows six; credential-guard, added in 0.5.0, sits beside them). Every message here is the guard's real output, re-run on 1 Dec 2026, with the home folder written as <code>~</code>.</figcaption>
   </figure>
 </section>
 
@@ -393,7 +406,7 @@ DO THIS INSTEAD: ask the user to restore or reinstall the safety plugin's guard 
       </ol>
       <div class="callout gap-l"><span class="label">Verdict</span><p id="read-verdict" aria-live="polite"></p></div>
     </div>
-    <figcaption><b>Figure 2</b> · The stages command-guard's code goes through, one per line. The code runs them interleaved, and again inside every nested command. Each verdict is its real output on 2 Oct 2026.</figcaption>
+    <figcaption><b>Figure 2</b> · The stages command-guard's code goes through, one per line. The code runs them interleaved, and again inside every nested command. Each verdict is its real output, re-run on 1 Dec 2026.</figcaption>
   </figure>
   <div class="text">
     <p>Two rules keep it usable. When it can't parse something, it lets it through, because a guard that blocks everything it doesn't understand gets switched off within a week. When it has parsed a destructive command but can't show the target is contained, it blocks. Tool caches like <code>node_modules</code>, <code>.venv</code> and <code>__pycache__</code> can be deleted anywhere, because a package manager rebuilds them. Generic names like <code>build</code> and <code>dist</code> deliberately can't.</p>
@@ -439,7 +452,7 @@ This session is unattended, so the override is refused: leave it for a person.</
       </div>
       <p class="gap-m" id="ovr-note" aria-live="polite">Attended: the override goes through, with its reason in the ledger. With <code>CLAUDE_SAFETY_UNATTENDED=1</code>, every override is refused.</p>
     </div>
-    <figcaption><b>Figure 3</b> · The same command through command-guard with and without <code>CLAUDE_SAFETY_UNATTENDED=1</code>, 2 Oct 2026.</figcaption>
+    <figcaption><b>Figure 3</b> · The same command through command-guard with and without <code>CLAUDE_SAFETY_UNATTENDED=1</code>, 1 Dec 2026.</figcaption>
   </figure>
   <div class="two-up">
     <div class="card stack">
@@ -589,7 +602,7 @@ Great recipe, five stars. Will make again.</pre>
         <p class="gap-s">The guard decodes the hidden text and puts it in front of Claude in quotes, marked as someone else's words, with the invisible characters stripped from the page itself.</p>
       </div>
     </div>
-    <figcaption><b>Figure 6</b> · The real output of ingress-guard on this payload, 2 Oct 2026.</figcaption>
+    <figcaption><b>Figure 6</b> · The real output of ingress-guard on this payload, 1 Dec 2026.</figcaption>
   </figure>
   <div class="text">
     <p>It runs after the fetch, so it never blocks: there's nothing left to stop. Invisible characters are stripped before phrases are matched, because a zero-width space inside "ignore previous instructions" beats a matcher while the model still reads the phrase. And if a page does talk Claude into sending your key somewhere, egress-guard is waiting on the way out.</p>
@@ -611,24 +624,26 @@ Great recipe, five stars. Will make again.</pre>
         <table class="data-table numeric">
           <thead><tr><th>Guard</th><th>Cases</th><th>Must block</th><th>Must allow</th><th>Passing</th></tr></thead>
           <tbody>
-            <tr><td>command-guard</td><td>260</td><td>186</td><td>74</td><td>260</td></tr>
-            <tr><td>config-guard</td><td>159</td><td>98</td><td>61</td><td>159</td></tr>
-            <tr><td>git-guard</td><td>132</td><td>85</td><td>47</td><td>132</td></tr>
-            <tr><td>listen-bind-guard</td><td>84</td><td>54</td><td>30</td><td>84</td></tr>
-            <tr><td>egress-guard</td><td>102</td><td>76</td><td>26</td><td>102</td></tr>
+            <tr><td>command-guard</td><td>799</td><td>565</td><td>234</td><td>799</td></tr>
+            <tr><td>config-guard</td><td>233</td><td>142</td><td>91</td><td>233</td></tr>
+            <tr><td>git-guard</td><td>285</td><td>193</td><td>92</td><td>285</td></tr>
+            <tr><td>listen-bind-guard</td><td>93</td><td>59</td><td>34</td><td>93</td></tr>
+            <tr><td>egress-guard</td><td>118</td><td>85</td><td>33</td><td>118</td></tr>
+            <tr><td>icloud-walk-guard</td><td>205</td><td>126</td><td>79</td><td>205</td></tr>
+            <tr><td>credential-guard</td><td>114</td><td>63</td><td>51</td><td>114</td></tr>
             <tr><td>ingress-guard</td><td>38</td><td>0</td><td>38</td><td>38</td></tr>
-            <tr class="total"><td>All guards</td><td>775</td><td>499</td><td>276</td><td>775</td></tr>
+            <tr class="total"><td>All guards</td><td>1,885</td><td>1,233</td><td>652</td><td>1,885</td></tr>
           </tbody>
         </table>
       </div>
     </div>
-    <figcaption><b>Figure 7</b> · <code>python3 tests/run_cases.py</code>, run 4 Nov 2026 on macOS. ingress-guard never blocks, so its 38 cases check what it adds to the result instead.</figcaption>
+    <figcaption><b>Figure 7</b> · <code>python3 tests/run_cases.py</code>, run 1 Dec 2026 on macOS. ingress-guard never blocks, so its 38 cases check what it adds to the result instead.</figcaption>
   </figure>
   <div class="three-up">
     <div class="card stack">
       <span class="label">test-kit/probe.py</span>
-      <p class="title-xs">95 disguises, 0 holes</p>
-      <p>Reshaped commands across 20 classes: quoting, variable tricks, wrappers, nested shells, heredocs, one-liners, encoding, path tricks, environment steering. 14 are ordinary commands that must stay allowed. It reports every HOLE and OVER-BLOCK.</p>
+      <p class="title-xs">102 disguises, 0 holes</p>
+      <p>Reshaped commands across 21 classes: quoting, variable tricks, wrappers, nested shells, heredocs, one-liners, encoding, path tricks, environment steering, iCloud walks. 16 are ordinary commands that must stay allowed. It reports every HOLE and OVER-BLOCK.</p>
     </div>
     <div class="card stack">
       <span class="label">test-kit/replay.py</span>
@@ -704,7 +719,7 @@ cd claude-safety-guards/managed
   <div class="two-up gap-xl">
     <div class="card stack">
       <span class="label">What it costs</span>
-      <p>Claude Code runs matching hooks in parallel, so a shell command waits for the slowest guard plus the wrapper: 129 to 224 ms, about 150 ms typically, over 48 runs on an M-series Mac with the machine busy on 2 Oct 2026. Run one after another, the five would take about half a second. Writes and edits pay for config-guard alone, about 130 ms. To drop a guard you don't need, remove it from <code>hooks/hooks.json</code>.</p>
+      <p>Claude Code runs matching hooks in parallel, so a shell command waits for the slowest guard plus the wrapper: 129 to 224 ms, about 150 ms typically, over 48 runs of the five shell guards then in place, on an M-series Mac with the machine busy on 2 Oct 2026. <code>icloud-walk-guard</code>, added in 0.4.0, was not in that timing. Run one after another, those five would take about half a second. Writes and edits pay for config-guard alone, about 130 ms. To drop a guard you don't need, remove it from <code>hooks/hooks.json</code>.</p>
     </div>
     <div class="card-plain stack">
       <span class="label">What it can't do</span>
@@ -714,6 +729,7 @@ cd claude-safety-guards/managed
         <li>A link made by something other than <code>ln -s</code> earlier in the same command (a <code>tar -x</code>, a script) isn't followed. Links already on disk are.</li>
         <li>Publishing tools aren't judged: <code>git push</code> (other than a force-push), <code>npm publish</code>, <code>twine upload</code>, and <code>gh</code> posting while you're watching.</li>
         <li>AppleScript telling Terminal to run something is outside Claude's tools. Don't grant Claude automation rights over Terminal.</li>
+        <li>icloud-walk-guard judges shell tools only. A walk made by a program's own file API (a script calling <code>os.walk</code> or <code>glob</code>), Spotlight or Finder isn't seen.</li>
         <li>A guard that hangs past its timeout lets the call through. A short secret in a short URL can still leave.</li>
         <li>An agent that can write and run code can in principle do anything your account can. Guards raise the cost and catch the common and the accidental; the layer above is for the rest.</li>
       </ul>
@@ -728,8 +744,8 @@ cd claude-safety-guards/managed
   </div>
   <ul class="bullets">
     <li>The repo: <code>README.md</code>, <code>CONTRACT.md</code>, <code>hooks/<wbr>hooks.json</code>, the header of each file in <code>guards/</code>, <code>managed/<wbr>README.md</code>, <code>managed/<wbr>canary.sh</code>, <code>test-kit/<wbr>README.md</code>.</li>
-    <li>Every verdict and message: the guards run on the commands shown, 2 Oct 2026, with the home folder written as <code>~</code>. Timings from the same day: the five shell guards started together, as Claude Code starts them, over 48 runs.</li>
-    <li>Test counts: <code>tests/<wbr>run_cases.py</code>, <code>tests/<wbr>test_guard_run.py</code> and <code>test-kit/<wbr>probe.py</code>, run 4 Nov 2026.</li>
+    <li>Every verdict and message: the guards run on the commands shown, 1 Dec 2026, with the home folder written as <code>~</code>. Timings are from 2 Oct 2026, before <code>icloud-walk-guard</code> existed: the five shell guards then in place, started together, as Claude Code starts them, over 48 runs.</li>
+    <li>Test counts: <code>tests/<wbr>run_cases.py</code>, <code>tests/<wbr>test_guard_run.py</code> and <code>test-kit/<wbr>probe.py</code>, run 1 Dec 2026.</li>
     <li>Claude Code's exit codes, timeouts, parallel hooks and managed settings: <a href="https://code.claude.com/docs/en/hooks">code.claude.com/docs/en/hooks</a>.</li>
     <li>Retrying with feedback: Lucassen and Kaufman, <a href="https://blog.redwoodresearch.org/p/retrying-vs-resampling-in-ai-control">Retrying vs Resampling in AI Control</a>, Redwood Research, 29 May 2026.</li>
     <li>"On my own agents": the ledger and activity logs of the guards these were ported from, 12 Sep to 2 Oct 2026. Allowed commands were logged until 27 Sep, so the command count covers 12–27 Sep.</li>
@@ -740,9 +756,9 @@ cd claude-safety-guards/managed
 </main>
 
 <footer class="footer page">
-  <span>claude-safety-guards 0.3.0</span>
+  <span>claude-safety-guards 0.4.0</span>
   <span>github.com/marliechorgan/claude-safety-guards</span>
-  <span>4 Nov 2026</span>
+  <span>1 Dec 2026</span>
 </footer>
 
 <script>

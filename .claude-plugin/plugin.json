@@ -1,7 +1,7 @@
 {
   "name": "safety",
   "description": "Guards for Claude Code that block destructive commands, edits to the agent's own settings and secrets, data leaving your machine, destructive git, network-exposed dev servers, searches that walk into iCloud-synced folders and hidden instructions in web content. Includes a test kit and a macOS managed-settings installer.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "author": {
     "name": "Charlie Morgan"
   },

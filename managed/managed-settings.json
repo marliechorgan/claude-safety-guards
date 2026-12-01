@@ -39,6 +39,12 @@
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
             "args": ["icloud-walk-guard.sh"],
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
+            "args": ["credential-guard.sh"],
+            "timeout": 10
           }
         ]
       },

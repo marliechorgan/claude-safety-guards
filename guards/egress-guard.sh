@@ -594,8 +594,10 @@ def positional(args, takes_value):
 SEND_CODE = re.compile(
     r"requests\s*\.\s*(?:post|put|patch)\b|httpx\s*\.\s*(?:post|put|patch)\b|"
     r"\.(?:post|put|patch)\s*\(|urlopen\s*\([^)]*data\s*=|Request\s*\([^)]*data\s*=|"
+    # urlopen(url, DATA) and Request(url, DATA): a second positional argument is the request body
+    r"(?:\burlopen|\b(?-i:Request))\s*\(\s*(?:'[^']*'|\"[^\"]*\"|[\w.]+)\s*,\s*(?!\s*(?:timeout|context|cafile|capath|cadefault|headers|method)\s*=)[^\s)]|"
     r"method\s*[=:]\s*['\"](?:POST|PUT|PATCH)['\"]|\.request\s*\(\s*['\"](?:POST|PUT|PATCH)|"
-    r"\bsendall?\s*\(|\bstorbinary\b|\bsmtplib\b|Net::HTTP\.post|Net::HTTP::Post|"
+    r"\bsend(?:all|to|file)?\s*\(|\bstorbinary\b|\bsmtplib\b|Net::HTTP\.post|Net::HTTP::Post|"
     r"HTTP::Request->new\s*\(\s*['\"]?POST|->post\s*\(|CURLOPT_POSTFIELDS|file_get_contents\s*\([^)]*stream_context", re.I)
 CODE_URL = re.compile(r"https?://[^\s'\"`)\\>]+", re.I)
 CODE_SOCK = re.compile(r"(?:connect|create_connection)\s*\(\s*\(\s*['\"]([^'\"]+)['\"]|"
@@ -603,6 +605,176 @@ CODE_SOCK = re.compile(r"(?:connect|create_connection)\s*\(\s*\(\s*['\"]([^'\"]+
                        r"TCPSocket\.(?:new|open)\s*\(\s*['\"]([^'\"]+)['\"]|"
                        r"PeerAddr\s*=>\s*['\"]([^'\"]+)['\"]|fsockopen\s*\(\s*['\"]([^'\"]+)['\"]")
 INTERP = re.compile(r"^(?:python[0-9.]*|pypy[0-9]*|node|nodejs|deno|bun|ruby|perl|php)$")
+
+
+# ---- shell commands inside a one-liner (the same reading git-guard uses) ----
+# Calls that run a shell command from inside another language. The command is the string
+# literal(s) in the call.
+EXEC_CALLS = ("os.system(", "os.popen(", "subprocess.call(", "subprocess.run(", "subprocess.popen(",
+              "subprocess.check_call(", "subprocess.check_output(", "commands.getoutput(",
+              "commands.getstatusoutput(", ".exec(", ".execsync(", ".spawn(", ".spawnsync(",
+              ".execfile(", ".execfilesync(", "system(", "shell_exec(", "passthru(", "proc_open(",
+              "popen(", "exec(", "execsync(", "execfile(", "execfilesync(", "spawn(", "spawnsync(",
+              "capture2(", "capture2e(", "capture3(", "popen2(", "popen2e(", "popen3(",
+              "os.execv(", "os.execvp(", "os.execl(", "os.execlp(")
+LITERAL = r"""(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
+
+
+def string_literals(text):
+    return [m[1:-1].replace("\\" + m[0], m[0]) for m in re.findall(LITERAL, text)]
+
+
+def paren_arg(text, open_at):
+    """The text between the parenthesis at open_at and its partner, quotes respected."""
+    depth, quote, i = 0, None, open_at
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in "'\"":
+            quote = c
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_at + 1:i]
+        i += 1
+    return None
+
+
+# What a script imports under another name: from os import system as s; import subprocess as sp;
+# const {execSync: run} = require('child_process'); import {exec} from 'child_process'.
+ALIAS_EXEC = {"os": ("system", "popen"),
+              "subprocess": ("run", "call", "popen", "check_call", "check_output", "getoutput", "getstatusoutput"),
+              "commands": ("getoutput", "getstatusoutput"),
+              "child_process": ("exec", "execsync", "execfile", "execfilesync", "spawn", "spawnsync")}
+
+
+def alias_markers(text):
+    """Call markers for the exec functions the script imported (lowercase, as script_commands matches them)."""
+    out = []
+
+    def one(mod, name, alias):
+        if name.lower() in ALIAS_EXEC.get(mod.lower().replace("node:", ""), ()):
+            out.append(alias.lower() + "(")
+
+    def whole(mod, alias):
+        out.extend(alias.lower() + "." + n + "(" for n in ALIAS_EXEC.get(mod.lower().replace("node:", ""), ()))
+    for m in re.finditer(r"\bfrom\s+([\w.]+)\s+import\s+\(?([^\n);]*)", text):
+        for part in m.group(2).split(","):
+            w = part.split()
+            if w == ["*"]:                      # from subprocess import *
+                out.extend(n + "(" for n in ALIAS_EXEC.get(m.group(1).lower(), ()))
+            elif w:
+                one(m.group(1), w[0], w[2] if len(w) >= 3 and w[1] == "as" else w[0])
+    for m in re.finditer(r"\bimport\s+([\w.]+)\s+as\s+(\w+)", text):
+        whole(m.group(1), m.group(2))
+    for m in re.finditer(r"\{([^{}]*)\}\s*=\s*require\(\s*['\"]([\w:/.-]+)['\"]\s*\)", text):
+        for part in m.group(1).split(","):
+            w = [x.strip() for x in part.split(":")]
+            if w and w[0]:
+                one(m.group(2), w[0], w[-1])
+    for m in re.finditer(r"\bimport\s*\{([^{}]*)\}\s*from\s*['\"]([\w:/.-]+)['\"]", text):
+        for part in m.group(1).split(","):
+            w = part.split()
+            if w:
+                one(m.group(2), w[0], w[2] if len(w) >= 3 and w[1] == "as" else w[0])
+    for m in re.finditer(r"\b(\w+)\s*=\s*require\(\s*['\"]([\w:/.-]+)['\"]\s*\)", text):
+        whole(m.group(2), m.group(1))
+    for m in re.finditer(r"\bimport\s+(?:\*\s+as\s+)?(\w+)\s+from\s*['\"]([\w:/.-]+)['\"]", text):
+        whole(m.group(2), m.group(1))
+    return out
+
+
+def first_argument(arg):
+    """A call's arguments up to the first comma outside quotes and brackets."""
+    depth, quote, i = 0, None, 0
+    while i < len(arg):
+        c = arg[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in "'\"`":
+            quote = c
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "," and depth == 0:
+            return arg[:i]
+        i += 1
+    return arg
+
+
+def script_commands(name, script):
+    """The shell commands a one-liner would run, read from the string literals in each call
+    that runs one. Three readings of the literals: space-separated, joined, and as an argument
+    list. Not followed: a command built at run time from non-literal pieces."""
+    script = re.sub(r"__import__\(\s*(['\"])([\w.]+)\1\s*\)", r"\2", script)
+    out = []
+
+    def add(lits):
+        if lits:
+            out.append(" ".join(lits))
+            out.append("".join(lits))
+            if len(lits) > 1:
+                out.append(" ".join(shlex.quote(x) for x in lits))
+
+    def held(arg):  # os.system(c), run(args, shell=True): c stands for the value the script gave it
+        var = first_argument(arg).strip()
+        if re.fullmatch(r"[$@]?\w+", var):
+            vals = re.findall(r"(?<![\w$@])%s\s*=\s*(%s(?:\s*[+.]\s*%s)*|\[[^\]]*\]|\([^)]*\))"
+                              % (re.escape(var), LITERAL, LITERAL), script)
+            if vals:
+                return " ".join(vals)
+        return arg
+    squeezed = re.sub(r"\s+", "", script).lower()
+    # find each call with the whitespace inside its name ignored
+    index = [i for i, c in enumerate(script) if not c.isspace()]
+    for marker in EXEC_CALLS + tuple(alias_markers(script)):
+        at = squeezed.find(marker)
+        while at >= 0:
+            before = script[index[at] - 1] if index[at] else " "
+            arg = None if marker[0].isalnum() and (before.isalnum() or before == "_") \
+                else paren_arg(script, index[at + len(marker) - 1])
+            if arg is not None:
+                add(string_literals(held(arg)) + quote_likes(held(arg)))
+            at = squeezed.find(marker, at + 1)
+    # system "cmd", exec $cmd, spawn q(cmd): perl and ruby call without parentheses
+    for m in re.finditer(r"\b(?:system|exec|spawn|shell_exec|passthru|popen)[ \t]+(?=\S)", script):
+        end = m.end()
+        while end < len(script) and script[end] not in ";\n":
+            end += 1
+        rest = script[m.end():end]
+        held_rest = held(rest) if re.fullmatch(r"[$@]?\w+\s*", rest) else rest
+        add(string_literals(held_rest) + quote_likes(held_rest))
+    for m in re.finditer(r"(?:\bqx|%x)\s*([({\[<|!/])", script):
+        close = {"(": ")", "{": "}", "[": "]", "<": ">"}.get(m.group(1), m.group(1))
+        end = script.find(close, m.end())
+        if end > 0:
+            out.append(script[m.end():end])
+    if name.startswith(("perl", "ruby", "php")):
+        out += re.findall(r"`([^`]+)`", script)
+    return out
+
+
+def quote_likes(text):
+    """q(...), qq(...), %q(...) bodies, and the words of qw(...) and %w[...] (perl, ruby)."""
+    found = []
+    for m in re.finditer(r"(?<![\w$@.])(qq|qw|q|%[qQwW])\s*([({\[<|!/])", text):
+        close = {"(": ")", "{": "}", "[": "]", "<": ">"}.get(m.group(2), m.group(2))
+        end = text.find(close, m.end())
+        if end > 0:
+            body = text[m.end():end]
+            found += body.split() if m.group(1).lower().endswith("w") else [body]
+    return found
+
 
 
 def code_findings(code):
@@ -832,6 +1004,10 @@ def judge_stage(stage, piped, store, depth):
                 break
         if code:
             out += code_findings(code)
+            if depth < 4:
+                # os.system('cat key | curl -d @- ...'): the shell command inside is judged too
+                for inner in script_commands(word, code):
+                    out += judge(inner, depth + 1)
         return out
     if word in DNS_CMDS:
         return dns_findings(rest)
@@ -848,6 +1024,9 @@ def judge(cmd, depth=0):
         w = hdr_word.group(1) if hdr_word else ""
         if INTERP.match(w):
             out += code_findings(body)
+            if depth < 4:
+                for inner in script_commands(w, body):
+                    out += judge(inner, depth + 1)
         elif re.match(r"^(?:ba|z|k|da)?sh$", w) and depth < 4:
             out += judge(body, depth + 1)
     cmd = deobfuscate(join_continuations(cmd))

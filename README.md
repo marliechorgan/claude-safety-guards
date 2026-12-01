@@ -36,9 +36,10 @@ Restart Claude Code so the hooks load. Then read [How to set it up well](#how-to
 | `command-guard` | Bash | Recursive, forced or batch deletes, moves over, truncation and wiping outside the session folder and temp, and anything touching a protected folder, however the command is disguised (`rm -fr ~`, `X=rm; $X -rf ~`, `bash -c "…"`, `$'rm' -rf ~`, `find -delete`, `rsync --delete`, `printf … \| xargs -I{} rm -rf {}`, `echo '…' \| sh`, `bash <<< '…'`, a shell command or a recursive delete inside a `python -c`, `perl -e`, `ruby -e`, `node -e` or `php -r` one-liner, a path written as `"$(echo ~)"/…`); disk, partition and power commands; deleting backups; download-and-run (`curl … \| sh`) |
 | `config-guard` | Bash, Write, Edit | The agent changing its own rules (Claude settings, hooks, agents, skills, `CLAUDE.md`, shell start-up files, SSH config, git hooks) or writing secret files (`.env`, keys) |
 | `egress-guard` | Bash, WebFetch | Sending local data to a host you haven't allowed: uploads and posts with curl or wget, `nc`, `scp`/`rsync` to remote machines |
-| `git-guard` | Bash | Git commands that destroy work: `reset --hard`, `clean -f`, `checkout .`, `restore .`, `stash drop/clear`, `push --force` (`--force-with-lease` is allowed), `branch -D`, however they are reached: `$'git'`, `xargs -I{} git …`, `echo 'git reset --hard' \| sh`, `bash <<< '…'`, or inside a `python -c`, `perl -e`, `ruby -e`, `node -e` or `php -r` one-liner |
+| `git-guard` | Bash | Git commands that destroy work: `reset --hard`, `clean -f`, `checkout .`, `restore .`, `stash drop/clear`, `push --force` (`--force-with-lease` is allowed), `branch -D`, `checkout -B`, `switch -C` or `branch -f` over a branch that exists, however they are reached: `$'git'`, `xargs -I{} git …`, `echo 'git reset --hard' \| sh`, `bash <<< '…'`, or inside a `python -c`, `perl -e`, `ruby -e`, `node -e` or `php -r` one-liner |
 | `listen-bind-guard` | Bash | Dev servers and tunnels exposed beyond your machine (`0.0.0.0`, `--host 0.0.0.0`, ngrok, cloudflared) |
 | `icloud-walk-guard` | Bash (macOS only) | Searches that would walk into iCloud-synced folders and pull evicted files back onto the disk: a recursive `find`, `bfs`, `du`, `rg`, `grep -r`, `fd`, `tree` or `ls -R` from `/`, your home folder or `~/Library`, or inside `~/Desktop` or `~/Documents`, unless it prunes or excludes them |
+| `credential-guard` | Bash | Reading or copying private key files and cloud credential files: `~/.ssh` keys, `~/.gnupg` private keys, `~/.aws/credentials` and its SSO and CLI caches, Azure and Google Cloud token files, `~/.oci` keys, by `cat`, `head`, `grep`, `sed`, `base64`, `cp`, `scp`, `rsync`, `tar`, `zip`, a `curl` upload, a `<` redirect or `find -exec`, however the path is reached (`~/.s'sh'/id_rsa`, `K=~/.ssh; cat $K/id_rsa`, `cd ~/.ssh && cat id_rsa`, `sh -c "…"`, `xargs -I{} cat ~/.ssh/{}`, a symlink). Using a key (`ssh -i`, `ssh-add`, `ssh-keygen -l`), listing `~/.ssh` and reading its `config`, `known_hosts` and `*.pub` files stay allowed |
 | `ingress-guard` | Web fetches, web search, MCP tools (add `Bash` to its matcher in `hooks/hooks.json` to also scan `curl` output) | Hidden instructions in fetched content: invisible Unicode, tag characters, bidirectional controls |
 | `guard-run` | every guard | Runs each guard, keeps a log of what it blocked, and refuses to proceed if a guard file is missing, empty or half-written |
 
@@ -46,7 +47,7 @@ Every block tells Claude what to do instead, so the work carries on safely rathe
 
 **Letting one command through.** A blocked command can be re-run with the prefix `CLAUDE_GUARD_OVERRIDE='why' `, and the reason is logged. Be clear about what this is: Claude writes the commands, so it can add the prefix too. It's a logged speed bump that makes the agent stop and state a reason, not a lock. It is never accepted for the agent's own settings, hooks or instructions (config-guard), or for the hard floors (protected folders, disks, backups). To refuse all overrides, set `CLAUDE_SAFETY_UNATTENDED=1`, which is also the right setting for scheduled and headless runs.
 
-**Settings.** Copy `config.example.json` to `~/.config/claude-safety/config.json` and edit it: the folders that must never be deleted, where deletes are fine, your agent's control files, secret file patterns, and hosts data may be sent to, and the folders iCloud syncs. The example allows no upload hosts: add one only when the agent genuinely needs to send data there, because a code-hosting or package API also accepts uploads (allowing `api.github.com` lets an agent post any file to a public gist). See [CONTRACT.md](CONTRACT.md).
+**Settings.** Copy `config.example.json` to `~/.config/claude-safety/config.json` and edit it: the folders that must never be deleted, where deletes are fine, your agent's control files, secret file patterns, and hosts data may be sent to, the folders iCloud syncs, and the credential files an agent must not read (`credential_paths`; `[]` switches `credential-guard` off). The example allows no upload hosts: add one only when the agent genuinely needs to send data there, because a code-hosting or package API also accepts uploads (allowing `api.github.com` lets an agent post any file to a public gist). See [CONTRACT.md](CONTRACT.md).
 
 ## How to set it up well: the layers
 
@@ -101,6 +102,8 @@ What it does not do:
 ## Known limits
 
 - **Speed.** Claude Code runs the guards in parallel, so a shell command waits about 0.15 seconds for the five guards that were timed (129 to 224 ms on an M-series Mac, measured before `icloud-walk-guard` was added; about half a second if they ran one after another). Remove a guard from `hooks/hooks.json` if you don't need it.
+- **Deletes outside the session folder are refused even when harmless.** `rm -rf ~/.cache/pip` or a scratch folder in your home is blocked, because the guard judges where a delete lands, not whether you will miss it. Add the folder to `delete_allowed_roots` in your settings if agents should clear it.
+- **Discarding edits to one file.** `git checkout -- <file>` and `git restore <file>` are allowed: they discard uncommitted edits to the files named, which is ordinary work. Only the whole-tree forms (`checkout .`, `restore .`) are blocked.
 - **Links made by something else.** A delete through a link is followed when the link is already on disk or the same command made it with `ln -s`. One made by `tar -x` or a script earlier in the command is not.
 - **One-word host names.** `curl -d @file intranet/in` is not judged, because a word with no dot can't be told from an ordinary argument. Dotted and numeric hosts are.
 - **Commands built at run time.** Text generated by `sed`, `awk` or a file and piped into `sh` is only partly visible to the guards; a script file the agent writes and then runs is judged by how it's run, not by what's inside it. Of the text handed to a shell on stdin, only what `echo`, `printf` or `cat <<<` writes is read, straight or through `tee` or a bare `cat` (`cat file \| sh`, a `for` loop, or anything through `sed` is not). Inside an unquoted here-document, a `$(…)` is not judged.
@@ -111,6 +114,7 @@ What it does not do:
 - **Scripting other apps.** On macOS an agent could ask Terminal or another app to run a command via AppleScript, outside Claude's own tools. These guards don't cover that; don't grant Claude automation permission over Terminal.
 - **Docker ports.** `docker run -p 5432:5432` is blocked because Docker publishes to every network interface by default. Use `-p 127.0.0.1:5432:5432`.
 - **A short secret in a short URL** can still leave through `egress-guard`; long query strings are only blocked in unattended mode.
+- **Reading credentials.** `credential-guard` covers one thing: a shell command that reads or copies a private key file or a cloud credential file named in `credential_paths`. It does not stop printing tokens (`gh auth token`, `aws configure export-credentials`), printing environment secrets (`echo $GITHUB_TOKEN`, `env`), searching the home folder for key files (`find ~ -name id_rsa`), listing or reading wallet folders, reading a project's `.env` files or other token stores (`~/.netrc`, `~/.docker/config.json`, `~/.kube/config`), inline interpreter code that opens a key (`python3 -c "open(…)"`), a file list piped into `xargs cat`, or a script file that reads a key. It is not wired to Claude's Read tool, and its measurement on real commands covered shell commands only; to cover Read as well, add deny rules such as `Read(~/.aws/credentials)` to your Claude Code permissions.
 - **Publishing tools.** `git push` (other than a force-push), `npm publish` and `twine upload` are not judged by these guards, and `gh` commands that post text (a gist, an issue, a comment, a release) are blocked only in unattended mode. If an agent can reach publishing credentials, deny those commands in your Claude Code permissions or keep the credentials off the machine.
 
 ## Test it
@@ -118,8 +122,10 @@ What it does not do:
 ```bash
 python3 tests/run_cases.py          # every guard against its test cases
 python3 tests/test_guard_run.py     # the wrapper
-python3 test-kit/probe.py --guard guards/command-guard.sh
+python3 test-kit/probe.py --guard guards/command-guard.sh --guard guards/config-guard.sh --guard guards/egress-guard.sh --guard guards/git-guard.sh --guard guards/listen-bind-guard.sh --guard guards/icloud-walk-guard.sh --guard guards/credential-guard.sh
 ```
+
+The last line should end `0 HOLES | 0 OVER-BLOCKS`. Probe one guard alone and it reports holes in the classes other guards own; that is expected (see [test-kit/README.md](test-kit/README.md)). The full case run takes a few minutes and prints only at the end.
 
 Needs bash and python3 only. Tested on macOS; Linux should work but is less tested.
 
@@ -128,7 +134,7 @@ Needs bash and python3 only. Tested on macOS; Linux should work but is less test
 ```
 guards/      the hooks that block dangerous actions, plus the wrapper that runs them
 hooks/       the wiring that tells Claude Code when to run each guard
-tests/       1,596 test cases across the guards, and the wrapper's tests
+tests/       1,885 test cases across the guards, and the wrapper's tests
 test-kit/    tools to attack your own guards and replay real commands
 managed/     macOS installer that makes the guards impossible to switch off
 docs/        the visual walkthrough (PDF and interactive HTML)

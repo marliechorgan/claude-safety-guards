@@ -471,6 +471,119 @@ COPIERS = {"cp", "gcp", "install", "ginstall", "ln", "gln", "mv", "gmv", "rsync"
 GIT_PROGRAM_KEYS = {"core.pager", "core.editor", "core.sshcommand", "core.fsmonitor", "core.askpass", "diff.external",
                     "sequence.editor", "credential.helper", "gpg.program", "pager.diff", "pager.log", "pager.show",
                     "pager.status", "web.browser"}
+# the last part of a key that names a program, or a folder git runs hooks from, whatever its section
+GIT_PROGRAM_VARS = {"textconv", "command", "clean", "smudge", "process", "driver", "cmd", "helper", "program",
+                    "gitproxy", "hookspath", "alternaterefscommand", "packobjectshook", "uploadpack", "receivepack",
+                    "tocmd", "cccmd", "sendmailcmd", "difffilter"}
+GIT_PATH_SECTIONS = {"include", "includeif", "difftool", "mergetool", "man", "browser"}
+# variables that name a program for the git command they are set on
+GIT_PROGRAM_ENV = ("GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PAGER", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_ASKPASS",
+                   "GIT_EXTERNAL_DIFF", "GIT_PROXY_COMMAND", "EDITOR", "VISUAL", "PAGER")
+GIT_BOOL = {"", "true", "false", "yes", "no", "on", "off", "1", "0"}
+
+
+def git_program_key(key, val):
+    # True when setting git config key to val names a program for git to run later (or the folder
+    # its hooks come from, or another config file to read); a boolean pager or fsmonitor is not one
+    key, v = key.lower(), val.strip()
+    first, var = key.split(".", 1)[0], key.rpartition(".")[2]
+    if first == "alias" or (first == "submodule" and var == "update"):
+        return v.startswith("!")
+    if first == "pager" or key == "core.fsmonitor":
+        return v.lower() not in GIT_BOOL
+    if first == "sendemail" and var == "smtpserver":
+        return v.startswith("/")
+    if var == "path":
+        return first in GIT_PATH_SECTIONS
+    return bool(v) and (key in GIT_PROGRAM_KEYS or var in GIT_PROGRAM_VARS)
+
+
+# ordinary set-up: an editor, pager, credential helper or signer named plainly, with options only
+GIT_PLAIN_PROGRAMS = {
+    "editor": {"vi", "vim", "nvim", "gvim", "mvim", "nano", "pico", "emacs", "emacsclient", "code", "code-insiders",
+               "cursor", "windsurf", "zed", "subl", "mate", "bbedit", "micro", "hx", "kak", "ed", "joe",
+               "atom", "idea", "notepad", "notepad++"},
+    "pager": {"less", "more", "most", "cat", "delta", "diff-so-fancy", "bat", "moar", "lv", "diffr", "riff"},
+    "helper": {"osxkeychain", "store", "cache", "manager", "manager-core", "libsecret", "gnome-keyring", "wincred"},
+    "program": {"gpg", "gpg2", "ssh-keygen", "op-ssh-sign", "gpgsm"},
+}
+
+
+def git_plain_program(key, val):
+    # True for `core.editor "code --wait"`, `core.pager "less -R"`, `credential.helper osxkeychain`,
+    # `gpg.program gpg2`: a known program by name or path, with options and file names only.
+    # Anything with shell syntax, a ! prefix or a ! inside an argument (vim -c ':!cmd') is not plain.
+    key, v = key.lower(), val.strip()
+    var, first = key.rpartition(".")[2], key.split(".", 1)[0]
+    if first == "pager" or key == "core.pager":
+        kind = "pager"
+    elif key in ("core.editor", "sequence.editor"):
+        kind = "editor"
+    elif first == "credential" and var == "helper":
+        kind = "helper"
+    elif first == "gpg" and var == "program":
+        kind = "program"
+    else:
+        return False
+    if not v or v.startswith("!") or re.search(r"[;&$`<>(){}\n\\!*?]", v):
+        return False
+    for stage in v.split("|") if kind == "pager" else [v]:
+        try:
+            words = shlex.split(stage)
+        except ValueError:
+            return False
+        if not words:
+            return False
+        name = os.path.basename(words[0])
+        if kind == "helper" and words[0].startswith("/"):
+            name = name[len("git-credential-"):] if name.startswith("git-credential-") else ""
+            if name:
+                continue
+        if name not in GIT_PLAIN_PROGRAMS[kind]:
+            return False
+        # an editor's arguments must be plain options: -S, -u, --cmd and -c load or run commands
+        if kind == "editor" and any(not w.startswith("-") or w in ("-S", "-u", "-U", "-c", "--cmd", "--eval", "-l",
+                                                                   "--load", "-x", "--remote-send")
+                                    for w in words[1:]):
+            return False
+        if kind == "program" and len(words) > 1:
+            return False
+    return True
+
+
+def git_config_write(args):
+    # (key, value, scope, file Word or None) when `git config ...` sets a value, else None
+    reads = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool", "-l",
+             "--list", "--unset", "--unset-all", "--rename-section", "--remove-section", "-e", "--edit"}
+    scope, fil, pos, k = None, None, [], 0
+    while k < len(args):
+        a, t = args[k], args[k].text
+        if t == "--":
+            pos += [x.text for x in args[k + 1:]]
+            break
+        if t.startswith("-") and len(t) > 1 and not a.quoted:
+            if t in reads:
+                return None
+            if t in ("--global", "--system", "--local", "--worktree"):
+                scope = t[2:]
+            elif t in ("-f", "--file") and k + 1 < len(args):
+                fil, k = args[k + 1], k + 1
+            elif t.startswith("--file=") or (t.startswith("-f") and not t.startswith("--")):
+                fil = Word()
+                fil.text = t.split("=", 1)[1] if t.startswith("--") else t[2:]
+            elif t in ("--blob", "--type", "--default", "--comment", "--value") and k + 1 < len(args):
+                k += 1
+            k += 1
+            continue
+        pos.append(t)
+        k += 1
+    if pos and pos[0] in ("get", "list", "unset", "rename-section", "remove-section", "edit"):
+        return None
+    if pos and pos[0] == "set":
+        pos = pos[1:]
+    if len(pos) < 2:
+        return None
+    return pos[0], pos[1], scope, fil
 
 
 def var_value(text, env):
@@ -583,6 +696,27 @@ def operands(args, with_value=()):
     return out
 
 
+def holds_control(p, follow, rel=True):
+    # p is a folder that holds a control entry: ~/.claude holds ~/.claude/settings.json, and (rel) a
+    # folder named .git holds that project's .git/hooks and .git/config
+    for v in variants(p, follow):
+        if v == "/":
+            continue
+        for root in CTRL_ABS:
+            if fold(root) != fold(v) and under(root, v):
+                return ("CONTROL", "a folder holding the control path " + root), v
+    if rel:
+        s = fold("/" + p.strip("/"))
+        for e in CTRL_REL:
+            parts = [x for x in e.strip("/").split("/") if x]
+            for i in range(1, len(parts)):
+                if s.endswith(fold("/" + "/".join(parts[:i]))):
+                    r = judge_abs(os.path.join(p, *parts[i:]), follow)
+                    if r:
+                        return r
+    return None
+
+
 def judge_copy(verb, args, ctx):
     base = re.sub(r"^g(?=cp|mv|ln|install)", "", verb)
     target_dir = None
@@ -605,6 +739,10 @@ def judge_copy(verb, args, ctx):
                 r = judge_abs(p, False)
                 if r and r[0][0] == "CONTROL":
                     note(r, "mv (moving it away)")
+                else:
+                    # moving away the folder that holds one (~/.claude); a project's own .claude
+                    # may be renamed out of the way, as the README advises for a cloned repo
+                    note(holds_control(p, False, rel=False), "mv (moving away the folder holding it)")
     if target_dir is not None:
         dest, srcs = target_dir, ops
     elif len(ops) >= 2:
@@ -619,6 +757,10 @@ def judge_copy(verb, args, ctx):
         if base == "ln" and len(srcs) == 1 and not os.path.isdir(d):
             for sp in resolve(srcs[0], ctx) or []:
                 LINKS[d] = sp
+        # a folder (or link, or gitfile) planted as .git or .claude brings its hooks and settings with it
+        if ((target_dir is None and len(srcs) == 1 and not os.path.isdir(d))
+                or any(s.text.endswith(("/", "/.")) for s in srcs)):
+            note(holds_control(d, follow), verb + " (planting the folder that holds it)")
         if target_dir is not None or dest.text.endswith("/") or os.path.isdir(d) or len(srcs) > 1:
             for s in srcs:
                 name = os.path.basename(s.text.rstrip("/"))
@@ -1042,7 +1184,7 @@ def run_statement(words, redirs, ctx, stdin_body, piped_text, depth):
         for sub in tw.subs:
             scan(sub, ctx.child(), depth + 1)
     # strip assignments, wrappers and their options
-    k, assigns = 0, []
+    k, assigns, env_assigns = 0, [], []
     while k < len(words):
         t = words[k].text
         if re.match(r"[A-Za-z_]\w*\+?=", t) and not words[k].raw.startswith(("'", '"')):
@@ -1087,6 +1229,8 @@ def run_statement(words, redirs, ctx, stdin_body, piped_text, depth):
                     return
                 if opt in ("-u", "--unset", "-C", "--chdir", "-P") and k + 1 < len(words):
                     k += 1
+                elif "=" in opt and not opt.startswith("-"):
+                    env_assigns.append(words[k])
                 k += 1
             continue
         break
@@ -1249,26 +1393,109 @@ def run_statement(words, redirs, ctx, stdin_body, piped_text, depth):
             k2 += 1
         return
     if verb == "git":
-        # git -c can name a program for git to run: a ! alias, a pager, an editor, a filter or driver
-        k2 = 0
+        # git -c, --config-env, GIT_CONFIG_* and GIT_EDITOR-style variables name a program for this git
+        # command to run: judge what that program does. git config, which stores one for every later
+        # git command in a control file (.git/config, ~/.gitconfig), is a write to that file.
+        env = dict(ctx.env)
+        for a in assigns + env_assigns:
+            n, v = a.text.split("=", 1)
+            env[n.rstrip("+")] = v
+        progs = [(env[n], n) for n in GIT_PROGRAM_ENV if env.get(n)]
+        for n in sorted(env):
+            m = re.match(r"GIT_CONFIG_KEY_(\d+)\Z", n)
+            if m:
+                progs.append((env.get("GIT_CONFIG_VALUE_" + m.group(1), ""), env[n]))
+        dirs, gitdir, k2 = [], env.get("GIT_DIR"), 0
         while k2 < len(args):
             t = args[k2].text
-            if t == "-c" and k2 + 1 < len(args):
+            if t in ("-c", "--config-env") and k2 + 1 < len(args):
                 key, _, val = args[k2 + 1].text.partition("=")
-                key = key.lower()
-                if key.startswith("alias.") and val.startswith("!"):
-                    scan(val[1:], ctx.child(), depth + 1)
-                elif val and (key in GIT_PROGRAM_KEYS or key.endswith((".textconv", ".command", ".clean", ".smudge",
-                                                                       ".process", ".driver", ".cmd"))):
-                    scan(val.lstrip("!"), ctx.child(), depth + 1)
+                progs.append((val if t == "-c" else env.get(val, ""), key))
                 k2 += 2
                 continue
-            if t in ("-C", "--git-dir", "--work-tree", "--namespace", "--exec-path") and k2 + 1 < len(args):
+            if t.startswith("--config-env="):
+                key, _, val = t.split("=", 1)[1].partition("=")
+                progs.append((env.get(val, ""), key))
+            elif t in ("-C", "--git-dir", "--work-tree", "--namespace", "--exec-path") and k2 + 1 < len(args):
+                if t == "-C":
+                    dirs.append(args[k2 + 1].text)
+                elif t == "--git-dir":
+                    gitdir = args[k2 + 1].text
                 k2 += 2
                 continue
-            if not t.startswith("-"):
+            elif t.startswith("--git-dir="):
+                gitdir = t.split("=", 1)[1]
+            elif not t.startswith("-"):
                 break
             k2 += 1
+        for val, key in progs:
+            if key in GIT_PROGRAM_ENV:
+                scan(val, ctx.child(), depth + 1)
+            elif val and git_program_key(key, val):
+                scan(val.strip().lstrip("!"), ctx.child(), depth + 1)
+        if k2 < len(args) and args[k2].text in ("clone", "init"):
+            # clone -c stores its settings in the new repo's .git/config; --template copies in its hooks
+            takes = {"-o", "--origin", "-b", "--branch", "-u", "--upload-pack", "--reference", "--reference-if-able",
+                     "--separate-git-dir", "--depth", "--shallow-since", "--shallow-exclude", "-j", "--jobs",
+                     "--filter", "--server-option", "--bundle-uri", "--ref-format", "--object-format",
+                     "-c", "--config", "--template", "--revision"}
+            pos, bad, j = [], [], k2 + 1
+            while j < len(args):
+                t = args[j].text
+                val = None
+                if t in takes and j + 1 < len(args):
+                    val, j = args[j + 1].text, j + 1
+                elif t.startswith("--") and "=" in t:
+                    t, val = t.split("=", 1)
+                elif t.startswith("-c") and len(t) > 2:
+                    t, val = "-c", t[2:]
+                elif not t.startswith("-"):
+                    pos.append(t)
+                if val is not None:
+                    if t in ("-c", "--config"):
+                        key, _, v = val.partition("=")
+                        if git_program_key(key, v) and not git_plain_program(key, v):
+                            bad.append("git %s -c (stores %s in the new repo)" % (args[k2].text, key))
+                    elif t == "--template":
+                        bad.append("git %s --template (copies its hooks into .git/hooks)" % args[k2].text)
+                    elif t in ("-u", "--upload-pack"):
+                        scan(val, ctx.child(), depth + 1)
+                j += 1
+            if bad:
+                if args[k2].text == "clone":
+                    dest = pos[1] if len(pos) > 1 else (re.sub(r"\.git\Z", "", pos[0].rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]) if pos else "")
+                else:
+                    dest = pos[0] if pos else ""
+                for d in dirs[::-1]:
+                    if dest.startswith(("/", "~", "$")):
+                        break
+                    dest = d.rstrip("/") + "/" + dest if dest else d
+                for what in bad:
+                    judge_word((dest.rstrip("/") + "/" if dest else "") + (".git/hooks" if "--template" in what else ".git/config"), ctx, what)
+        if k2 < len(args) and args[k2].text == "config":
+            setting = git_config_write(args[k2 + 1:])
+            if setting and git_program_key(setting[0], setting[1]) and not git_plain_program(setting[0], setting[1]):
+                key, _, scope, fil = setting
+                what = "git config (sets %s, which names a program or hooks folder git runs)" % key
+                before = len(FINDINGS)
+                if fil is not None:
+                    judge_word(fil, ctx, what)
+                    for p in resolve(fil, ctx):
+                        if len(FINDINGS) == before and "/.git/" in p and os.path.basename(p).startswith("config"):
+                            judge_word(p[:p.rindex("/.git/")] + "/.git/config", ctx, what)
+                elif scope == "system":
+                    FINDINGS.append(("CONTROL", "the system-wide git config", "/etc/gitconfig", what))
+                elif scope == "global":
+                    judge_word(env.get("GIT_CONFIG_GLOBAL") or "~/.gitconfig", ctx, what)
+                    if len(FINDINGS) == before and not env.get("GIT_CONFIG_GLOBAL"):
+                        judge_word("~/.config/git/config", ctx, what)
+                elif gitdir:
+                    judge_word(gitdir.rstrip("/") + "/config", ctx, what)
+                else:
+                    path = ""
+                    for d in dirs:
+                        path = d if d.startswith(("/", "~", "$")) or not path else path.rstrip("/") + "/" + d
+                    judge_word((path.rstrip("/") + "/" if path else "") + ".git/config", ctx, what)
         return
     if verb in SHELLS or verb in ("eval", "source", "."):
         if verb == "eval":

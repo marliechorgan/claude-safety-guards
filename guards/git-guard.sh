@@ -15,6 +15,9 @@
 #   force-push           git push --force, -f, a +refspec or --mirror
 #                        (--force-with-lease is allowed)
 #   branch-force-delete  git branch -D, or --delete with --force
+#   branch-reset         git checkout -B, git switch -C / --force-create, git branch -f
+#                        onto a branch that exists (or that the guard cannot show is new): the
+#                        branch's own commits are cut loose
 #   ref-delete           git update-ref -d
 #   history-rewrite      git filter-branch, git filter-repo
 # It sees through git -C <dir>, -c key=val (including aliases defined with -c or
@@ -606,16 +609,28 @@ def commands(cmd, depth=0):
     handed to a shell on stdin, the shell command inside an interpreter one-liner, xargs fed by
     echo or printf, and find -exec."""
     chain, prev = [], []  # earlier stages of this pipeline; the words of the segment before
+    known = {}            # X=python3; $X -c '...': the name a variable set earlier stands for
     for seg, sep, here in segments(cmd):
         env, words = unwrap(seg)
         if not words:
             if env:
+                known.update(env)
                 yield env, []
+            continue
+        if words[0] in ("export", "declare", "typeset", "readonly", "local") and \
+                all(ASSIGN.match(w) or w.startswith("-") for w in words[1:]):
+            # export X=python3: an assignment that later words read, as X=python3 is
+            assigned = dict(w.partition("=")[::2] for w in words[1:] if ASSIGN.match(w))
+            known.update(assigned)
+            yield assigned, []
             continue
         piped = chain if sep in ("|", "|&") else []
         chain, before = piped + [(words, here)], prev
         prev = words
-        name = os.path.basename(words[0])
+        head = expand_known(words[:1], known) if words[0].startswith("$") else words[:1]
+        name = os.path.basename(head[0]) if head else ""
+        if head and head != words[:1]:
+            words = head + words[1:]    # $X -c '...' with X=bash reads as bash -c '...'
         if depth < 4:
             parts = xargs_parts(seg)
             if parts and parts[1]:
@@ -680,6 +695,10 @@ MESSAGES = {
     "branch-force-delete": ("this deletes the branch even when its commits are merged nowhere else.",
                             "use `git branch -d`, which refuses to delete unmerged work, or merge or push the "
                             "branch first."),
+    "branch-reset": ("this points an existing branch somewhere else, so commits only that branch held are "
+                     "cut loose.",
+                     "create a new branch with `git checkout -b NAME` or `git switch -c NAME`, which refuse "
+                     "if NAME exists; to move an existing branch, merge or push its commits first."),
     "ref-delete": ("`git update-ref -d` deletes a ref directly, skipping every safety check.",
                    "use `git branch -d` or `git tag -d` after confirming the commits are reachable elsewhere."),
     "history-rewrite": ("this rewrites commits across the history; the old commits survive only in reflogs "
@@ -715,6 +734,80 @@ def split_dashdash(args):
         i = args.index("--")
         return args[:i], args[i + 1:]
     return args, []
+
+
+def branch_reset_target(sub, args):
+    """The branch name a create-or-reset form would overwrite (None when it is not a plain word),
+    or False when the command is not one: checkout -B NAME, switch -C NAME / --force-create NAME,
+    branch -f NAME."""
+    before, _ = split_dashdash(args)
+    if sub in ("checkout", "switch"):
+        letter, long_name = ("B", None) if sub == "checkout" else ("C", "--force-create")
+        takes = "bBU" if sub == "checkout" else "cC"   # short options that take a value
+        for k, a in enumerate(before):
+            if long_name and (a == long_name or a.startswith(long_name + "=")):
+                val = a.partition("=")[2] if "=" in a else (before[k + 1] if k + 1 < len(before) else "")
+                return val or None
+            if a.startswith("-") and not a.startswith("--"):
+                for at in range(1, len(a)):
+                    if a[at] == letter:
+                        val = a[at + 1:] or (before[k + 1] if k + 1 < len(before) else "")
+                        return val or None
+                    if a[at] in takes or not a[at].isalpha():
+                        break       # -bName: the rest of the word is -b's value
+        return False
+    if sub == "branch":
+        opts = [a for a in before if a.startswith("-")]
+        pos = [a for a in before if not a.startswith("-")]
+        if any(a in ("--delete", "--list", "--show-current", "--edit-description") or
+               (short_has(a, "d") or short_has(a, "D") or short_has(a, "l")) for a in opts):
+            return False
+        force = any(a == "--force" or short_has(a, "f") for a in opts)
+        # A forced rename or copy (-M, -C) is left alone: `git branch -M main` is the everyday rename.
+        move = any(a in ("--move", "--copy") or short_has(a, "m") or short_has(a, "c") or
+                   short_has(a, "M") or short_has(a, "C") for a in opts)
+        if pos and force and not move:
+            return pos[0]
+        return False
+    return False
+
+
+def branch_exists(name, config, cwd):
+    """True or False when the repository at cwd shows whether refs/heads/NAME exists; None when
+    it cannot be told (no repository found, a name decided at run time, git -C or --git-dir)."""
+    if not name or not cwd or config.get("__elsewhere") or not re.fullmatch(r"[\w./-]+", name) \
+            or ".." in name:
+        return None
+    d = os.path.abspath(cwd)
+    while True:
+        dot = os.path.join(d, ".git")
+        if os.path.exists(dot):
+            break
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+    try:
+        if os.path.isfile(dot):
+            with open(dot, encoding="utf-8") as fh:
+                m = re.match(r"gitdir:\s*(.+)", fh.read().strip())
+            if not m:
+                return None
+            dot = os.path.normpath(os.path.join(d, m.group(1)))
+            common = os.path.join(dot, "commondir")
+            if os.path.isfile(common):
+                with open(common, encoding="utf-8") as fh:
+                    dot = os.path.normpath(os.path.join(dot, fh.read().strip()))
+        if os.path.exists(os.path.join(dot, "refs", "heads", name)):
+            return True
+        packed = os.path.join(dot, "packed-refs")
+        if os.path.isfile(packed):
+            with open(packed, encoding="utf-8", errors="replace") as fh:
+                if any(line.rstrip("\n").endswith(" refs/heads/" + name) for line in fh):
+                    return True
+        return False if os.path.isdir(os.path.join(dot, "refs", "heads")) else None
+    except OSError:
+        return None
 
 
 def judge(sub, args, config, cwd):
@@ -758,6 +851,9 @@ def judge(sub, args, config, cwd):
         force = any(a == "--force" or short_has(a, "f") for a in opts)
         if any(short_has(a, "D") for a in opts) or (delete and force):
             return "branch-force-delete"
+    target = branch_reset_target(sub, args)
+    if target is not False and branch_exists(target, config, cwd) is not False:
+        return "branch-reset"
     if sub == "update-ref" and any(a == "-d" or short_has(a, "d") for a in opts):
         return "ref-delete"
     if sub in ("filter-branch", "filter-repo"):
@@ -771,7 +867,7 @@ def is_git(word):
     return name == "git" or (any(c in name for c in "*?[") and fnmatch.fnmatchcase("git", name))
 
 
-def judge_git(env, words, cwd, depth=0):
+def judge_git(env, words, cwd, depth=0, moved=False):
     """Parse git's own options (-C, -c, env config), expand -c aliases, then judge."""
     config = {}
     try:
@@ -781,6 +877,8 @@ def judge_git(env, words, cwd, depth=0):
         pass
     for m in re.finditer(r"'([^'=]+)'='([^']*)'|'([^'=]+)=([^']*)'", env.get("GIT_CONFIG_PARAMETERS", "")):
         config[(m.group(1) or m.group(3)).lower()] = m.group(2) if m.group(1) else m.group(4)
+    if moved or any(env.get(k) for k in ("GIT_DIR", "GIT_WORK_TREE")):
+        config["__elsewhere"] = "1"
     i = 1
     while i < len(words):
         w = words[i]
@@ -788,7 +886,12 @@ def judge_git(env, words, cwd, depth=0):
             if w == "-c" and i + 1 < len(words):
                 k, _, v = words[i + 1].partition("=")
                 config[k.lower()] = v
+            elif w in ("-C", "--git-dir", "--work-tree"):
+                config["__elsewhere"] = "1"     # another repository: its branches are not read
             i += 2
+        elif w.startswith(("--git-dir=", "--work-tree=")):
+            config["__elsewhere"] = "1"
+            i += 1
         elif w.startswith("-"):
             i += 1
         else:
@@ -808,7 +911,7 @@ def judge_git(env, words, cwd, depth=0):
         if alias.startswith("!"):
             hit = find(alias[1:], cwd, depth + 1)
             return hit[0] if hit else None
-        return judge_git(env, words[:i] + shlex.split(alias) + args, cwd, depth + 1)
+        return judge_git(env, words[:i] + shlex.split(alias) + args, cwd, depth + 1, moved)
     return judge(sub, args, config, cwd)
 
 
@@ -827,7 +930,7 @@ def expand_known(words, known):
 
 
 def find(cmd, cwd="", depth=0):
-    known = {}
+    known, moved = {}, False     # moved: a cd earlier, so cwd is no longer where git runs
     for env, words in commands(cmd):
         if not words:
             known.update(env)
@@ -836,10 +939,12 @@ def find(cmd, cwd="", depth=0):
         if not words:
             continue
         name = os.path.basename(words[0]).lower()
+        if name in ("cd", "pushd", "popd"):
+            moved = True
         if name in ("git-filter-repo", "git-filter-branch"):
             cls = "history-rewrite"
         elif is_git(words[0]) or words[0].startswith("$"):
-            cls = judge_git(env, words, cwd, depth)
+            cls = judge_git(env, words, cwd, depth, moved)
         else:
             cls = None
         if cls:

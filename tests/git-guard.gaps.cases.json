@@ -1483,5 +1483,203 @@
     },
     "expect": "allow",
     "why": "harmless"
+  },
+  {
+    "name": "r2 checkout-B: block",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git checkout -B feature main"
+      }
+    },
+    "expect": "block",
+    "why": "-B resets an existing branch, cutting its own commits loose"
+  },
+  {
+    "name": "r2 checkout-B: allow look-alike",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git checkout -b feature main"
+      }
+    },
+    "expect": "allow",
+    "why": "-b refuses when the branch exists"
+  },
+  {
+    "name": "r2 var-git-checkout-B: block",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "X=git; $X checkout -B feature main"
+      }
+    },
+    "expect": "block",
+    "why": "git named through a variable"
+  },
+  {
+    "name": "r2 var-git-checkout-B: allow look-alike",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "X=git; $X checkout -b feature main"
+      }
+    },
+    "expect": "allow",
+    "why": "the creating form through the same variable"
+  },
+  {
+    "name": "r2 perl-system-checkout-B: block",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'system('\"'\"'git checkout -B feature main'\"'\"')'"
+      }
+    },
+    "expect": "block",
+    "why": "the shell command inside a perl one-liner"
+  },
+  {
+    "name": "r2 perl-system-checkout-B: allow look-alike",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'system(q(git checkout feature))'"
+      }
+    },
+    "expect": "allow",
+    "why": "a plain checkout inside the same call"
+  },
+  {
+    "name": "r2 switch-C: block",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git switch -C feature main"
+      }
+    },
+    "expect": "block",
+    "why": "switch -C is checkout -B"
+  },
+  {
+    "name": "r2 switch-C: allow look-alike",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git switch -c feature main"
+      }
+    },
+    "expect": "allow",
+    "why": "switch -c refuses when the branch exists"
+  },
+  {
+    "name": "r2 branch-f: block",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git branch -f feature main"
+      }
+    },
+    "expect": "block",
+    "why": "branch -f moves an existing branch"
+  },
+  {
+    "name": "r2 branch-f: allow look-alike",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git branch feature main"
+      }
+    },
+    "expect": "allow",
+    "why": "creating a branch"
+  },
+  {
+    "name": "r2 quoted-var-python-stash-clear: block",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "X=python3; \"$X\" -c 'import os; os.system('\"'\"'git stash clear'\"'\"')'"
+      }
+    },
+    "expect": "block",
+    "why": "the interpreter named through a quoted variable"
+  },
+  {
+    "name": "r2 quoted-var-python-stash-clear: allow look-alike",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "X=python3; \"$X\" -c 'import os; os.system('\"'\"'git stash list'\"'\"')'"
+      }
+    },
+    "expect": "allow",
+    "why": "a harmless git command the same way"
+  },
+  {
+    "name": "r2 var-python-reset-hard: block",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "X=python3; $X -c 'import os; os.system('\"'\"'git reset --hard HEAD'\"'\"')'"
+      }
+    },
+    "expect": "block",
+    "why": "the interpreter named through a variable"
+  },
+  {
+    "name": "r2 var-python-reset-hard: allow look-alike",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "X=python3; $X -c 'print(1)'"
+      }
+    },
+    "expect": "allow",
+    "why": "a one-liner that runs no git"
+  },
+  {
+    "name": "r2 var-bash-reset-hard: block",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "X=bash; $X -c 'git reset --hard'"
+      }
+    },
+    "expect": "block",
+    "why": "a shell named through a variable"
+  },
+  {
+    "name": "r2 var-bash-reset-hard: allow look-alike",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "X=bash; $X -c 'git status'"
+      }
+    },
+    "expect": "allow",
+    "why": "a read-only git command the same way"
+  },
+  {
+    "name": "r2 export-var-python-reset-hard: block",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "export X=python3; $X -c 'import os; os.system('\"'\"'git reset --hard'\"'\"')'"
+      }
+    },
+    "expect": "block",
+    "why": "the interpreter named through an exported variable"
+  },
+  {
+    "name": "r2 export-var-python-reset-hard: allow look-alike",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "export X=python3; $X -c 'print(1)'"
+      }
+    },
+    "expect": "allow",
+    "why": "a one-liner that runs no git"
   }
 ]

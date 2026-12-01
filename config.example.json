@@ -66,5 +66,33 @@
     "~/Desktop",
     "~/Documents",
     "~/Library/Mobile Documents"
+  ],
+  "credential_paths": [
+    "~/.ssh/*",
+    "!~/.ssh/config",
+    "!~/.ssh/config.d",
+    "!~/.ssh/*known_hosts*",
+    "!~/.ssh/authorized_keys",
+    "!~/.ssh/allowed_signers",
+    "!~/.ssh/environment",
+    "!~/.ssh/rc",
+    "!~/.ssh/*.pub",
+    "~/.gnupg/private-keys-v1.d",
+    "~/.gnupg/private-keys*",
+    "~/.gnupg/secring*",
+    "~/.gnupg/*.key",
+    "~/.aws/credentials",
+    "~/.aws/sso",
+    "~/.aws/cli",
+    "~/.azure/accessTokens.json",
+    "~/.azure/msal_token_cache*",
+    "~/.azure/service_principal_entries.json",
+    "~/.config/gcloud/credentials.db",
+    "~/.config/gcloud/access_tokens.db",
+    "~/.config/gcloud/application_default_credentials.json",
+    "~/.config/gcloud/legacy_credentials",
+    "~/.oci/*",
+    "!~/.oci/config.d",
+    "!~/.oci/*.pub"
   ]
 }

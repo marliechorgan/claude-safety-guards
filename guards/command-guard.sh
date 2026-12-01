@@ -450,6 +450,8 @@ def compute(data):
             elif ch == "&" and ((current and current[-1] in "<>") or
                                 (i + 1 < len(text) and text[i + 1] == ">")):
                 current.append(ch)          # 2>&1, >&2 and &>file are redirects
+            elif ch == "|" and current and current[-1] == ">":
+                current.append(ch)          # >| file overrides noclobber; it is not a pipe
             elif ch in ("|", "&"):
                 conn = ch
                 if i + 1 < len(text) and text[i + 1] == ch:
@@ -1079,8 +1081,9 @@ def compute(data):
             i += 1
         return out
 
-    def redirect_targets(segment):
+    def redirect_targets(segment, appends=True):
         # > and >> targets at the top quoting level, dequoted. 2>&1 and >&2 name no file.
+        # appends=False leaves out >> targets: appending nothing changes nothing.
         out, i = [], 0
         single = double = escaped = False
         while i < len(segment):
@@ -1100,7 +1103,8 @@ def compute(data):
                 m = re.match(r"(?:\"[^\"]*\"|'[^']*'|\\.|[^\s;&|<>])+", rest)
                 if m:
                     toks = tokenize(m.group(0)) or [m.group(0)]
-                    out.append(toks[0] if toks else m.group(0))
+                    if appends or segment[i + 1:i + 2] != ">":
+                        out.append(toks[0] if toks else m.group(0))
                     i += 1 + (len(segment[i + 1:]) - len(rest)) + m.end()
                     continue
             i += 1
@@ -1189,9 +1193,54 @@ def compute(data):
                 return opt_value(args, "of=")
         return []
 
+    def writes_nothing(segment, base, args):
+        # A command whose output is empty or a lone newline, so `CMD > f` leaves f wiped:
+        # a bare redirect, :, true, false, echo or echo -n with no text, printf '' (or printf
+        # '%s' with empty arguments), cat /dev/null or cat < /dev/null.
+        if base in ("", ":", "true", "false"):
+            return True
+        if base == "echo":
+            return all(a == "" or re.fullmatch(r"-[neE]+", a) for a in args)
+        if base == "printf":
+            return all(re.fullmatch(r"(?:%[sb])*", a) for a in args if a != "--")
+        if base == "cat":
+            ops = [a for a in args if a != "-u"]
+            if ops:
+                return all(a == "/dev/null" for a in ops)
+            return bool(re.search(r"(?<![<\d])<\s*/dev/null\b", segment))
+        return False
+
+    def guarded_write_target(raw):
+        # The protected path a write to `raw` lands in (following links on disk and links this
+        # command made), or None when it stays in an allowed root or outside every protected path.
+        for sp in spellings(raw):
+            r = resolve(sp)
+            if not r:
+                continue
+            for f in link_forms(r, sp):
+                if inside_allowed(f):
+                    continue
+                p = under_guarded(f)
+                if p:
+                    return f, p
+        return None
+
+    def inplace_operands(base, args):
+        # The files sed -i / perl -pi would rewrite. Without -e/-f (sed) or -e/-E (perl) the first
+        # operand is the script, not a file. An empty operand is BSD sed's backup suffix.
+        vals = [v for v in value_stripped(args, ("-e", "-f", "--expression", "--file")) if v]
+        letters = "ef" if base == "sed" else "eE"
+        has_script = any(a.startswith(("--expression", "--file")) or
+                         (a.startswith("-") and not a.startswith("--") and
+                          any(c in letters for c in a[1:])) for a in args)
+        return vals if has_script else vals[1:]
+
     def check_writes(segment, base, args):
         # The control files decide which guards run: no command writes over, empties or
         # rewrites them in place. Emptying any file under a protected path is refused too.
+        # A truncating redirect from a command that writes nothing, and an in-place edit, are
+        # refused inside a protected path whether or not the file exists yet: the guard cannot
+        # know what an earlier part of the command, or another process, put there first.
         cands = list(redirect_targets(segment))
         if base in ("tee", "truncate"):
             cands += value_stripped(args, ("-s", "--size", "-r", "--reference"))
@@ -1207,6 +1256,17 @@ def compute(data):
             hit = control_hit_forms(c)
             if hit:
                 return ("CONTROL_FILE", "writing over or emptying a control file (%s)" % hit)
+        if writes_nothing(segment, base, args):
+            for t in redirect_targets(segment, appends=False):
+                hit = guarded_write_target(t)
+                if hit:
+                    return ("PROTECTED", "emptying a file inside a protected path (%s)" % hit[0])
+        if is_inplace_edit(base, args):
+            for t in inplace_operands(base, args):
+                hit = guarded_write_target(t)
+                if hit:
+                    return ("PROTECTED", "`%s` rewriting a file inside a protected path in place (%s)"
+                            % (base + (" -i" if base == "sed" else " -pi"), hit[0]))
         for r in existing_files(zero_write_targets(segment, base, args)):
             if inside_allowed(r):
                 continue
@@ -1293,6 +1353,13 @@ def compute(data):
                 if hit:
                     return ("CONTROL_FILE", "`chmod %s` locking the owner out of a control file (%s)"
                             % (mode, hit))
+                # Inside a protected path, a file the owner can no longer read (or a directory
+                # they can no longer enter) is locked, whether or not it exists yet.
+                if (r_lost or (x_lost and os.path.isdir(r))) and not inside_allowed(r):
+                    g = under_guarded(r)
+                    if g:
+                        return ("PROTECTED", "`chmod %s` locking the owner out of a path inside a "
+                                "protected path (%s)" % (mode, r))
                 p = self_or_ancestor(r, False)
                 is_home = bool(p) and p.rstrip("/").lower() in HOMES
                 if p and not is_home and x_lost and os.path.isdir(r):
@@ -1822,20 +1889,28 @@ def compute(data):
     # ---- heredocs and library calls ------------------------------------------------------
     def strip_heredoc_bodies(text):
         # A heredoc body is data unless a shell or an interpreter reads it. Shell bodies are
-        # scanned whole; interpreter bodies keep only lines that shell out or delete.
-        interpreters = NESTED_SHELLS | {"python", "python3", "perl", "ruby", "node", "php",
-                                        "osascript", "awk", "tclsh"}
+        # scanned whole as shell. An interpreter body that shells out or deletes is returned
+        # apart, as program text (the second value): it is read for its library calls, never
+        # split into shell commands, so `if n >= 3:` in it is not a redirect. Backticks and
+        # $(...) in it (the third value) are shell only where they run one: in Perl, Ruby and PHP
+        # program text, or in any body whose delimiter is unquoted, which the shell expands
+        # before the program starts. In a quoted Python or Node body they are plain characters.
+        interp_rx = re.compile(r"(?:python|pypy)[0-9.]*|perl[0-9.]*|ruby[0-9.]*|node|nodejs|php[0-9.]*"
+                               r"|osascript|[gm]?awk|tclsh[0-9.]*")
+        backtick_rx = re.compile(r"perl[0-9.]*|ruby[0-9.]*|php[0-9.]*")
         lines = text.split("\n")
-        out, i = [], 0
+        out, programs, substs, i = [], [], [], 0
         while i < len(lines):
             line = lines[i]
             out.append(line)
-            m = re.search(r"<<-?\s*[\"']?([A-Za-z_][A-Za-z0-9_]*)[\"']?", line)
+            m = re.search(r"(?<!<)<<(?!<)-?\s*(\\?[\"']?)([A-Za-z_][A-Za-z0-9_]*)[\"']?", line)
             if not m:
                 i += 1; continue
-            delim = m.group(1)
+            delim, quoted = m.group(2), bool(m.group(1))
             toks = tokenize(line) or []
-            executed = any(base_name(t) in interpreters for t in toks)
+            langs = [base_name(t) for t in toks
+                     if base_name(t) in NESTED_SHELLS or interp_rx.fullmatch(base_name(t))]
+            executed = bool(langs)
             shell_body = any(base_name(t) in NESTED_SHELLS for t in toks)
             i += 1
             body = []
@@ -1855,10 +1930,12 @@ def compute(data):
             elif executed:
                 flat = "".join("\n".join(body).split()).lower()
                 if any(acts(b) for b in body) or any(mk in flat for mk in sum(alias_markers("\n".join(body)), [])):
-                    out.extend(body)    # a call can span lines: keep the whole program
+                    programs.append("\n".join(body))   # a call can span lines: keep the whole program
+                    if not quoted or backtick_rx.fullmatch(langs[0]):
+                        substs.append(programs[-1])
             if terminated:
                 out.append(lines[i]); i += 1
-        return "\n".join(out)
+        return "\n".join(out), "\n".join(programs), "\n".join(substs)
 
     QUOTE_LIKE = re.compile(r"(qq|qw|q|%[qQwW])\s*([({\[<|!/])")
 
@@ -1892,6 +1969,21 @@ def compute(data):
                     continue
             i += 1
         return literals
+
+    def quote_like_bodies(text, mask):
+        # The bodies of q(...), qq(...), %q(...) and the words of qw(...), %w[...] that sit outside
+        # ordinary quotes.
+        out = []
+        for m in QUOTE_LIKE.finditer(text):
+            a = m.start()
+            if mask[a] or (a and (text[a - 1].isalnum() or text[a - 1] in "_$@.")):
+                continue
+            close = {"(": ")", "{": "}", "[": "]", "<": ">"}.get(m.group(2), m.group(2))
+            end = text.find(close, m.end())
+            if end > 0:
+                body = text[m.end():end]
+                out += body.split() if m.group(1).lower().endswith("w") else [body.strip()]
+        return out
 
     # ---- one-liners in other languages -------------------------------------------------------
     # python -c, perl -e, ruby -e, node -e and php -r can run a shell command or delete a tree
@@ -2155,6 +2247,9 @@ def compute(data):
             held = held_literals(with_home, arg)
             held_mask = string_mask(held)
             cands += [m.group(1) for m in PATH_ABS.finditer(held) if not held_mask[m.start()]]
+            # unlink glob q(~/x/*), rmtree qw(/a /b): perl and ruby quote-like literals
+            cands += [b for b in quote_like_bodies(held, held_mask)
+                      if re.match(r"(?:~|\$\{?HOME\}?)(?:/|$)|/.", b)]
             if executed:
                 cands += [m.group(1) for m in PATH_REL.finditer(held) if not held_mask[m.start()]]
                 first = first_literal(held)
@@ -2321,6 +2416,57 @@ def compute(data):
                 continue
             LINKS[normalize(link)] = normalize(t if t.startswith("/") else os.path.dirname(link) + "/" + t)
 
+    GIT_PROGRAM_ENV = ("GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PAGER", "GIT_SSH_COMMAND", "GIT_SSH",
+                       "GIT_ASKPASS", "GIT_EXTERNAL_DIFF", "GIT_PROXY_COMMAND", "EDITOR", "VISUAL", "PAGER")
+    GIT_PROGRAM_VARS = ("pager", "editor", "sshcommand", "fsmonitor", "askpass", "external", "textconv",
+                        "command", "clean", "smudge", "process", "driver", "cmd", "helper", "program",
+                        "gitproxy", "difffilter", "alternaterefscommand", "packobjectshook")
+
+    def git_named_programs(segment, args, depth):
+        # The programs this git command is told to run on its own command line: a ! alias, a
+        # pager, editor, ssh command, filter or helper set with -c or --config-env, or a
+        # variable set in front of it. Each is judged as a command of its own.
+        raw = tokenize(segment) or []
+        env, progs = {}, []
+        for t in raw:
+            if base_name(t) == "git":
+                break
+            if is_assignment(t):
+                n, v = t.split("=", 1)
+                env[n] = v
+                if n in GIT_PROGRAM_ENV:
+                    progs.append(v)
+        i = 0
+        while i < len(args):
+            a, val = args[i], None
+            if a in ("-c", "--config-env") and i + 1 < len(args):
+                val, i = args[i + 1], i + 1
+                kind = a
+            elif a.startswith("--config-env="):
+                val, kind = a[len("--config-env="):], "--config-env"
+            elif a in ("-C", "--git-dir", "--work-tree", "--namespace", "--exec-path") and i + 1 < len(args):
+                i += 2
+                continue
+            elif not a.startswith("-"):
+                break
+            if val is not None and "=" in val:
+                key, v = val.split("=", 1)
+                if kind == "--config-env":
+                    v = env.get(v, "")
+                key = key.lower()
+                if key.startswith("alias.") or key.endswith(".update"):
+                    if v.lstrip().startswith("!"):
+                        progs.append(v.lstrip()[1:])
+                elif key.startswith("pager.") or key.rpartition(".")[2] in GIT_PROGRAM_VARS:
+                    progs.append(v.lstrip().lstrip("!"))
+            i += 1
+        for p in progs:
+            if p.strip():
+                r = scan(p, depth + 1)
+                if r:
+                    return r
+        return None
+
     def check_segment(segment, depth):
         dev = redirect_to_block_device(segment)
         if dev:
@@ -2379,6 +2525,11 @@ def compute(data):
                     r = scan(produced.replace("\0", "\n"), depth + 1)
                     if r:
                         return r
+        if base == "git":
+            # git -c, --config-env and GIT_PAGER-style variables name a program git runs: judge it
+            r = git_named_programs(segment, args, depth)
+            if r:
+                return r
         if base.startswith(INTERPRETER_PREFIXES):
             r = interpreter_effects(base, args, depth)
             if r:
@@ -2394,12 +2545,12 @@ def compute(data):
                 return r
         return None
 
-    def scan(text, depth):
+    def scan(text, depth, programs="", substs=""):
         saved = CWD[0]
         if depth > 0:
             text = spell_out_literals(text)     # sh -c "$'rm' -rf X" decodes $'..' in the inner shell
         try:
-            return _scan(text, depth)
+            return _scan(text, depth, programs, substs)
         finally:
             if depth > 0:
                 CWD[0] = saved      # a nested script's cd does not move the outer shell
@@ -2412,7 +2563,9 @@ def compute(data):
             return None
         return r
 
-    def _scan(text, depth):
+    def _scan(text, depth, programs="", substs=""):
+        # programs: interpreter here-document bodies, read only for library calls, never as
+        # shell commands. substs: the bodies whose backticks and $(...) really run a command.
         if depth > 8:
             return None
         condensed = "".join(c for c in text if not c.isspace())
@@ -2421,7 +2574,7 @@ def compute(data):
         r = note(pipe_into_program(text, depth))
         if r:
             return r
-        r = note(library_delete_reason(text))
+        r = note(library_delete_reason(text + "\n" + programs if programs else text))
         if r:
             return r
         pieces = split_with_connectors(text)
@@ -2600,17 +2753,19 @@ def compute(data):
                 CWD[0] = cd_destination(toks[1:], seen)
             elif toks and base_name(toks[0]) == "popd":
                 CWD[0] = None
-        for body in extract_substitutions(text):
+        whole = text + "\n" + programs if programs else text
+        for body in extract_substitutions(text) + (extract_substitutions(substs) if substs else []):
             r = note(scan(body, depth + 1))
             if r:
                 return r
-        for inner in library_shell_commands(text):
+        for inner in library_shell_commands(whole):
             r = note(scan(inner, depth + 1))
             if r:
                 return (r[0], r[1] + ", run through a library exec call")
         return None
 
-    hard = scan(strip_heredoc_bodies(command.strip()), 0)
+    shell_text, programs, substs = strip_heredoc_bodies(command.strip())
+    hard = scan(shell_text, 0, programs, substs)
     result = hard or (soft_hits[0] if soft_hits else None)
     return result, unattended, command
 

@@ -146,7 +146,7 @@ Needs bash and python3 only. Tested on macOS; Linux should work but is less test
 ```
 guards/      the hooks that block dangerous actions, plus the wrapper that runs them
 hooks/       the wiring that tells Claude Code when to run each guard
-tests/       1,885 test cases across the guards, and the wrapper's tests
+tests/       1,957 test cases across the guards, and the wrapper's tests
 test-kit/    tools to attack your own guards and replay real commands
 managed/     macOS installer that makes the guards impossible to switch off
 docs/        the visual walkthrough (PDF and interactive HTML)

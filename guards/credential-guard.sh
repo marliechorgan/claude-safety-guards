@@ -64,6 +64,78 @@ fi
 CG_PATHS="$CRED_PATHS" CG_PATHS_SET="$CRED_SET" python3 -I -S - 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
 import ast, fnmatch, json, os, re, shlex, sys, tempfile, time
 
+# ---- Budget: the one place a guard fails closed (CONTRACT.md, "Time and size budget") ----
+# Claude Code lets a command run when its hook passes the hook timeout (10 s), and a short
+# command can be shaped to make a parser slow, so a timeout is a bypass anyone can force.
+# The judging runs in a child process; this parent waits BUDGET_SECONDS at most and then
+# refuses the command. Waiting from outside also stops a child stuck in one long C call (a
+# regex, a huge string), which no timer inside the child could interrupt.
+def _limit(name, default):
+    # Tests may lower a limit through the environment; nothing can raise one past its default.
+    try:
+        v = float(os.environ.get(name) or default)
+    except ValueError:
+        return default
+    return min(v, default) if v > 0 else default
+
+
+BUDGET_SECONDS = _limit("CLAUDE_SAFETY_BUDGET_SECONDS", 5.0)
+MAX_COMMAND = int(_limit("CLAUDE_SAFETY_MAX_INPUT_BYTES", 262144))   # bytes in one Bash command
+
+
+def too_complex(why):
+    sys.stderr.write(
+        "BLOCKED by credential-guard [TOO_COMPLEX]: %s, so it cannot be checked within the hook's time limit "
+        "and is refused rather than let through unchecked.\n"
+        "DO THIS INSTEAD: split it into smaller commands (put long data in a file first and refer "
+        "to the file), or ask the person to run it themselves.\n" % why)
+    sys.stderr.flush()
+    os._exit(2)
+
+
+def check_size(data):
+    ti = data.get("tool_input") if isinstance(data, dict) else None
+    c = ti.get("command") if isinstance(ti, dict) and data.get("tool_name") == "Bash" else None
+    if isinstance(c, str) and len(c) > MAX_COMMAND // 4:
+        n = len(c.encode("utf-8", "replace"))
+        if n > MAX_COMMAND:
+            too_complex("this command is %d bytes long, over the %d this guard reads" % (n, MAX_COMMAND))
+
+
+def start_budget():
+    import signal
+    try:
+        pid = os.fork()
+    except OSError:
+        return                    # no child: judge in this process, without the budget
+    if pid == 0:
+        return                    # the child judges the command
+
+    class Late(Exception):
+        pass
+
+    def late(signum, frame):
+        raise Late()
+    signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, BUDGET_SECONDS)
+    try:
+        status = os.waitpid(pid, 0)[1]
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    except Late:
+        status = None
+    if status is None:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+        too_complex("judging it took longer than %g seconds" % BUDGET_SECONDS)
+    if os.WIFEXITED(status):
+        os._exit(os.WEXITSTATUS(status))
+    too_complex("the check stopped on signal %d before it finished" % os.WTERMSIG(status))
+
+
+start_budget()
+
 
 def allow():
     sys.exit(0)
@@ -75,6 +147,7 @@ try:
         allow()
 except Exception:
     allow()
+check_size(data)
 
 if (data.get("tool_name") or "") != "Bash":
     allow()
@@ -426,23 +499,40 @@ SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 INTERPRETER = re.compile(r"(?:python[\d.]*|pypy[\d.]*|node|nodejs|deno|bun|perl|ruby)\Z")
 
 
+# Characters one word may take in from its variables: a value past it is unknown. It equals
+# MAX_COMMAND, so a value written out in full in a command can always be followed.
+VALUE_CAP = MAX_COMMAND
+EXPAND_LEFT = [64 * MAX_COMMAND]   # characters all expansions in one command may take in
+
+
 def var_value(text, env):
     # Expand $NAME, ${NAME}, ~ and $HOME in an unquoted-shaped word; None when anything stays unknown.
     t = text
     if t.startswith("~") and (len(t) == 1 or t[1] == "/"):
         t = HOME + t[1:]
 
+    got = [0]
+
     def sub(m):
         name = m.group(1) or m.group(2)
         if name in env:
-            return env[name]
-        if name == "HOME":
-            return HOME
-        if name == "PWD":
-            return env.get("\0cwd", SESSION_CWD)
-        if name == "TMPDIR":
-            return os.environ.get("TMPDIR") or tempfile.gettempdir()
-        raise KeyError(name)
+            val = env[name]
+        elif name == "HOME":
+            val = HOME
+        elif name == "PWD":
+            val = env.get("\0cwd", SESSION_CWD)
+        elif name == "TMPDIR":
+            val = os.environ.get("TMPDIR") or tempfile.gettempdir()
+        else:
+            raise KeyError(name)
+        # a=x; a=$a$a; ... doubles a value per step: past VALUE_CAP it is unknown, as a $(...) is
+        got[0] += len(val)
+        EXPAND_LEFT[0] -= len(val)
+        if EXPAND_LEFT[0] < 0:
+            too_complex("its variables expand to more text than this guard reads")
+        if got[0] > VALUE_CAP:
+            raise KeyError(name)
+        return val
 
     try:
         t = re.sub(r"\$\{(\w+)\}|\$(\w+)", sub, t)

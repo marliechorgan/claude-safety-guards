@@ -100,7 +100,10 @@ SECRET_PATTERNS = [
 ]
 
 def redact(text, limit):
-    text = " ".join(str(text).split())
+    # Cut before the patterns run: some cost the cube of the text's length (`a.a.a.` x 8,000
+    # took about 3 s), and this runs inside the hook's time limit, after a guard has blocked.
+    # The margin past `limit` keeps a secret that starts inside the kept part matched.
+    text = " ".join(str(text)[:limit * 8 + 4000].split())[:limit + 1000]
     for pat, rep in SECRET_PATTERNS:
         text = re.sub(pat, rep, text, flags=re.S)
     return text[:limit]

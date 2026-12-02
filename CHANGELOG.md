@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.1
+- Security fix. Some crafted commands could make a guard run past Claude Code's hook time limit, or stop with an error, and Claude Code then runs the command. Found by fuzzing the guards with generated shell input. Upgrade is recommended.
+  - Every guard now judges within a fixed budget (5 seconds) and a size limit (256 KB for a shell command). Past either, it blocks with `[TOO_COMPLEX]` and says how to carry on. This is the one place the guards refuse when unsure, because a time-out can be forced on purpose; see `CONTRACT.md`. `ingress-guard` never blocks, so it passes the result on, noting it was not scanned.
+  - Values built up through shell variables are bounded, so a short command can no longer make a guard do unbounded work.
+  - `command-guard` blocks, as `[UNCHECKED]`, a command that names a protected path when it hits an unexpected error, instead of allowing it.
+  - `guard-run.sh` bounds the text it redacts for its log, which could take minutes on some long inputs.
+  - Four guards read the hook payload from a file descriptor instead of the environment, so a command over about 1 MB no longer stops them from starting.
+- 72 new test cases (1,957 in all). Tests can lower both limits with `CLAUDE_SAFETY_BUDGET_SECONDS` and `CLAUDE_SAFETY_MAX_INPUT_BYTES`; a value above the default is ignored, so these settings cannot loosen a guard.
+
 ## 0.5.0
 - Measured against outside benchmarks for the first time, each read by its own documented rule: laya-bench (`scs0209/laya-guard`), shell-guard-bench (`Binarysite/shell-guard-bench`) and tamper-cases (`Skillkeel/tamper-cases`). The scores, and every case still missed, are in the README.
 - Holes closed, found by those benchmarks and by commands confirmed destructive in a sandbox (a throwaway container with no network), with 175 new test cases (1,885 in all with the credential guard's 114, up from 1,596). Every new block case fails on 0.4.0.

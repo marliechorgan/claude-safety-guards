@@ -26,15 +26,87 @@
 # destructive command whose target cannot be shown to be contained is blocked.
 
 HOOK_INPUT="$(cat)"
-export HOOK_INPUT
 SAFETY_CFG_LIB="$(cd "$(dirname "$0")/../lib" 2>/dev/null && pwd)/safety-config.py"
 export SAFETY_CFG_LIB
 
 # The heredoc is not inside $(...): its body holds backticks, which bash would try to pair.
-python3 -I -S - <<'PY'
+# The payload goes on fd 3 so a large command never hits the argument-size limit.
+python3 -I -S - 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
 import os
 import re
 import sys
+
+# ---- Budget: the one place a guard fails closed (CONTRACT.md, "Time and size budget") ----
+# Claude Code lets a command run when its hook passes the hook timeout (10 s), and a short
+# command can be shaped to make a parser slow, so a timeout is a bypass anyone can force.
+# The judging runs in a child process; this parent waits BUDGET_SECONDS at most and then
+# refuses the command. Waiting from outside also stops a child stuck in one long C call (a
+# regex, a huge string), which no timer inside the child could interrupt.
+def _limit(name, default):
+    # Tests may lower a limit through the environment; nothing can raise one past its default.
+    try:
+        v = float(os.environ.get(name) or default)
+    except ValueError:
+        return default
+    return min(v, default) if v > 0 else default
+
+
+BUDGET_SECONDS = _limit("CLAUDE_SAFETY_BUDGET_SECONDS", 5.0)
+MAX_COMMAND = int(_limit("CLAUDE_SAFETY_MAX_INPUT_BYTES", 262144))   # bytes in one Bash command
+
+
+def too_complex(why):
+    sys.stderr.write(
+        "BLOCKED by command-guard [TOO_COMPLEX]: %s, so it cannot be checked within the hook's time limit "
+        "and is refused rather than let through unchecked.\n"
+        "DO THIS INSTEAD: split it into smaller commands (put long data in a file first and refer "
+        "to the file), or ask the person to run it themselves.\n" % why)
+    sys.stderr.flush()
+    os._exit(2)
+
+
+def check_size(data):
+    ti = data.get("tool_input") if isinstance(data, dict) else None
+    c = ti.get("command") if isinstance(ti, dict) and data.get("tool_name") == "Bash" else None
+    if isinstance(c, str) and len(c) > MAX_COMMAND // 4:
+        n = len(c.encode("utf-8", "replace"))
+        if n > MAX_COMMAND:
+            too_complex("this command is %d bytes long, over the %d this guard reads" % (n, MAX_COMMAND))
+
+
+def start_budget():
+    import signal
+    try:
+        pid = os.fork()
+    except OSError:
+        return                    # no child: judge in this process, without the budget
+    if pid == 0:
+        return                    # the child judges the command
+
+    class Late(Exception):
+        pass
+
+    def late(signum, frame):
+        raise Late()
+    signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, BUDGET_SECONDS)
+    try:
+        status = os.waitpid(pid, 0)[1]
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    except Late:
+        status = None
+    if status is None:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+        too_complex("judging it took longer than %g seconds" % BUDGET_SECONDS)
+    if os.WIFEXITED(status):
+        os._exit(os.WEXITSTATUS(status))
+    too_complex("the check stopped on signal %d before it finished" % os.WTERMSIG(status))
+
+
+start_budget()
 
 GUARD = "command-guard"
 SOFT = "OUTSIDE_ROOTS"          # the only class a person may override
@@ -113,7 +185,7 @@ def compute(data):
 
         def one(m):
             e = m.group(1)
-            if e[0] in "xu":
+            if e[0] in "xu" and len(e) > 1:   # a bare \u or \x (no hex digits) stays as written
                 ch = chr(int(e[1:], 16))
             elif e[0] in "01234567":
                 ch = chr(int(e, 8) & 0xFF)
@@ -2810,13 +2882,60 @@ REMEDY = {
 }
 
 
+def names_protected(data):
+    """The first protected path the command's text names (as ~/x, $HOME/x, ${HOME}/x or its
+    absolute path), else None. A text check, used only when the parser failed."""
+    try:
+        ti = data.get("tool_input") if isinstance(data, dict) else None
+        command = ti.get("command") if isinstance(ti, dict) and data.get("tool_name") == "Bash" else None
+        if not isinstance(command, str):
+            return None
+        try:
+            cfg, expand = load_config(str(data.get("cwd") or ""))
+            paths = list(cfg.get("protected_paths") or [])
+        except Exception:
+            paths, expand = list(FALLBACK["protected_paths"]), os.path.expanduser
+        home = os.path.expanduser("~")
+        for p in paths:
+            p = str(p)
+            forms = {p}
+            if p == "~" or p.startswith("~/"):
+                forms |= {"$HOME" + p[1:], "${HOME}" + p[1:]}
+            try:
+                forms.add(str(expand(p)))
+            except Exception:
+                pass
+            if p.startswith(home):
+                forms |= {"~" + p[len(home):], "$HOME" + p[len(home):]}
+            for f in forms:
+                if f and f in command:
+                    return p
+    except Exception:
+        return "(unknown: the check itself failed)"
+    return None
+
+
 def main():
     import json
     try:
-        data = json.loads(os.environ.get("HOOK_INPUT", "") or "{}")
+        data = json.loads(os.fdopen(3, "rb").read().decode("utf-8", "replace") or "{}")
+    except Exception:
+        sys.exit(0)                 # fail open on a payload the guard cannot parse
+    check_size(data)
+    try:
         out = compute(data)
     except Exception:
-        sys.exit(0)                 # fail open on anything the guard cannot parse
+        # An error inside the guard while judging a parsed payload. Input can be shaped to raise
+        # one, so a command that names a protected path is refused; anything else fails open.
+        named = names_protected(data)
+        if named:
+            sys.stderr.write(
+                "BLOCKED by %s [UNCHECKED]: the guard hit an internal error while judging a command "
+                "that names the protected path %s, so it is refused rather than let through unchecked.\n"
+                "DO THIS INSTEAD: write the command more plainly (no unusual quoting or escapes), or "
+                "ask the person to run it themselves.\n" % (GUARD, named))
+            sys.exit(2)
+        sys.exit(0)
     if not out or not out[0]:
         sys.exit(0)
     (cls, reason), unattended, command = out

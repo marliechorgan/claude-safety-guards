@@ -32,9 +32,81 @@
 # it cannot parse is allowed. CLAUDE_GUARD_OVERRIDE='reason' lets one command through when
 # a person is present; it is refused when CLAUDE_SAFETY_UNATTENDED=1.
 HOOK_INPUT="$(cat)"
-export HOOK_INPUT
-python3 -I -S - <<'PY'
+# The payload goes on fd 3 so a large command never hits the argument-size limit.
+python3 -I -S - 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
 import os, re, shlex, sys
+
+# ---- Budget: the one place a guard fails closed (CONTRACT.md, "Time and size budget") ----
+# Claude Code lets a command run when its hook passes the hook timeout (10 s), and a short
+# command can be shaped to make a parser slow, so a timeout is a bypass anyone can force.
+# The judging runs in a child process; this parent waits BUDGET_SECONDS at most and then
+# refuses the command. Waiting from outside also stops a child stuck in one long C call (a
+# regex, a huge string), which no timer inside the child could interrupt.
+def _limit(name, default):
+    # Tests may lower a limit through the environment; nothing can raise one past its default.
+    try:
+        v = float(os.environ.get(name) or default)
+    except ValueError:
+        return default
+    return min(v, default) if v > 0 else default
+
+
+BUDGET_SECONDS = _limit("CLAUDE_SAFETY_BUDGET_SECONDS", 5.0)
+MAX_COMMAND = int(_limit("CLAUDE_SAFETY_MAX_INPUT_BYTES", 262144))   # bytes in one Bash command
+
+
+def too_complex(why):
+    sys.stderr.write(
+        "BLOCKED by git-guard [TOO_COMPLEX]: %s, so it cannot be checked within the hook's time limit "
+        "and is refused rather than let through unchecked.\n"
+        "DO THIS INSTEAD: split it into smaller commands (put long data in a file first and refer "
+        "to the file), or ask the person to run it themselves.\n" % why)
+    sys.stderr.flush()
+    os._exit(2)
+
+
+def check_size(data):
+    ti = data.get("tool_input") if isinstance(data, dict) else None
+    c = ti.get("command") if isinstance(ti, dict) and data.get("tool_name") == "Bash" else None
+    if isinstance(c, str) and len(c) > MAX_COMMAND // 4:
+        n = len(c.encode("utf-8", "replace"))
+        if n > MAX_COMMAND:
+            too_complex("this command is %d bytes long, over the %d this guard reads" % (n, MAX_COMMAND))
+
+
+def start_budget():
+    import signal
+    try:
+        pid = os.fork()
+    except OSError:
+        return                    # no child: judge in this process, without the budget
+    if pid == 0:
+        return                    # the child judges the command
+
+    class Late(Exception):
+        pass
+
+    def late(signum, frame):
+        raise Late()
+    signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, BUDGET_SECONDS)
+    try:
+        status = os.waitpid(pid, 0)[1]
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    except Late:
+        status = None
+    if status is None:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+        too_complex("judging it took longer than %g seconds" % BUDGET_SECONDS)
+    if os.WIFEXITED(status):
+        os._exit(os.WEXITSTATUS(status))
+    too_complex("the check stopped on signal %d before it finished" % os.WTERMSIG(status))
+
+
+start_budget()
 
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "time", "coproc"}
@@ -974,7 +1046,8 @@ def log_override(guard, cls, reason, data):
 def run(guard, find):
     import json
     try:
-        data = json.loads(os.environ.get("HOOK_INPUT") or "{}")
+        data = json.loads(os.fdopen(3, "rb").read().decode("utf-8", "replace") or "{}")
+        check_size(data)
         if not isinstance(data, dict) or data.get("tool_name") != "Bash":
             return 0
         cmd = (data.get("tool_input") or {}).get("command") or ""

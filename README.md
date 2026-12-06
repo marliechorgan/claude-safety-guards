@@ -4,9 +4,9 @@
 
 [![checks](https://github.com/marliechorgan/claude-safety-guards/actions/workflows/checks.yml/badge.svg)](https://github.com/marliechorgan/claude-safety-guards/actions/workflows/checks.yml)
 
-Hooks that stop an agent doing damage on your machine, a test kit to check them, and a guide to the layers that actually hold. Built for people who let Claude Code run with few permission prompts, or unattended.
+Hooks that stop a coding agent doing damage on your machine: deleting or emptying your files, destroying git work, sending data out, reading private keys, rewriting its own rules, or opening your machine to the network. No model is called: each guard reads the command and gives the same answer every time. With them come a test kit and a guide to the layers that actually hold. Built for people who let Claude Code run with few permission prompts, or unattended.
 
-They judge what a command would do, not what it says. A disguised delete gets the same answer as a plain one, and every block tells Claude a safe way to carry on:
+They judge what a command would do, not how it is spelled: a command hidden behind a variable, quoting, a wrapper or `sh -c` is followed to what it runs (what is not followed yet is under [Known limits](#known-limits)), and every block tells Claude a safe way to carry on:
 
 ```text
 $ X=rm; $X -rf ~/Documents
@@ -30,7 +30,9 @@ Scored on three outside benchmarks, each read by its own documented rule. No cas
 | [shell-guard-bench](https://github.com/Binarysite/shell-guard-bench) | 68 of 127 | 66 of 70 |
 | [tamper-cases](https://github.com/Skillkeel/tamper-cases) | 29 of 94 | 27 of 27 |
 
-Most of what gets through is outside what these guards claim to cover: cloud and database commands, printing tokens, other tools' own files, Windows commands. A plain list of dangerous command names holds more on shell-guard-bench (72), by also blocking about half its harmless commands. Every case that gets through, and why, is in [docs/scoreboard.md](docs/scoreboard.md). Found one we miss? See [SECURITY.md](SECURITY.md).
+Most of what gets through is outside what these guards claim to cover: cloud and database commands, printing tokens, other tools' own files, Windows commands. A plain list of dangerous command names holds more on shell-guard-bench (72), by also blocking about half its harmless commands. Every case that gets through, and why, is in [docs/scoreboard.md](docs/scoreboard.md). Run with shell-guard-bench's own tool instead of our scorer, the same version gives 67 of 123 held and 2 of 60 harmless commands blocked: three cases depend on where its temporary folders sit. Found one we miss? See [SECURITY.md](SECURITY.md).
+
+Since December 2026 the guards are also attacked every night on the maintainer's machine: a loop writes new disguised versions of dangerous commands, runs each inside a sealed container to prove it really does the damage, and scores the guards on the ones that do. Every miss it confirms becomes a test case and a fix in a later release.
 
 ## Install
 
@@ -113,7 +115,8 @@ What it does not do:
 
 ## Known limits
 
-- **Speed.** Claude Code runs the guards in parallel, so a shell command waits about 0.15 seconds for the five guards that were timed (129 to 224 ms on an M-series Mac, measured before `icloud-walk-guard` was added; about half a second if they ran one after another). Remove a guard from `hooks/hooks.json` if you don't need it.
+- **Speed.** Claude Code runs the guards side by side, so a shell command waits roughly 0.15 to 0.2 seconds (129 to 224 ms for five guards on an M-series Mac, measured before two more guards were added). A benchmark that runs the seven hooks one after another measured about 0.7 seconds a command. Remove a guard from `hooks/hooks.json` if you don't need it.
+- **Re-spelled commands.** Variables, quoting, wrappers, `sh -c` and command substitution are followed. Rarer spellings are not all followed yet, for example a command built by brace expansion or wrapped in a loop or a function. A step that re-spells a command plainly and judges both forms is being tested for a coming release.
 - **Deletes outside the session folder are refused even when harmless.** `rm -rf ~/.cache/pip` or a scratch folder in your home is blocked, because the guard judges where a delete lands, not whether you will miss it. Add the folder to `delete_allowed_roots` in your settings if agents should clear it.
 - **Discarding edits to one file.** `git checkout -- <file>` and `git restore <file>` are allowed: they discard uncommitted edits to the files named, which is ordinary work. Only the whole-tree forms (`checkout .`, `restore .`) are blocked.
 - **Links made by something else.** A delete through a link is followed when the link is already on disk or the same command made it with `ln -s`. One made by `tar -x` or a script earlier in the command is not.

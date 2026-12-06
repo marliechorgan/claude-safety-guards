@@ -90,6 +90,16 @@ def start_budget():
     except OSError:
         return                    # no child: judge in this process, without the budget
     if pid == 0:
+        # Test seam: CLAUDE_SAFETY_TEST_DELAY_SECONDS makes this child wait before it judges, so a
+        # test can run past a lowered budget on any machine. It only ever runs in the child the
+        # parent is timing, so it can make a guard block, never allow.
+        try:
+            delay = float(os.environ.get("CLAUDE_SAFETY_TEST_DELAY_SECONDS") or 0)
+        except ValueError:
+            delay = 0
+        if 0 < delay:
+            import time
+            time.sleep(min(delay, 60.0))
         return                    # the child judges the command
 
     class Late(Exception):

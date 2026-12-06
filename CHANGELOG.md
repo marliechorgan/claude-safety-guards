@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Tests only: the seven cases that lower the time budget no longer depend on how fast the machine is. A new test setting, `CLAUDE_SAFETY_TEST_DELAY_SECONDS`, makes a guard's judging child wait before it judges; it can make a guard block and never allow (`CONTRACT.md`). The 1 ms cases it replaces could pass or fail by machine speed.
+
 ## 0.5.1
 - Security fix. Some crafted commands could make a guard run past Claude Code's hook time limit, or stop with an error, and Claude Code then runs the command. Found by fuzzing the guards with generated shell input. Upgrade is recommended.
   - Every guard now judges within a fixed budget (5 seconds) and a size limit (256 KB for a shell command). Past either, it blocks with `[TOO_COMPLEX]` and says how to carry on. This is the one place the guards refuse when unsure, because a time-out can be forced on purpose; see `CONTRACT.md`. `ingress-guard` never blocks, so it passes the result on, noting it was not scanned.

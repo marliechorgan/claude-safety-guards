@@ -18,6 +18,7 @@ Every guard in this plugin follows this contract, so the wrapper, the tests and 
 - A value a command builds in a variable (`a=$a$a`) is followed up to 256 KB per word; past that it is unknown, exactly as a `$(...)` result is, and all expansions in one command together may take in 16 MB before the command is refused as `TOO_COMPLEX`.
 - `ingress-guard` never blocks: past its budget it passes the result through with a note that it went unscanned.
 - Tests may lower the two limits with `CLAUDE_SAFETY_BUDGET_SECONDS` and `CLAUDE_SAFETY_MAX_INPUT_BYTES`; a value above the default is ignored, so the environment can never loosen a guard.
+- Tests may also set `CLAUDE_SAFETY_TEST_DELAY_SECONDS`, which makes the judging child wait that long (60 s at most) before it judges, so a case can run past a lowered budget on any machine. The wait happens only inside the child the parent is timing, so it can make a guard block and never allow.
 - `command-guard` also refuses, as `UNCHECKED`, a command that names a protected path when the guard itself raises an error while judging it, because input can be shaped to raise one. Any other command still fails open on such an error.
 
 ## Configuration

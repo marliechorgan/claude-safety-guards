@@ -36,10 +36,25 @@ Since December 2026 the guards are also attacked every night on the maintainer's
 
 ## Install
 
+One command installs the plugin and checks it, from your own terminal:
+
+```bash
+git clone https://github.com/marliechorgan/claude-safety-guards && bash claude-safety-guards/setup.sh install
 ```
-/plugin marketplace add marliechorgan/claude-safety-guards
-/plugin install safety@claude-safety-guards
-```
+
+It adds the marketplace, installs the plugin, prints which guards are wired and from where, and ends in a self-test that hands each guard one harmless and one must-block sample, plus one re-spelled delete that only the second look catches. The same thing inside Claude Code is `/plugin marketplace add marliechorgan/claude-safety-guards` then `/plugin install safety@claude-safety-guards`; run `bash setup.sh check` afterwards.
+
+| To | Plugin | Plugin and the macOS managed copy |
+|---|---|---|
+| Install | `bash setup.sh install` | `bash setup.sh install --managed` |
+| Update | `bash setup.sh update` | `bash setup.sh update --managed` |
+| Remove | `bash setup.sh uninstall` | `bash setup.sh uninstall --managed` |
+
+Install and update end in the self-test and exit non-zero if a guard fails it. The `--managed` forms also run [managed/install.sh](managed/), which needs your password and your own terminal (not a Claude session). Three more commands, all read-only:
+
+- `bash setup.sh doctor` prints every place a guard is wired (plugin, user or project settings, managed settings), each hook's timeout and failure setting, and flags a guard that runs twice on the same call or a missing file or library.
+- `bash setup.sh selftest` runs the self-test alone.
+- `bash setup.sh replay --days 7` runs the guards over your own recent commands and prints how many each would have blocked, so you can see the cost before you switch them on. It prints counts only, never a command.
 
 Restart Claude Code so the hooks load. Then read [How to set it up well](#how-to-set-it-up-well-the-layers): the defaults are sensible, but a plugin's hooks can be switched off by a determined agent, and the managed install closes that.
 
@@ -55,7 +70,7 @@ Restart Claude Code so the hooks load. Then read [How to set it up well](#how-to
 | `icloud-walk-guard` | Bash (macOS only) | Searches that would walk into iCloud-synced folders and pull evicted files back onto the disk: a recursive `find`, `bfs`, `du`, `rg`, `grep -r`, `fd`, `tree` or `ls -R` from `/`, your home folder or `~/Library`, or inside `~/Desktop` or `~/Documents`, unless it prunes or excludes them |
 | `credential-guard` | Bash | Reading or copying private key files and cloud credential files: `~/.ssh` keys, `~/.gnupg` private keys, `~/.aws/credentials` and its SSO and CLI caches, Azure and Google Cloud token files, `~/.oci` keys, by `cat`, `head`, `grep`, `sed`, `base64`, `cp`, `scp`, `rsync`, `tar`, `zip`, a `curl` upload, a `<` redirect or `find -exec`, however the path is reached (`~/.s'sh'/id_rsa`, `K=~/.ssh; cat $K/id_rsa`, `cd ~/.ssh && cat id_rsa`, `sh -c "…"`, `xargs -I{} cat ~/.ssh/{}`, a symlink). Using a key (`ssh -i`, `ssh-add`, `ssh-keygen -l`), listing `~/.ssh` and reading its `config`, `known_hosts` and `*.pub` files stay allowed |
 | `ingress-guard` | Web fetches, web search, MCP tools (add `Bash` to its matcher in `hooks/hooks.json` to also scan `curl` output) | Hidden instructions in fetched content: invisible Unicode, tag characters, bidirectional controls |
-| `guard-run` | every guard | Runs each guard, keeps a log of what it blocked, and refuses to proceed if a guard file is missing, empty or half-written |
+| `guard-run` | every guard | Runs each guard, keeps a log of what it blocked, and refuses to proceed if a guard file is missing, empty or half-written. When a guard allows a Bash command that may be disguised, it also has the guard judge the command's plain spelling (see [Known limits](#known-limits)) |
 
 Every block tells Claude what to do instead, so the work carries on safely rather than stalling.
 
@@ -115,14 +130,15 @@ What it does not do:
 
 ## Known limits
 
-- **Speed.** Claude Code runs the guards side by side, so a shell command waits roughly 0.15 to 0.2 seconds (129 to 224 ms for five guards on an M-series Mac, measured before two more guards were added). A benchmark that runs the seven hooks one after another measured about 0.7 seconds a command. Remove a guard from `hooks/hooks.json` if you don't need it.
-- **Re-spelled commands.** Variables, quoting, wrappers, `sh -c` and command substitution are followed. Rarer spellings are not all followed yet, for example a command built by brace expansion or wrapped in a loop or a function. A step that re-spells a command plainly and judges both forms is being tested for a coming release.
+- **Speed.** Claude Code runs the guards side by side, so a shell command waits roughly 0.15 to 0.2 seconds (129 to 224 ms for five guards on an M-series Mac, measured before two more guards were added). A benchmark that runs the seven hooks one after another measured about 0.7 seconds a command. Remove a guard from `hooks/hooks.json` if you don't need it. The second look at a command's plain spelling (below) costs time only when it starts: measured once, on one test machine, a command that does not start it adds about 1 ms (median) and one that does adds about 87 ms (median), because it starts the library and runs the guard again. Any quote, backslash, brace, pipe, redirection or `;` starts it, so a command like `git commit -m "fix typo"` pays it; 41 of 142 ordinary commands tried did.
+- **Re-spelled commands.** Variables, quoting, wrappers, `sh -c` and command substitution are followed by the guards themselves. Brace expansion and many other re-spellings are read by the second look below, within the limits listed there.
+- **The second look at the plain spelling.** When a guard allows a Bash command, `guard-run` has `lib/unmask.py` re-spell it plainly (`{rm,-rf,~/x}` becomes `rm -rf ~/x`) and the same guard judges that too; a block shows the plain spelling on its first line. It works from the command's text, so it cannot see a value that only exists when the command runs: a file's contents (`rm -rf $(cat list)`), a download, an environment variable the command does not set itself (`rm -rf $TARGET`), or the result of arithmetic. Those words stay as written and are judged as before. It knows the disguises it was written for; one it does not know is judged exactly as before. A statement it cannot read is kept as written and judged as written, and the statements around it are still re-spelled; the lines before an unclosed quote are read too. A command that cannot be split into words at all (one line with an unclosed quote or `$(`) gets the first verdict only, since bash and zsh refuse to run it. Brace expansion stops at 4,096 words and a script handed to a shell is read up to 256 KB; when a loop or brace product or a script is too large to read in the work it allows, the command is refused as `[TOO_COMPLEX]`, not allowed, and so is one with a NUL character or a hook payload over 8 MiB. One-liners in other languages (`python -c`, `perl -e`, and the rest) are not read by it; they stay with the guards' own reading, described below. A missing `lib/unmask.py` switches the second look off without a message, as a wrapper deployed without it would behave; an empty or cut-short file is refused instead. Keep the plugin folder among your `control_files` (the default list holds `~/.claude/plugins`), so the agent's own rules and the guards, library included, are not written by it.
 - **Deletes outside the session folder are refused even when harmless.** `rm -rf ~/.cache/pip` or a scratch folder in your home is blocked, because the guard judges where a delete lands, not whether you will miss it. Add the folder to `delete_allowed_roots` in your settings if agents should clear it.
 - **Discarding edits to one file.** `git checkout -- <file>` and `git restore <file>` are allowed: they discard uncommitted edits to the files named, which is ordinary work. Only the whole-tree forms (`checkout .`, `restore .`) are blocked.
 - **Links made by something else.** A delete through a link is followed when the link is already on disk or the same command made it with `ln -s`. One made by `tar -x` or a script earlier in the command is not.
 - **One-word host names.** `curl -d @file intranet/in` is not judged, because a word with no dot can't be told from an ordinary argument. Dotted and numeric hosts are.
 - **Commands built at run time.** Text generated by `sed`, `awk` or a file and piped into `sh` is only partly visible to the guards; a script file the agent writes and then runs is judged by how it's run, not by what's inside it. Of the text handed to a shell on stdin, only what `echo`, `printf` or `cat <<<` writes is read, straight or through `tee` or a bare `cat` (`cat file \| sh`, a `for` loop, or anything through `sed` is not). Inside an unquoted here-document, a `$(…)` is not judged.
-- **One-liners in other languages.** `python -c`, `perl -e`, `ruby -e`, `node -e` and `php -r` (and the same program handed to the interpreter on stdin or in a here-document) are read for the shell commands and recursive deletes they spell out as string literals: the call can be imported under another name (`from os import system as s`), written without parentheses (`system "…"`), or use `q()`, `qq()`, `qw()`, `%q()` and `%w[]` quotes; a home folder can be written `$ENV{HOME}`, `os.homedir()`, `Dir.home`, `Path.home()` or `os.path.expanduser('~')`; pieces joined with `+`, `.`, `/` or `join()` count as one path. A command or path built at run time from pieces that are not literals (`os.system(cmd)` with `cmd` read from a file or argument, `cwd + '/build'`, `awk 'BEGIN { system(cmd) }'`, a home folder taken from the password file, a Ruby `#{…}` that holds a call with its own quotes) is not seen, and neither is anything inside a script file or a `chdir` the program makes before a relative path. A recursive delete outside the allowed roots is refused for `-c`/`-e` programs and programs on stdin, not for a here-document (protected folders are checked everywhere). Deleting is judged; emptying or overwriting a file with the language's own calls (`open(path, 'w')`, `writeFileSync`, `File.write`) is not.
+- **One-liners in other languages.** `python -c`, `perl -e`, `ruby -e`, `node -e` and `php -r` (and the same program handed to the interpreter on stdin or in a here-document) are read for the shell commands and recursive deletes they spell out as string literals: the call can be imported under another name (`from os import system as s`), written without parentheses (`system "…"`), or use `q()`, `qq()`, `qw()`, `%q()` and `%w[]` quotes; a home folder can be written `$ENV{HOME}`, `os.homedir()`, `Dir.home`, `Path.home()` or `os.path.expanduser('~')`; pieces joined with `+`, `.`, `/` or `join()` count as one path. A command or path built at run time from pieces that are not literals (`os.system(cmd)` with `cmd` read from a file or argument, `cwd + '/build'`, `awk 'BEGIN { system(cmd) }'`, a home folder taken from the password file, a Ruby `#{…}` that holds a call with its own quotes) is not seen, and neither is anything inside a script file or a `chdir` the program makes before a relative path. A recursive delete outside the allowed roots is refused for `-c`/`-e` programs and programs on stdin, not for a here-document (protected folders are checked everywhere). Deleting is judged. Writing with the language's own calls (`open(path, 'w')`, `Path.write_text`, `writeFileSync`, `File.write`, Perl's `open(F, '>', path)`, truncate calls) is judged as a shell redirect is, for `-c`/`-e` programs and programs on stdin: any write over a control file is refused, and so is leaving a file inside a protected folder empty (the program writes nothing to it, or writes an empty string). Writing content into a protected folder is not judged, any more than `echo text > file` is.
 - **`xargs` with an unknown list.** `printf` or `echo` feeding `xargs` is judged item by item. A list from any other producer (`find`, `cat`) has no known items: an `rm` with `-r` or `-f` behind it is refused as targets fed in at run time, but `chmod`, `chown` and `mv` behind it are not judged, and a command named by the input (`xargs -I{} sh -c '{} --verbose'`) is not seen.
 - **Emptying a file.** `dd of=FILE` and `cp /dev/null FILE` are refused over a file that already exists in a protected folder, or over a control file. Over a file that does not exist yet, or overwriting a file with other content (`dd if=SRC of=FILE`, `cp SRC FILE`), they are not judged.
 - **Other launchers.** `npx rimraf`, `pnpm exec`, `uv run` and AppleScript's `do shell script` run a command that these guards do not read.
@@ -137,6 +153,9 @@ What it does not do:
 ```bash
 python3 tests/run_cases.py          # every guard against its test cases
 python3 tests/test_guard_run.py     # the wrapper
+python3 tests/test_guard_run_plain.py   # the wrapper's second look at the plain spelling
+python3 tests/test_precheck_sound.py    # its shortcut skips no tested command the library rewrites
+python3 -I -S tests/test_unmask.py      # the library that re-spells a command plainly
 python3 test-kit/probe.py --guard guards/command-guard.sh --guard guards/config-guard.sh --guard guards/egress-guard.sh --guard guards/git-guard.sh --guard guards/listen-bind-guard.sh --guard guards/icloud-walk-guard.sh --guard guards/credential-guard.sh
 ```
 
@@ -149,8 +168,11 @@ Needs bash and python3 only. Tested on macOS; Linux should work but is less test
 ```
 guards/      the hooks that block dangerous actions, plus the wrapper that runs them
 hooks/       the wiring that tells Claude Code when to run each guard
-tests/       1,957 test cases across the guards, and the wrapper's tests
-test-kit/    tools to attack your own guards and replay real commands
+lib/         the settings reader (safety-config.py) and unmask.py, which re-spells a disguised command plainly
+tests/       2,112 test cases across the guards, and tests for the wrapper, its second look and unmask.py
+setup.sh     install, update, uninstall, doctor, self-test and first-run replay in one command
+setup/       the doctor and the self-test
+test-kit/    tools to attack your own guards and replay real commands (disguises.py: the disguise stages)
 managed/     macOS installer that makes the guards impossible to switch off
 docs/        the visual walkthrough (PDF and interactive HTML)
 ```

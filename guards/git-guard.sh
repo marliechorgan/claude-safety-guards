@@ -436,7 +436,9 @@ LITERAL = r"""(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
 
 
 def string_literals(text):
-    return [m[1:-1].replace("\\" + m[0], m[0]) for m in re.findall(LITERAL, text)]
+    # The value each literal holds: \\ is one backslash and \' or \" its quote, in every
+    # language read here, so os.system('\\git stash clear') runs `\git`, which the shell reads as git.
+    return [re.sub(r"\\([\\'\"])", r"\1", m[1:-1]) for m in re.findall(LITERAL, text)]
 
 
 def paren_arg(text, open_at):

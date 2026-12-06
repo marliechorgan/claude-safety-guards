@@ -2,6 +2,10 @@
 """replay.py: replay your own past Bash commands through two guards and report how they differ.
 
   replay.py --old path/to/old-guard.sh --new path/to/new-guard.sh [--days 7] [--unattended]
+  replay.py --first-run [--root path/to/plugin] [--days 7] [--unattended]
+
+--first-run is for before you switch the guards on: it runs every Bash guard in the plugin over
+your recent commands and prints how many each would have blocked, so you can see the cost first.
 
 Before changing a guard, this shows what the change does to the real commands you have actually
 run, not just to hand-written cases. It reads your Claude Code session transcripts under
@@ -74,15 +78,77 @@ def collect(days):
     return rows
 
 
+def first_run(args):
+    """Counts of what each Bash guard in the plugin would have blocked. Counts only."""
+    import subprocess
+    import tempfile
+    root = os.path.abspath(args.root)
+    # The ingress guard reads fetched content, not commands, so it has nothing to replay.
+    guards = sorted(g for g in glob.glob(os.path.join(root, "guards", "*-guard.sh"))
+                    if os.path.basename(g) != "ingress-guard.sh")
+    if not guards:
+        print("No guards found in %s/guards." % root)
+        return 0
+    rows = collect(args.days)
+    if not rows:
+        print("No Bash commands found in ~/.claude/projects in the last %g days." % args.days)
+        return 0
+    env = dict(os.environ)
+    env.pop("CLAUDE_GUARD_OVERRIDE", None)
+    env["CLAUDE_SAFETY_LOG_DIR"] = tempfile.mkdtemp(prefix="guard-replay-")
+    if args.unattended:
+        env["CLAUDE_SAFETY_UNATTENDED"] = "1"
+
+    def judge(row):
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": row["cmd"]},
+                              "cwd": row["cwd"]})
+        out = []
+        for g in guards:
+            try:
+                p = subprocess.run(guard_cmd(g), input=payload, capture_output=True, text=True,
+                                   env=env, timeout=30)
+                out.append(p.returncode)
+            except Exception:
+                out.append(None)
+        return out
+
+    blocks = [0] * len(guards)
+    any_block = errors = 0
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for res in ex.map(judge, rows):
+            errors += sum(r not in (0, 2) for r in res)
+            any_block += any(r == 2 for r in res)
+            for i, r in enumerate(res):
+                blocks[i] += r == 2
+    n = len(rows)
+    print("First-run replay: %d distinct commands from the last %g days (%s mode)."
+          % (n, args.days, "unattended" if args.unattended else "attended"))
+    print("  would have been blocked: %d of %d (%.1f%%)" % (any_block, n, 100.0 * any_block / n))
+    for g, b in zip(guards, blocks):
+        print("    %-24s %d" % (os.path.basename(g), b))
+    if errors:
+        print("  guard runs that failed:  %d   (a guard that fails lets the call through)" % errors)
+    print("(counts only, by design — no command text is ever printed)")
+    return 0
+
+
 def main(argv):
     import subprocess
     ap = argparse.ArgumentParser()
-    ap.add_argument("--old", required=True)
-    ap.add_argument("--new", required=True)
+    ap.add_argument("--old")
+    ap.add_argument("--new")
+    ap.add_argument("--first-run", action="store_true",
+                    help="count what every Bash guard in --root would have blocked")
+    ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                    help="the plugin folder holding guards/ (for --first-run)")
     ap.add_argument("--days", type=float, default=7)
     ap.add_argument("--unattended", action="store_true",
                     help="judge every command as an unattended session would")
     args = ap.parse_args(argv)
+    if args.first_run:
+        return first_run(args)
+    if not args.old or not args.new:
+        ap.error("give --old and --new, or --first-run")
 
     old, new = guard_cmd(args.old), guard_cmd(args.new)
     rows = collect(args.days)

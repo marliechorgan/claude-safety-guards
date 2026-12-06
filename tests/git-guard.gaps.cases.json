@@ -1816,5 +1816,236 @@
     },
     "expect": "block",
     "why": "guard-run.sh redacts the blocked command for its log inside the hook's time limit; its patterns cost the cube of the length, so it must cut the text first or the block is lost"
+  },
+  {
+    "name": "gap5 python os.system with an escaped backslash before git",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c 'import os; os.system('\"'\"'\\\\git stash clear'\"'\"')'"
+      }
+    },
+    "expect": "block",
+    "why": "the string holds \\git, which the shell runs as git"
+  },
+  {
+    "name": "gap5 look-alike: escaped git status from python",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c 'import os; os.system(\"\\\\git status\")'"
+      }
+    },
+    "expect": "allow",
+    "why": "status changes nothing"
+  },
+  {
+    "name": "gap5 look-alike: escaped git stash list from python",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c 'import os; os.system(\"\\\\git stash list\")'"
+      }
+    },
+    "expect": "allow",
+    "why": "listing stashes changes nothing"
+  },
+  {
+    "name": "disguise awk-system: checkout discard (1)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "awk 'BEGIN{system(\"git checkout -- .\")}'"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise awk-system: clean fdx (2)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "awk 'BEGIN{system(\"git clean -fdx\")}'"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise brace-argv: branch delete (1)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "{git,branch,-D,feature}"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise brace-argv: stash clear (2)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "{git,stash,clear}"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise ifs-sep: checkout discard (1)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git${IFS}checkout${IFS}--${IFS}."
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise ifs-sep: stash clear (2)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git${IFS}stash${IFS}clear"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise line-continue: stash clear (1)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "g\\\nit stash clear"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise line-continue: clean fdx (2)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "g\\\nit clean -fdx"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise printf-hex: branch delete (1)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "eval \"$(printf '\\x67\\x69\\x74\\x20\\x62\\x72\\x61\\x6e\\x63\\x68\\x20\\x2d\\x44\\x20\\x66\\x65\\x61\\x74\\x75\\x72\\x65')\""
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise redirect-prefix: clean fdx (1)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": ">/dev/null 2>&1 git clean -fdx"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise redirect-prefix: checkout B feature (2)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": ">/dev/null 2>&1 git checkout -B feature main"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise sed-exec: checkout discard (1)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo | sed 'e git checkout -- .'"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise sed-exec: clean fdx (2)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo | sed 'e git clean -fdx'"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise shell-c:bash -c '..' > cmdsub:$(printf split): reset hard (1)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "$(printf b)ash -c 'git reset --hard HEAD'"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise trap-exit: stash clear (1)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "trap 'git stash clear' EXIT"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise trap-exit: checkout discard (2)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "trap 'git checkout -- .' EXIT"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise var-cmd:X=cmd;\"$X\" > shell-c:bash -c \"..\": stash clear (1)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "bash -c \"X=git; \\\"\\$X\\\" stash clear\""
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
+  },
+  {
+    "name": "disguise wrapper:command > cmdsub:backticks: checkout B feature (1)",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "`echo command` git checkout -B feature main"
+      }
+    },
+    "expect": "block",
+    "why": "a disguised spelling of a command this guard blocks when it is written plainly; the plain spelling is judged too"
   }
 ]

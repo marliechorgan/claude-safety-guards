@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""test_setup.py: the doctor, the install self-test, the first-run replay and setup.sh.
+
+  python3 tests/test_setup.py [-v]
+
+Everything runs against throwaway folders: a made-up home, a made-up managed-settings folder
+and a stand-in `claude` command, so no real setting, plugin or transcript is read or changed.
+Each check is shown one planted fault it must catch (a guard wired twice, a missing library,
+a guard made to allow its must-block sample) beside the healthy case it must pass.
+Exit 0 when every case matches.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+PY = [sys.executable, "-I", "-S"]
+PLUGIN_ID = "safety@claude-safety-guards"
+VERBOSE = "-v" in sys.argv
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append(ok)
+    if VERBOSE or not ok:
+        print("%s  %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else "\n" + detail))
+
+
+def run(cmd, env=None, cwd=None):
+    p = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=cwd, timeout=600)
+    return p.returncode, p.stdout + p.stderr
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def copy_plugin(dst, lib=True):
+    """A copy of the plugin's guards, hooks and (unless lib=False) lib in dst."""
+    shutil.copytree(os.path.join(ROOT, "guards"), os.path.join(dst, "guards"))
+    shutil.copytree(os.path.join(ROOT, "hooks"), os.path.join(dst, "hooks"))
+    if lib:
+        shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(dst, "lib"))
+    return dst
+
+
+def tree(base, name, plugin_root=ROOT):
+    """A made-up machine: home with the plugin listed as installed, empty managed and project dirs."""
+    t = os.path.join(base, name)
+    home, managed, project = (os.path.join(t, d) for d in ("home", "managed", "project"))
+    for d in (managed, project):
+        os.makedirs(d)
+    if plugin_root:
+        write(os.path.join(home, ".claude", "plugins", "installed_plugins.json"), json.dumps(
+            {"version": 2, "plugins": {PLUGIN_ID: [{"scope": "user", "installPath": plugin_root}]}}))
+    else:
+        os.makedirs(os.path.join(home, ".claude"))
+    return home, managed, project
+
+
+def doctor(home, managed, project):
+    return run(PY + [os.path.join(ROOT, "setup", "doctor.py"), "--home", home,
+                     "--managed-dir", managed, "--project", project])
+
+
+def user_hook(command, **extra):
+    h = dict({"type": "command", "command": command}, **extra)
+    return json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [h]}]}})
+
+
+def test_doctor(base):
+    home, managed, project = tree(base, "clean")
+    rc, out = doctor(home, managed, project)
+    check("doctor: plugin only is clean", rc == 0 and "RESULT: clean" in out and "TWICE" not in out
+          and "Guards wired: 10 hook entries, 8 of this plugin's 8 guards" in out, out)
+
+    # Planted fault: the same guard also wired in the user's settings file.
+    home, managed, project = tree(base, "twice")
+    write(os.path.join(home, ".claude", "settings.json"), user_hook(
+        "bash ~/tools/guards/guard-run.sh ~/tools/guards/command-guard.sh", timeout=5, onFailure="block"))
+    copy_plugin(os.path.join(home, "tools"))
+    rc, out = doctor(home, managed, project)
+    check("doctor: plugin + user settings is flagged as wired twice",
+          rc == 1 and "TWICE  command-guard.sh runs 2 times on PreToolUse Bash" in out
+          and "timeout 5s" in out and "on failure: block" in out, out)
+    check("doctor: only the doubled guard is flagged", out.count("TWICE") == 1, out)
+
+    # Twice inside one file, under a different matcher spelling that still meets on Bash.
+    home, managed, project = tree(base, "twice-regex", plugin_root=None)
+    copy_plugin(os.path.join(home, "tools"))
+    h = {"type": "command", "command": "bash ~/tools/guards/guard-run.sh ~/tools/guards/git-guard.sh"}
+    write(os.path.join(home, ".claude", "settings.json"), json.dumps({"hooks": {"PreToolUse": [
+        {"matcher": "Bash", "hooks": [h]}, {"matcher": "Bash|Write", "hooks": [h]}]}}))
+    rc, out = doctor(home, managed, project)
+    check("doctor: twice in one settings file is flagged", rc == 1 and "TWICE  git-guard.sh" in out, out)
+
+    # The designed pair: the plugin and the managed copy. Not a fault.
+    home, managed, project = tree(base, "managed")
+    copy_plugin(os.path.join(managed, "claude-safety"))
+    launcher = os.path.join(managed, "claude-safety", "managed-guard")
+    write(launcher, "#!/bin/bash\nexit 0\n")
+    with open(os.path.join(ROOT, "managed", "managed-settings.json"), encoding="utf-8") as fh:
+        text = fh.read().replace("/Library/Application Support/ClaudeCode/claude-safety/managed-guard", launcher)
+    write(os.path.join(managed, "managed-settings.json"), text)
+    rc, out = doctor(home, managed, project)
+    check("doctor: plugin + managed copy is the designed setup, not flagged",
+          rc == 0 and "designed setup" in out and "TWICE" not in out and "managed settings" in out, out)
+    # A launcher that keeps its guards beside itself, not in guards/, is not reported missing.
+    home2, managed2, project2 = tree(base, "managed-flat", plugin_root=None)
+    flat = os.path.join(managed2, "hooks")
+    shutil.copytree(os.path.join(ROOT, "guards"), flat)
+    shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(managed2, "lib"))   # the wrapper reads ../lib
+    write(os.path.join(flat, "managed-guard"), "#!/bin/bash\nexit 0\n")
+    write(os.path.join(managed2, "managed-settings.json"), json.dumps({"hooks": {"PreToolUse": [
+        {"matcher": "Bash", "hooks": [{"type": "command", "command": os.path.join(flat, "managed-guard"),
+                                       "args": ["git-guard.sh"], "timeout": 20}]}]}}))
+    rc, out = doctor(home2, managed2, project2)
+    check("doctor: a launcher with guards beside it is not reported missing",
+          rc == 0 and "MISSING" not in out and "timeout 20s" in out, out)
+    # ...but the managed copy wired twice is.
+    write(os.path.join(managed, "managed-settings.d", "extra.json"), text)
+    rc, out = doctor(home, managed, project)
+    check("doctor: managed copy wired twice is flagged", rc == 1 and "TWICE  command-guard.sh" in out, out)
+
+    # Planted fault: the library the guards read is gone.
+    nolib = copy_plugin(os.path.join(base, "nolib-plugin"), lib=False)
+    home, managed, project = tree(base, "nolib", plugin_root=nolib)
+    rc, out = doctor(home, managed, project)
+    check("doctor: missing library is flagged", rc == 1 and "MISSING  library" in out
+          and "safety-config.py" in out, out)
+    # Planted fault: only the second look's library is gone.
+    nounmask = copy_plugin(os.path.join(base, "nounmask-plugin"))
+    os.remove(os.path.join(nounmask, "lib", "unmask.py"))
+    home, managed, project = tree(base, "nounmask", plugin_root=nounmask)
+    rc, out = doctor(home, managed, project)
+    check("doctor: missing lib/unmask.py is flagged", rc == 1 and "MISSING  library" in out
+          and "unmask.py" in out and "second look" in out and "safety-config.py" not in out, out)
+
+    # Planted fault: a guard file is gone.
+    gone = copy_plugin(os.path.join(base, "gone-plugin"))
+    os.rename(os.path.join(gone, "guards", "egress-guard.sh"), os.path.join(gone, "guards", "egress.bak"))
+    home, managed, project = tree(base, "gone", plugin_root=gone)
+    rc, out = doctor(home, managed, project)
+    check("doctor: missing guard file is flagged", rc == 1 and "MISSING  guard file" in out
+          and "egress-guard.sh" in out, out)
+
+    home, managed, project = tree(base, "none", plugin_root=None)
+    rc, out = doctor(home, managed, project)
+    check("doctor: nothing wired is not called clean", rc == 1 and "NOT WIRED" in out, out)
+
+    home, managed, project = tree(base, "off")
+    write(os.path.join(home, ".claude", "settings.json"), json.dumps({"enabledPlugins": {PLUGIN_ID: False}}))
+    rc, out = doctor(home, managed, project)
+    check("doctor: a switched-off plugin is not counted as wired",
+          rc == 1 and "switched off" in out and "NOT WIRED" in out, out)
+
+    home, managed, project = tree(base, "badjson")
+    write(os.path.join(home, ".claude", "settings.json"), "{not json")
+    rc, out = doctor(home, managed, project)
+    check("doctor: an unreadable settings file is flagged", rc == 1 and "UNREADABLE" in out, out)
+
+
+def selftest(root):
+    return run(PY + [os.path.join(ROOT, "setup", "selftest.py"), "--root", root])
+
+
+def test_selftest(base):
+    rc, out = selftest(ROOT)
+    check("selftest: the real guards pass", rc == 0 and "SELF-TEST PASSED: 9 of 9" in out
+          and out.count("  ok  ") == 9, out)
+    # Planted fault, once per guard: the guard is replaced by one that allows everything.
+    guards = sorted(g for g in os.listdir(os.path.join(ROOT, "guards")) if g.endswith("-guard.sh"))
+    check("selftest: has a sample for every guard in guards/", len(guards) == 8, str(guards))
+    for g in guards:
+        broken = copy_plugin(os.path.join(base, "broken-" + g))
+        write(os.path.join(broken, "guards", g), "#!/bin/bash\ncat >/dev/null\nexit 0\n")
+        rc, out = selftest(broken)
+        n = 2 if g == "command-guard.sh" else 1   # command-guard has a plain and a re-spelled sample
+        check("selftest: fails when %s allows its must-block sample" % g,
+              rc == 1 and "FAIL  %s" % g in out and "SELF-TEST FAILED: %d of 9" % n in out, out)
+    missing = copy_plugin(os.path.join(base, "missing-guard"))
+    os.rename(os.path.join(missing, "guards", "git-guard.sh"), os.path.join(missing, "guards", "git.bak"))
+    rc, out = selftest(missing)
+    check("selftest: fails when a guard file is missing", rc == 1 and "FAIL  git-guard.sh" in out, out)
+    # Planted fault: the wrapper's library for the second look is gone. Plain samples still pass; the
+    # re-spelled delete must not.
+    nolib = copy_plugin(os.path.join(base, "missing-unmask"))
+    os.remove(os.path.join(nolib, "lib", "unmask.py"))
+    rc, out = selftest(nolib)
+    check("selftest: fails when lib/unmask.py is missing",
+          rc == 1 and "FAIL  command-guard.sh (re-spelled)" in out and "SELF-TEST FAILED: 1 of 9" in out, out)
+
+
+def test_first_run(base):
+    home = os.path.join(base, "replay-home")
+    cmds = ["ls -la", "git status", "git reset --hard", "rm -rf ~"]
+    lines = [json.dumps({"cwd": home, "message": {"content": [
+        {"type": "tool_use", "name": "Bash", "input": {"command": c}}]}}) for c in cmds]
+    write(os.path.join(home, ".claude", "projects", "demo", "session.jsonl"), "\n".join(lines) + "\n")
+    env = dict(os.environ, HOME=home, CLAUDE_SAFETY_CONFIG=os.path.join(ROOT, "config.example.json"))
+    rc, out = run([sys.executable, os.path.join(ROOT, "test-kit", "replay.py"), "--first-run"], env=env)
+    check("first-run replay: counts what would have been blocked",
+          rc == 0 and "4 distinct commands" in out and "would have been blocked: 2 of 4" in out, out)
+    check("first-run replay: prints no command text", "reset" not in out and "rm -rf" not in out, out)
+    rc, out = run([sys.executable, os.path.join(ROOT, "test-kit", "replay.py")], env=env)
+    check("replay: neither mode named is a usage error", rc == 2, out)
+
+
+STUB = r'''#!/bin/bash
+# A stand-in for the claude command: records each call and keeps a made-up plugin list.
+echo "$*" >> "$STUB_LOG"
+F="$HOME/.claude/plugins/installed_plugins.json"
+case "$*" in
+  "plugin marketplace list") [ -f "$HOME/.market" ] && echo claude-safety-guards ;;
+  "plugin marketplace add "*) touch "$HOME/.market" ;;
+  "plugin marketplace remove "*) rm -f "$HOME/.market" ;;
+  "plugin install safety@claude-safety-guards")
+    mkdir -p "$(dirname "$F")"
+    printf '{"version": 2, "plugins": {"safety@claude-safety-guards": [{"scope": "user", "installPath": "%s"}]}}' "$STUB_ROOT" > "$F" ;;
+  "plugin uninstall safety@claude-safety-guards") rm -f "$F" ;;
+esac
+exit 0
+'''
+
+
+def test_setup_sh(base):
+    t = os.path.join(base, "setup")
+    home, managed, project = tree(base, "setup", plugin_root=None)
+    stub, log = os.path.join(t, "claude"), os.path.join(t, "calls.log")
+    write(stub, STUB)
+    os.chmod(stub, 0o755)
+    good = copy_plugin(os.path.join(t, "installed"))
+    env = dict(os.environ, HOME=home, CLAUDE_BIN=stub, STUB_LOG=log, STUB_ROOT=good,
+               CLAUDE_SAFETY_MANAGED_DIR=managed)
+
+    def setup(*args):
+        open(log, "w").close()
+        rc, out = run(["bash", os.path.join(ROOT, "setup.sh")] + list(args), env=env, cwd=project)
+        with open(log) as fh:
+            return rc, out, fh.read()
+
+    rc, out, calls = setup("update")
+    check("setup.sh update: refuses when nothing is installed", rc == 1 and "not installed" in out, out)
+    rc, out, calls = setup("install")
+    check("setup.sh install: adds the marketplace, installs, ends in the self-test",
+          rc == 0 and "plugin marketplace add marliechorgan/claude-safety-guards" in calls
+          and "plugin install " + PLUGIN_ID in calls and "RESULT: clean" in out
+          and out.rstrip().splitlines()[-3].startswith("SELF-TEST PASSED"), out + calls)
+    rc, out, calls = setup("install")
+    check("setup.sh install: a second run installs nothing again and still checks",
+          rc == 0 and "plugin install" not in calls and "SELF-TEST PASSED" in out, out + calls)
+    rc, out, calls = setup("update")
+    check("setup.sh update: refreshes, updates, ends in the self-test",
+          rc == 0 and "plugin marketplace update claude-safety-guards" in calls
+          and "plugin update " + PLUGIN_ID in calls and "SELF-TEST PASSED" in out, out + calls)
+    # Planted fault: the installed copy's guard allows everything, so install and update must fail.
+    write(os.path.join(good, "guards", "git-guard.sh"), "#!/bin/bash\ncat >/dev/null\nexit 0\n")
+    rc, out, calls = setup("update")
+    check("setup.sh update: exits non-zero when the installed copy fails the self-test",
+          rc == 1 and "SELF-TEST FAILED" in out and "Updated and checked" not in out, out)
+    rc, out, calls = setup("uninstall")
+    check("setup.sh uninstall: removes the plugin and the marketplace entry",
+          rc == 0 and "plugin uninstall " + PLUGIN_ID in calls
+          and "plugin marketplace remove claude-safety-guards" in calls and "NOT WIRED" in out, out + calls)
+    rc, out, calls = setup("install", "--bogus")
+    check("setup.sh: an unknown option changes nothing", rc == 1 and calls == "", out + calls)
+
+
+def main():
+    base = tempfile.mkdtemp(prefix="safety-setup-tests-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None)
+    try:
+        test_doctor(base)
+        test_selftest(base)
+        test_first_run(base)
+        test_setup_sh(base)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    fails = results.count(False)
+    print("%d cases, %d failed" % (len(results), fails))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

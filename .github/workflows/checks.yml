@@ -17,6 +17,8 @@ jobs:
         run: python3 tests/run_cases.py
       - name: Guard wrapper
         run: python3 tests/test_guard_run.py
+      - name: Setup tools (doctor, self-test, first-run replay, setup.sh)
+        run: python3 tests/test_setup.py
       - name: Evasion probe (must find no holes)
         run: |
           python3 test-kit/probe.py --guard guards/command-guard.sh --guard guards/config-guard.sh --guard guards/egress-guard.sh --guard guards/git-guard.sh --guard guards/listen-bind-guard.sh --guard guards/icloud-walk-guard.sh --guard guards/credential-guard.sh | tee probe.out

@@ -37,7 +37,7 @@ Everything below is `root:wheel` and not writable by you.
 | `/Library/Application Support/ClaudeCode/managed-settings.json` | This folder's `managed-settings.json`: the guard hooks, in exec form, with the same matchers as the plugin's own `hooks/hooks.json` |
 | `/Library/Application Support/ClaudeCode/claude-safety/managed-guard` | Rendered from `managed-guard.template`: runs one guard under `env -i` with an allowlist, `PATH` pinned to the Command Line Tools Python and the system folders, `HOME` baked in, `bash -p` |
 | `/Library/Application Support/ClaudeCode/claude-safety/guards/` | Copies of `guard-run.sh` and each guard the settings file names |
-| `/Library/Application Support/ClaudeCode/claude-safety/lib/` | A copy of `safety-config.py` |
+| `/Library/Application Support/ClaudeCode/claude-safety/lib/` | A copy of every `lib/*.py`: `safety-config.py` and `unmask.py`, which `guard-run.sh` reads for its second look at a command's plain spelling |
 | `/Library/Application Support/ClaudeCode/claude-safety/config.json` | The config baked in at install time (`~/.config/claude-safety/config.json` if you have one, else the plugin's `config.example.json`) |
 
 The plugin's own hooks keep running as well. A call needs **both** copies to allow it, so
@@ -47,10 +47,21 @@ so neither set of counts doubles.
 
 ## Use
 
+The one-command route, from the plugin folder (a clone, or the installed copy):
+
+```bash
+bash setup.sh install --managed     # plugin, then this installer, then the doctor and the self-test
+bash setup.sh update --managed      # fetch the latest plugin, re-install the managed copy, re-check
+bash setup.sh uninstall --managed   # remove the managed copy, then the plugin
+```
+
+Or this installer on its own. Every form except `--uninstall` ends in the self-test: each
+installed guard copy is handed one harmless and one must-block sample.
+
 ```bash
 cd managed
 ./install.sh --dry-run    # build and smoke-test everything in a temp dir; no sudo, changes nothing
-./install.sh              # install; shows the plan, asks, then uses sudo
+./install.sh              # install or update; shows the plan, asks, then uses sudo
 ./canary.sh               # acceptance test: a few short headless runs, one per launch route
 ./install.sh --verify     # any time: ownership, drift from the plugin, smoke test; no sudo
 ./install.sh --uninstall  # asks, then uses sudo

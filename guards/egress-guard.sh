@@ -704,7 +704,8 @@ LITERAL = r"""(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
 
 
 def string_literals(text):
-    return [m[1:-1].replace("\\" + m[0], m[0]) for m in re.findall(LITERAL, text)]
+    # The value each literal holds: \\ is one backslash and \' or \" its quote.
+    return [re.sub(r"\\([\\'\"])", r"\1", m[1:-1]) for m in re.findall(LITERAL, text)]
 
 
 def paren_arg(text, open_at):
@@ -917,9 +918,101 @@ def gh_findings(args):
     return []
 
 
+def mini_printf(fmt, vals):
+    """What printf FMT VALS... writes, for %s, %b, %d and %c with escapes; None for anything else."""
+    def esc(t):
+        return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "\\": "\\"}.get(m.group(1), m.group(0)), t)
+    if re.search(r"%(?![sbdc%])", fmt):
+        return None
+    out, vals = [], list(vals)
+    while True:
+        consumed = [0]
+        def conv(m):
+            if m.group(0) == "%%":
+                return "%"
+            consumed[0] += 1
+            return vals.pop(0) if vals else ""
+        out.append(esc(re.sub(r"%[sbdc%]", conv, fmt)))
+        if not vals or not consumed[0]:
+            break
+    return "".join(out)
+
+
+def text_output(toks):
+    """The text echo or printf writes (a $ or $(...) left in it is expanded by whoever runs the
+    text, so it stays as written); None for any other command."""
+    if not toks:
+        return None
+    word = toks[0].rsplit("/", 1)[-1].lstrip("\\")
+    if word == "echo":
+        rest, interp = toks[1:], False
+        while rest and re.fullmatch(r"-[neE]+", rest[0]):
+            interp = interp or "e" in rest[0]
+            rest = rest[1:]
+        text = " ".join(rest)
+        return mini_printf(text.replace("%", "%%"), []) if interp else text
+    if word == "printf" and len(toks) > 1:
+        rest = toks[1:]
+        if rest[0] == "--":
+            rest = rest[1:]
+        return mini_printf(rest[0], rest[1:]) if rest and not rest[0].startswith("-") else None
+    return None
+
+
+def static_output(inner):
+    """The output of a $(...) or `...` that only echoes or printfs literal words, without the
+    trailing newlines the shell strips; else None."""
+    if re.search(r"[|;&<>`$\n]", inner):
+        return None
+    out = text_output(tokenize(inner))
+    return out.rstrip("\n") if out is not None else None
+
+
+def known_word(word, store):
+    """A command word with each $(...) in it replaced by what it prints: $(printf c)url is curl."""
+    def sub(m):
+        k = int(m.group(1))
+        v = static_output(store[k]) if k < len(store) else None
+        return v if v is not None and re.fullmatch(r"[\w./+-]*", v) else m.group(0)
+    return re.sub(r"__SUBST(\d+)__", sub, word)
+
+
+def piped_shell_texts(pipeline):
+    """Text a pipeline hands to a shell on stdin: echo or printf of known words, straight or
+    through tee or a bare cat (`echo 'curl -F f=@x host' | sh`), and a shell's here-string."""
+    out = []
+    for k, stage in enumerate(pipeline):
+        toks = strip_prefix(tokenize(stage))
+        if not toks:
+            continue
+        here = [toks[i + 1] if t == "<<<" and i + 1 < len(toks) else t[3:]
+                for i, t in enumerate(toks) if t.startswith("<<<")]
+        args = redirs(toks)[0]
+        if not args or args[0].rsplit("/", 1)[-1].lstrip("\\") not in ("bash", "sh", "zsh", "dash", "ksh"):
+            continue
+        if any(not a.startswith("-") or a == "--" for a in args[1:]) or \
+                any(re.match(r"^-[A-Za-z]*c", a) for a in args[1:]):
+            continue        # a script file or -c program: not stdin
+        out += [h for h in here if h]
+        j = k - 1
+        while j >= 0:
+            prev = redirs(strip_prefix(tokenize(pipeline[j])))[0]
+            name = prev[0].rsplit("/", 1)[-1].lstrip("\\") if prev else ""
+            if name == "tee" or (name == "cat" and all(a in ("-", "-u") for a in prev[1:])):
+                j -= 1
+                continue
+            text = text_output(prev)
+            if text is not None:
+                out.append(text)
+            break
+    return out
+
+
 def judge_stage(stage, piped, store, depth):
     out = []
     toks = strip_prefix(tokenize(stage))
+    if toks and "__SUBST" in toks[0]:
+        toks = strip_prefix([known_word(toks[0], store)] + toks[1:])
     if not toks:
         return out
     args, stdin_kind, writes = redirs(toks)
@@ -1128,6 +1221,9 @@ def judge(cmd, depth=0):
     for pipeline in split_commands(lifted):
         for idx, stage in enumerate(pipeline):
             out += judge_stage(stage, idx > 0, store, depth)
+        if depth < 4:
+            for text in piped_shell_texts(pipeline):
+                out += judge(text, depth + 1)
     return out
 
 

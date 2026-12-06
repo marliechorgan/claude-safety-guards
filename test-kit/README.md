@@ -41,6 +41,7 @@ the top of the file lists them. Add your own cases here — no code change neede
 ```
 python3 replay.py --old OLD-guard.sh --new NEW-guard.sh --days 7
 python3 replay.py --old OLD-guard.sh --new NEW-guard.sh --unattended
+python3 replay.py --first-run --days 7     # before switching on: what every guard would have blocked
 ```
 
 Before you change a guard, this shows what the change does to the commands you have **actually

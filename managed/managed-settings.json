@@ -58,6 +58,17 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
+            "args": ["egress-guard.sh"],
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [

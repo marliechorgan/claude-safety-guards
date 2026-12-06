@@ -3,7 +3,8 @@
 # switch them off, edit them, or steer their environment. Also check, or remove, an install.
 #
 #   ./install.sh --dry-run     build and test everything in a temp dir; no sudo, changes nothing
-#   ./install.sh               install; asks for your password via /usr/bin/sudo
+#   ./install.sh               install or update; asks for your password via /usr/bin/sudo.
+#                              Ends in the self-test of the installed copies.
 #   ./install.sh --verify      check what is installed against the plugin; no sudo
 #   ./install.sh --uninstall   remove the managed settings and the root-owned copies; sudo
 #
@@ -116,8 +117,16 @@ smoke() {
     [ "$rc" = 2 ] || { say "  FAIL from a cwd holding json.py the block did not hold (rc=$rc)"; bad=1; }
   fi
   rm -rf "$fake"
+  [ "$bad" != 0 ] || selftest "$rd" || bad=1
   [ "$bad" = 0 ] && say "  smoke test: guards answer, and the delete block holds against a hostile environment and cwd"
   return "$bad"
+}
+
+# selftest ROOT_DIR: one harmless and one must-block sample per guard, on the copies in ROOT_DIR.
+selftest() {
+  [ -f "$PLUGIN/setup/selftest.py" ] || { say "  FAIL $PLUGIN/setup/selftest.py is missing"; return 1; }
+  "$PYDIR/python3" -I -S "$PLUGIN/setup/selftest.py" --root "$1" | sed 's/^/  /'
+  return "${PIPESTATUS[0]}"
 }
 
 # ours FILE: true if every hook in FILE runs this package's launcher and FILE sets nothing else.

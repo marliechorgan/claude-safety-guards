@@ -2368,6 +2368,131 @@ def compute(data):
                 return (SOFT, "a library recursive delete outside the allowed roots (%s)" % c)
         return None
 
+    # ---- one-liners that write a file with the language's own calls --------------------------
+    # open(p, 'w'), Path(p).write_text(..), fs.writeFileSync(p, ..), File.write(p, ..),
+    # File.open(p, 'w'), perl open(F, '>', p) and truncate calls. Judged like a shell redirect:
+    # any write over a control file is refused; inside a protected path only a write that leaves
+    # the file empty is (the call writes nothing, or writes an empty literal). Writing content
+    # into a protected folder stays allowed, as `echo text > ~/Documents/f` does.
+    LIB_WRITE_MARKERS = ("open(", "writefilesync(", "writefile(", "appendfilesync(", "appendfile(",
+                         "opensync(", "write_text(", "write_bytes(", "truncate(", "truncatesync(",
+                         "file.write(", "io.write(", "file.binwrite(", "io.binwrite(",
+                         "file_put_contents(", "fopen(", "sysopen(")
+    # Calls that put content into an open file or a stream; with none of them in the program, a
+    # file opened for writing is left empty.
+    WRITES_CONTENT = re.compile(r"\.write\s*\(|\.writelines\s*\(|\bprint\b|\bprintf\b|\bsay\b|\bsyswrite\b|"
+                                r"\bputs\b|\bfputs\b|\bfwrite\b|<<|\.dump\s*\(|\bdump\s*\(|\.pipe\s*\(|"
+                                r"\bshutil\.copy|\.end\s*\(\s*\S|\bcopyfileobj\b")
+    EMPTY_LIT = re.compile(r"""\s*b?(?:''|""|``)\s*$""")
+
+    def split_call_args(arg):
+        mask, depth, out, last = string_mask(arg), 0, [], 0
+        for i, c in enumerate(arg):
+            if mask[i]:
+                continue
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth -= 1
+            elif c == "," and depth == 0:
+                out.append(arg[last:i]); last = i + 1
+        out.append(arg[last:])
+        return [a.strip() for a in out]
+
+    def lit_value(a):
+        m = re.fullmatch(r"""[bru]{0,2}(?:'([^'\\\n]*)'|"([^"\\\n]*)"|`([^`\\\n$]*)`)""", a.strip(), re.I)
+        return next((g for g in m.groups() if g is not None), None) if m else None
+
+    def library_write_calls(text):
+        # (path literal, mode, content arg or None) for each write-style call with a literal path.
+        # mode is "w" (truncate), "a" (append or update in place), "r" (read) or "?" (unknown).
+        s = fold_script(text)
+        s = re.sub(r"\bopen\s+((?:my\s+)?[$\w]+\s*,[^;\n]*)", r"open(\1)", s)   # perl: open F, '>', $p;
+        out = []
+        for marker, arg, at in marker_calls(s, list(LIB_WRITE_MARKERS)):
+            args = split_call_args(arg)
+            call = marker.rstrip("(")
+            kw = dict((k.strip(), v) for k, _, v in (a.partition("=") for a in args if re.match(r"\w+\s*=[^=]", a)))
+            pos = [a for a in args if not re.match(r"\w+\s*=[^=]", a)]
+            path = lit_value(pos[0]) if pos else None
+            # Path('~/x').write_text(''), Path('~/x').expanduser().open('w'): the path is the
+            # literal the method is called on.
+            receiver = None
+            if at > 0 and s[at - 1] == ".":
+                m = re.search(r"""(['"`])([^'"`\\\n]*)\1(?:\s*\.\s*(?:expanduser|resolve|absolute)\(\s*\))*"""
+                              r"""\s*\)?\s*\.$""", s[max(0, at - 300):at])
+                receiver = m.group(2) if m else None
+            if call in ("write_text", "write_bytes"):
+                if receiver is not None:
+                    out.append((receiver, "w", pos[0] if pos else "?"))
+                continue
+            if receiver is not None and call in ("open", "truncate"):
+                path, pos = receiver, ["'%s'" % receiver] + pos
+            if call == "open" and len(pos) >= 2 and lit_value(pos[1]) is not None and \
+                    re.fullmatch(r"\s*\+?(?:<|>>?)\s*", lit_value(pos[1]) or "x") and len(pos) >= 3:
+                # perl three-argument open: open(F, '>', path)
+                mode = lit_value(pos[1]).strip()
+                p3 = lit_value(pos[2])
+                if p3 is not None:
+                    out.append((p3, "w" if mode in (">", "+>") else "a" if ">>" in mode or "+<" in mode else "r", None))
+                continue
+            if call == "open" and len(pos) == 2 and lit_value(pos[1]) is not None and \
+                    re.match(r"\s*\+?(?:<|>)", lit_value(pos[1])) and lit_value(pos[0]) is None:
+                # perl two-argument open: open(F, ">path")
+                m = re.match(r"\s*(\+?(?:>>|>|<))\s*(.*)$", lit_value(pos[1]))
+                if m and m.group(2):
+                    mode = m.group(1)
+                    out.append((m.group(2).strip(), "w" if mode in (">", "+>") else "a" if mode != "<" else "r", None))
+                continue
+            if path is None:
+                continue
+            if call in ("open", "file.open", "io.open", "opensync", "fopen", "codecs.open", "file.new"):
+                mval = lit_value(pos[1]) if len(pos) > 1 else lit_value(kw.get("mode", "")) if "mode" in kw else ""
+                if mval is None:
+                    mode = "?"
+                elif not mval or mval.startswith("r") and "+" not in mval:
+                    mode = "r"
+                elif mval.startswith("w"):
+                    mode = "w"
+                else:
+                    mode = "a"
+                out.append((path, mode, None))
+            elif call in ("sysopen",):
+                out.append((path, "?", None))
+            elif call in ("truncate", "truncatesync"):
+                rest = pos[1] if len(pos) > 1 else "0"
+                out.append((path, "w" if rest.strip() in ("0", "") else "a", "''"))
+            elif call in ("appendfilesync", "appendfile"):
+                out.append((path, "a", None))
+            else:
+                # writeFileSync(p, data), File.write(p, data), write_text(data), file_put_contents(p, d)
+                data = pos[1] if len(pos) > 1 else None
+                out.append((path, "w", data if data is not None else "?"))
+        return out
+
+    def library_write_reason(text):
+        calls = library_write_calls(text)
+        if not calls:
+            return None
+        # .write('') puts nothing in the file, so it does not count as content
+        folded = re.sub(r"""\.write\s*\(\s*b?(?:''|"")\s*\)""", "", fold_script(text))
+        writes_content = bool(WRITES_CONTENT.search(folded))
+        for path, mode, data in calls:
+            if mode == "r":
+                continue
+            hit = control_hit_forms(path)
+            if hit:
+                return ("CONTROL_FILE", "a library write over a control file (%s)" % hit)
+            if mode != "w":
+                continue
+            empties = (data is None and not writes_content) or \
+                (data is not None and data != "?" and bool(EMPTY_LIT.match(data)))
+            if empties:
+                hit = guarded_write_target(path)
+                if hit:
+                    return ("PROTECTED", "a library write emptying a file inside a protected path (%s)" % hit[0])
+        return None
+
     # What a script imports under another name: from os import system as s; import subprocess
     # as sp; const {execSync: run} = require('child_process'); import {rmSync} from 'fs'.
     ALIAS_EXEC = {"os": ("system", "popen"),
@@ -2463,7 +2588,7 @@ def compute(data):
 
     def interpreter_text_effects(script, depth, executed=True):
         # A program's text, from -c/-e or from stdin: its deletes, and the shell commands it runs.
-        r = library_delete_reason(script, executed=executed)
+        r = library_delete_reason(script, executed=executed) or library_write_reason(script)
         if r:
             return r
         for inner in library_shell_commands(script):
@@ -2659,6 +2784,15 @@ def compute(data):
         r = note(library_delete_reason(text + "\n" + programs if programs else text))
         if r:
             return r
+        # X=export; ${X} T=~/.aws: a declaration word run through a variable assigns all the
+        # same, so put the word back before assignments are read. Only a name given that one
+        # literal value, once.
+        for m in list(re.finditer(r"(?:^|[\s;&|(])([A-Za-z_]\w*)=(['\"]?)(export|readonly|typeset|local|declare)\2"
+                                  r"(?=[\s;&|)]|$)", text)):
+            name, word = m.group(1), m.group(3)
+            if len(re.findall(r"(?:^|[\s;&|(])%s=" % name, text)) == 1:
+                text = re.sub(r"(^|[;&|(\n]\s*)\$(?:\{%s\}|%s)(?=[ \t])" % (name, name),
+                              lambda mm, w=word: mm.group(1) + w, text)
         pieces = split_with_connectors(text)
         segments = [seg for seg, _ in pieces]
         # pipelines of two or more stages, by the index of their first piece; each stage is the

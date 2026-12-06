@@ -7,7 +7,7 @@ Every guard in this plugin follows this contract, so the wrapper, the tests and 
 - A guard is an executable script run by Claude Code as a hook. It reads the hook's JSON payload on stdin (`tool_name`, `tool_input`, `cwd`, and for PostToolUse `tool_response`).
 - **Allow:** exit 0, print nothing.
 - **Block:** exit 2, and print to stderr one message that starts `BLOCKED by <guard-name>` followed by the class in brackets, what was refused and why, then a line starting `DO THIS INSTEAD:` with a safe alternative. Claude reads this message, so write it for Claude.
-- **Uncertain about a command:** fail open (exit 0). A guard that blocks everything it cannot parse gets switched off. The wrapper, not the guard, fails closed when the guard itself is missing or damaged. The one exception is the time and size budget below.
+- **Uncertain about a command:** fail open (exit 0). A guard that blocks everything it cannot parse gets switched off. The wrapper, not the guard, fails closed when the guard itself is missing or damaged. The exceptions are the time and size budget below and the two refusals of the plain-spelling second pass.
 - Any other exit code is a **break**: Claude Code treats it as non-blocking, so the guard protected nothing. The wrapper records it.
 - Stdlib only: bash 3.2 and python3. Call python as `python3 -I -S` so nothing in the current directory, `PYTHONPATH` or a user site can shadow a module. No network, no writes outside the log directory.
 
@@ -20,6 +20,26 @@ Every guard in this plugin follows this contract, so the wrapper, the tests and 
 - Tests may lower the two limits with `CLAUDE_SAFETY_BUDGET_SECONDS` and `CLAUDE_SAFETY_MAX_INPUT_BYTES`; a value above the default is ignored, so the environment can never loosen a guard.
 - Tests may also set `CLAUDE_SAFETY_TEST_DELAY_SECONDS`, which makes the judging child wait that long (60 s at most) before it judges, so a case can run past a lowered budget on any machine. The wait happens only inside the child the parent is timing, so it can make a guard block and never allow.
 - `command-guard` also refuses, as `UNCHECKED`, a command that names a protected path when the guard itself raises an error while judging it, because input can be shaped to raise one. Any other command still fails open on such an error.
+
+## Plain-spelling second pass
+
+- When a guard allows a Bash command as written (exit 0, and no deny, block or ask in its JSON output), `guards/guard-run.sh` asks `lib/unmask.py` for the command's plain spelling and runs the same guard on that too. A command is blocked if the guard blocks it as written or blocks its plain spelling. The pass can add a block and never removes one: after a block, an ask or a break on the first run there is no second run, and if the second run allows, the first result stands. If the second run asks, the ask is passed on. If it breaks (any exit code but 0 and 2), the first result stands and a `break` is logged.
+- It runs only for the Bash tool, and not for a result coming back from a tool (a payload with `tool_response`, or `hook_event_name` set to `PostToolUse`).
+- The library is called as `python3 -I -S <plugin root>/lib/unmask.py --payload <file>`, where the file holds the hook payload exactly as Claude Code sent it. It prints nothing, or one line of JSON: the same payload with only `tool_input.command` replaced by the plain spelling. It reads text and never runs, imports or opens anything in it. A payload with bytes that are not valid UTF-8 is read leniently, by the library and by the wrapper when it checks the library's output. The wrapper uses the output only if it is that payload with a different, non-empty command; anything else is treated as nothing to see.
+- Exit codes of the library:
+  - **0 with no output:** nothing to see through, or the text cannot be split into words at all (a line with an unclosed quote or `$(`, which bash and zsh both refuse to run): unsure allows, as for the guards.
+  - **3 with no output:** it gave up. Causes: its work budget (including a loop or brace product, or a script handed to a shell, that is too large), a command over 256 KB, nesting or a decoded text over its limit, a NUL character in the command, a payload over 8 MiB, or its own 1 second limit. The wrapper refuses with `BLOCKED by <guard-name> [TOO_COMPLEX]` and a `DO THIS INSTEAD:` line, and does not run the guard a second time. A command must not get past the second look by being costly to read. No override applies.
+  - **any other code:** the first result stands, and one `break` row is written (see Logging).
+- A command the library cannot fully read is not "nothing to see" for that reason alone, because a shell would still run the part it can read. The library reads what the shells read: a lone trailing backslash, a trailing `&&`, `||` or `|` with nothing after it, and a here-document with no end line are tolerated; bash and zsh extended globs (`+(a|b)`, `@(..)`, `?(..)`, `*(..)`, `!(..)`) are one word, kept as written. A statement it cannot read, at the top level or inside any body (a subshell, a `{ }` group, a `case` arm, `if`, a loop, a function), is kept exactly as written; reading goes on at the next `;`, `&` or newline outside quotes and parentheses, or at the body's own closing `)` or `;;`, and the plain spelling is the readable statements re-spelled and the unread ones as written, in order. The lines before a line with an unclosed quote or `$(` are read; that line and the rest are kept as written.
+- Limits of the library: brace expansion up to 4,096 words, paid from the work budget; text handed to a shell (`bash <<EOF`, `bash -c`, `$(...)`) or decoded from base64 or similar is read up to 256 KB. Words it cannot resolve (a file's contents, a variable the command does not set, arithmetic) stay as written.
+- How the plain spelling is written: the body of an `EXIT` (or `0`) trap comes after the last statement of its shell; the body of any other trap is written where it is set, inside `( )`. A `$NAME` followed by a quote and more name text in a re-spelled word is written `${NAME}`, so dropping the quote cannot turn it into another variable's name.
+- The wrapper starts the library when the command may be written in a disguise it can see through, decided by a text test with no extra process and no pattern replacement over the command (so a long command cannot slow it). It starts it for: any backslash or quote in the command as sent; a brace, bracket, parenthesis, pipe, redirection, `;`, `!`, `#`, `*`, `?` or backtick; a lone `&`; a trailing `&&` or `||`; a `$` followed by anything but a plain name, and `$IFS`; an assignment word; a wrapper such as `sudo` or `env`, a shell, `eval`, `coproc`, `trap`, `awk`, `sed` or `xargs` as a word; any payload over 4,096 characters; a second `command` or `tool_name` key; a tool name that cannot be read as a plain word. A command made only of plain words is never sent, and costs one text test. `tests/test_precheck_sound.py` checks that this shortcut skips no command the library rewrites among: the case files, every disguise stage, wrapper forms, every word in the library's own word lists placed in front of a command, and a seeded fuzz of at least 20,000 commands made of the characters and words the shortcut calls plain. It is a test over those inputs, not a proof; a word the library learns to look through must be added to the shortcut, and the test fails until it is.
+- A refusal from the plain spelling starts with one extra line, `Judged as (disguise removed): <plain spelling>` (first 300 characters, secrets redacted the way the ledger does), then the guard's own stdout, stderr and exit code for that plain command. This holds for an ask too.
+- The override prefix `CLAUDE_GUARD_OVERRIDE=<one shell word>` followed by whitespace stays at the start of a non-empty plain spelling, byte for byte, so the second run honours or refuses the override exactly as the first did. Overrides are still refused in unattended mode.
+- If `lib/unmask.py` is missing, behaviour is as before the pass existed. If it is there but empty, or does not end on a `# guard-end` line (cut short), a command that would have been sent to it is refused as `BLOCKED by guard-run [library-incomplete]`, with a `DO THIS INSTEAD:` line to reinstall the plugin. Ordinary commands never read the library and are not affected.
+- Time: the whole wrapper is built to finish before 9 seconds, inside the hook's 10. It counts from its own start, whatever `SECONDS` the environment holds, and counts the time already spent in whole seconds rounded up. The library gets what is left of 8 seconds, at most 2, and is stopped when that runs out. The second guard run gets what is left of 9 seconds less 2, at most 5, passed to the guard as `CLAUDE_SAFETY_BUDGET_SECONDS` (a lower value already set is kept). If there is no time for the library, or none left for the guard once a plain spelling exists, or either has to be stopped, the command is refused as `TOO_COMPLEX`: a slow first run, or a library made to hang, must not be a way past the second look.
+- The second guard run writes no log rows of its own: it runs with its log folder pointed at a throwaway folder, so a guard's override row is written once, by the first run.
+- Nothing in the environment turns the pass off or points it at another library: the wrapper finds `lib/unmask.py` only from its own location.
 
 ## Configuration
 
@@ -51,7 +71,7 @@ It reads the first file that exists of `$CLAUDE_SAFETY_CONFIG`, `$CLAUDE_PLUGIN_
 
 ## Logging
 
-The wrapper writes `$CLAUDE_SAFETY_LOG_DIR`, else `$CLAUDE_PLUGIN_DATA`, else `~/.local/state/claude-safety`: a daily `activity-YYYY-MM-DD.tsv` for blocks and breaks, and `ledger.jsonl` with the reason and a redacted subject. Guards do not write logs themselves, except an override row.
+The wrapper writes `$CLAUDE_SAFETY_LOG_DIR`, else `$CLAUDE_PLUGIN_DATA`, else `~/.local/state/claude-safety`: a daily `activity-YYYY-MM-DD.tsv` for blocks and breaks (and for an ask the plain-spelling second pass raised), and `ledger.jsonl` with the reason and a redacted subject. Guards do not write logs themselves, except an override row. A `ledger.jsonl` row carries `"via": "plain"` when the plain-spelling second pass decided: a block or an ask from the plain spelling, or one of its refusals. The daily file keeps its four fields. `[library-incomplete]` is recorded as a `block` by `guard-run.sh`, not as a guard being absent. A library that exits with a code other than 0 or 3 is recorded as one `break` row whose reason begins `the plain-spelling library broke:` and carries the exit code and the library's message, with no `via`; a second guard run that breaks is recorded the same way with a reason beginning `the plain-spelling run broke:`.
 
 ## Tests
 
@@ -60,4 +80,13 @@ Each guard ships `tests/<guard-name>.cases.json`: a list of `{"name", "payload",
 ```bash
 python3 tests/run_cases.py            # all guards
 python3 tests/run_cases.py command-guard
+```
+
+The wrapper and the library have their own tests. Nothing in a test payload is executed; the guards only read it as text.
+
+```bash
+python3 tests/test_guard_run.py         # the wrapper: pass-through, integrity gate, logging, redaction
+python3 tests/test_guard_run_plain.py   # the plain-spelling second pass in the wrapper
+python3 tests/test_precheck_sound.py    # the wrapper's shortcut skips no tested command the library rewrites
+python3 -I -S tests/test_unmask.py      # lib/unmask.py itself (uses the disguise stages in test-kit/disguises.py)
 ```

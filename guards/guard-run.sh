@@ -18,13 +18,26 @@
 #
 # Logs (see CONTRACT.md): a daily activity-YYYY-MM-DD.tsv with one fixed-shape row per
 # non-allow verdict, and ledger.jsonl with the reason and a redacted, shortened subject.
+#
+# One addition: the plain-spelling second pass. When a guard allows a Bash command as written
+# and the command has a shape a disguise needs, lib/unmask.py (next to guards/) re-spells it
+# plainly and the same guard judges that too, so a disguise is blocked by the rule that blocks
+# the plain command. It can add a block; it never removes one. The first run's result stands
+# unless the second run blocks or asks. Nothing switches it off or points it elsewhere: the
+# library is found only from this file's own location. A command with no such shape never
+# starts the library, so an ordinary command pays for one pattern test and no process.
 
+SECONDS=0                                  # count from here, whatever SECONDS the environment holds
+unset GR_ERRN GR_PREFIX GR_VIA GR_JUDGED GR_AS   # _record's per-call settings come from this file only
 GUARD="${1:-}"
 [ $# -gt 0 ] && shift
 
 case "$GUARD" in "~/"*) GUARD="$HOME/${GUARD#\~/}" ;; esac
 # The wrapper leaves the caller's directory below, so pin a relative guard path first.
 case "$GUARD" in /*|"") ;; *) GUARD="$PWD/$GUARD" ;; esac
+SELF="$0"
+case "$SELF" in /*) ;; *) SELF="$PWD/$SELF" ;; esac
+UNMASK="${SELF%/*}/../lib/unmask.py"
 
 LOGDIR="${CLAUDE_SAFETY_LOG_DIR:-${CLAUDE_PLUGIN_DATA:-$HOME/.local/state/claude-safety}}"
 
@@ -37,9 +50,14 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/guard-run.XXXXXX" 2>/dev/null)" \
 # Write the log rows for a non-allow verdict. Given the hint "allow", first decide
 # whether the exit-0 guard in fact denied through JSON on stdout.
 #   _record <allow|block|break|absent> <rc>
+# Optional, set by the caller for one call: GR_ERRN (which saved stderr is the reason),
+# GR_PREFIX (text put before the reason), GR_VIA (a "via" field on the ledger row, which
+# is left out otherwise), GR_JUDGED=1 (also write the "Judged as" line to $WORK/judged) and GR_AS (the
+# name to record as the guard, when guard-run itself decided).
 _record() {
   mkdir -p "$LOGDIR" 2>/dev/null
   GR_GUARD="$GUARD" GR_HINT="$1" GR_RC="$2" GR_WORK="$WORK" GR_LOGDIR="$LOGDIR" \
+  GR_ERRN="${GR_ERRN:-err}" GR_PREFIX="${GR_PREFIX:-}" GR_VIA="${GR_VIA:-}" GR_JUDGED="${GR_JUDGED:-}" GR_AS="${GR_AS:-}" \
   python3 -I -S - <<'PY' 2>/dev/null
 import json, os, re, time
 
@@ -54,7 +72,7 @@ def read(name):
         return ""
 
 verdict = os.environ.get("GR_HINT", "break")
-reason = read("err").strip()
+reason = read(os.environ.get("GR_ERRN") or "err").strip()
 
 if verdict == "allow":
     # Exit 0 is a block when the guard denied through structured output instead.
@@ -70,6 +88,12 @@ if verdict == "allow":
         elif out.get("decision") == "block":
             verdict = "block"
             reason = str(out.get("reason") or reason)
+if verdict == "ask":
+    try:
+        hso = json.loads(read("out") or "{}").get("hookSpecificOutput") or {}
+        reason = str(hso.get("permissionDecisionReason") or reason)
+    except (ValueError, AttributeError):
+        pass
 if verdict == "allow":
     raise SystemExit(0)
 
@@ -117,9 +141,22 @@ if not isinstance(data, dict):
 ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
 subject = ti.get("command") or ti.get("file_path") or ti.get("url") or ti.get("path") or ""
 
+if os.environ.get("GR_JUDGED") == "1":
+    # The plain spelling the guard judged, shown to Claude as the first line of the refusal.
+    try:
+        plain = json.loads(read("in2") or "{}")["tool_input"]["command"]
+    except (ValueError, KeyError, TypeError):
+        plain = ""
+    if plain:
+        try:
+            with open(os.path.join(work, "judged"), "w", encoding="utf-8") as fh:
+                fh.write("Judged as (disguise removed): %s\n" % redact(plain, 300))
+        except OSError:
+            pass
+
 ts = time.strftime("%Y-%m-%dT%H:%M:%S%z")
 unattended = "1" if os.environ.get("CLAUDE_SAFETY_UNATTENDED") == "1" else "0"
-guard = os.path.basename(os.environ.get("GR_GUARD") or "?")
+guard = os.path.basename(os.environ.get("GR_AS") or os.environ.get("GR_GUARD") or "?")
 logdir = os.environ.get("GR_LOGDIR") or "."
 row = {
     "ts": ts,
@@ -130,8 +167,10 @@ row = {
     "cwd": str(data.get("cwd") or ""),
     "unattended": unattended,
     "subject": redact(subject, 120),
-    "reason": redact(reason, 400),
+    "reason": redact(os.environ.get("GR_PREFIX", "") + reason, 400),
 }
+if os.environ.get("GR_VIA"):
+    row["via"] = os.environ["GR_VIA"]
 try:
     with open(os.path.join(logdir, "activity-%s.tsv" % ts[:10]), "a", encoding="utf-8") as fh:
         fh.write("\t".join([ts, guard, verdict, unattended]) + "\n")
@@ -140,6 +179,241 @@ try:
 except OSError:
     pass
 PY
+}
+
+# --- Plain-spelling second pass ----------------------------------------------------
+# _may_hide <payload text>: succeed when the Bash command in it may be written in a disguise the library
+# can see through, fail when it is only plain words, so an ordinary command never starts the library. It
+# can only err toward "maybe": anything it cannot read counts as a hit. The text work is bounded: nothing
+# here replaces text inside the command (bash 3.2 does that in quadratic time: a comment of 8,000 quotes
+# once took 9 s), a payload over 4,096 characters goes straight to the library, and a tool name that is
+# not a plain literal goes to the library too. tests/test_precheck_sound.py holds the property that
+# whatever the library rewrites is flagged here.
+# Not flagged: only plain words, `&&`, `~`, `$NAME` alone, `--flag=value`. Flagged: any backslash in the
+# command as the JSON spells it (so any quote, escaped newline, tab or \u escape), a single quote, any of
+# { } [ ] ? ( ) | < > # ! ; * ` , a lone & (the library re-spells a backgrounded list as ( list ) &), a
+# trailing && or ||, `$` followed by anything but a name, $IFS, an assignment word, and the words the
+# library looks through (wrappers, shells, eval, coproc, trap, awk, sed, xargs).
+_may_hide() {
+  local p="$1" re m head pre rest c name
+  # Which tool: read from the keys before "tool_input" only (what comes after is the model's own text),
+  # and only as a plain literal. Another tool is skipped; anything else is asked about.
+  head="${p:0:2048}"
+  pre="${head%%\"tool_input\"*}"
+  re='"tool_name"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_]*)"'
+  [[ $pre =~ $re ]] || return 0
+  name="${BASH_REMATCH[1]}"
+  m="${BASH_REMATCH[0]}"
+  rest="${pre#*"$m"}"
+  case "$rest" in *'"tool_name"'*) return 0 ;; esac
+  [ "$name" = Bash ] || return 1
+  [ "${#p}" -gt 4096 ] && return 0
+  re='"command"[[:space:]]*:[[:space:]]*"'
+  [[ $p =~ $re ]] || return 0
+  m="${BASH_REMATCH[0]}"
+  rest="${p#*"$m"}"
+  re='"command"[[:space:]]*:'
+  [[ $rest =~ $re ]] && return 0                  # a second "command" key: do not guess which one counts
+  c="${rest%%\"*}"                                # the string ends at the first quote; an escaped one leaves its backslash in c
+  case "$c" in
+    *'\'*|*'{'*|*'}'*|*'['*|*']'*|*'?'*|*'('*|*')'*|*'|'*|*'<'*|*'>'*|*'#'*|*'!'*|*';'*|*'*'*|*'`'*|*"'"*) return 0 ;;
+  esac
+  re='\$([^A-Za-z_]|$)'
+  [[ $c =~ $re ]] && return 0
+  re='\$IFS'
+  [[ $c =~ $re ]] && return 0
+  re='(^|[ &])[A-Za-z_][A-Za-z0-9_]*[+]?='
+  [[ $c =~ $re ]] && return 0
+  re='(^|[^&<>|])&([^&>]|$)'
+  [[ $c =~ $re ]] && return 0
+  re='&&[[:space:]]*$'
+  [[ $c =~ $re ]] && return 0
+  re='(^|[^A-Za-z0-9_.-])(sudo|doas|env|command|builtin|exec|nohup|nice|ionice|timeout|gtimeout|time|stdbuf|setsid|busybox|sh|bash|zsh|dash|ksh|eval|coproc|trap|awk|gawk|mawk|nawk|sed|xargs)($|[^A-Za-z0-9_.-])'
+  [[ $c =~ $re ]] && return 0
+  return 1
+}
+
+# _decision <file>: print deny, ask or none for the structured decision a guard printed.
+_decision() {
+  python3 -I -S - "$1" <<'PY' 2>/dev/null
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
+        out = json.loads(fh.read() or "{}")
+except (OSError, ValueError):
+    out = {}
+word = "none"
+if isinstance(out, dict):
+    hso = out.get("hookSpecificOutput")
+    pd = hso.get("permissionDecision") if isinstance(hso, dict) else None
+    if pd == "deny" or out.get("decision") == "block":
+        word = "deny"
+    elif pd == "ask":
+        word = "ask"
+print(word)
+PY
+}
+
+# _plain_ok <payload file> <library output file>: succeed when the library printed the same Bash
+# payload with only the command replaced by a different, non-empty string, and the payload is a
+# before-the-tool call (a result coming back from a tool is not judged twice).
+_plain_ok() {
+  python3 -I -S - "$1" "$2" <<'PY' 2>/dev/null
+import json, sys
+try:
+    # Both files are read the way the library reads its input: an undecodable byte becomes U+FFFD (strict
+    # reading would reject a payload the library handled, and that disguised command would get no second look)
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
+        a = json.loads(fh.read())
+    with open(sys.argv[2], encoding="utf-8", errors="replace") as fh:
+        b = json.loads(fh.read())
+    ta, tb = a["tool_input"], b["tool_input"]
+    ca, cb = ta["command"], tb["command"]
+    ok = (a["tool_name"] == "Bash" and b["tool_name"] == "Bash"
+          and "tool_response" not in a and a.get("hook_event_name") != "PostToolUse"
+          and isinstance(ca, str) and isinstance(cb, str) and cb.strip() and cb != ca
+          and dict(a, tool_input=dict(ta, command=cb)) == b)
+except Exception:
+    ok = False
+sys.exit(0 if ok else 1)
+PY
+}
+
+# _run_limited <seconds> <stdin file> <stdout file> <stderr file> <command...>
+# Runs the command with a wall-clock limit (there is no `timeout` on macOS and bash 3.2 has no
+# fractional clock). Sets LIM_RC to its exit code and LIM_KILLED to 1 when the limit stopped it.
+_run_limited() {
+  local secs="$1" inf="$2" outf="$3" errf="$4" pid wd
+  shift 4
+  rm -f "$WORK/fired"
+  "$@" < "$inf" > "$outf" 2> "$errf" &
+  pid=$!
+  ( sleep "$secs"; : > "$WORK/fired"; kill -9 "$pid" ) < /dev/null > /dev/null 2>&1 &
+  wd=$!
+  wait "$pid" 2>/dev/null
+  LIM_RC=$?
+  kill "$wd" 2>/dev/null
+  { wait "$wd"; } 2>/dev/null
+  LIM_KILLED=0
+  [ -e "$WORK/fired" ] && LIM_KILLED=1
+  return 0
+}
+
+# _unmask_intact <file>: the same idea as _guard_intact. A library that exists but is empty or cut
+# off (it ends on a "# guard-end" line) must not quietly switch the second look off; one that is
+# missing altogether is a wrapper deployed without it and keeps today's behaviour.
+_unmask_intact() {
+  [ -s "$1" ] || return 1
+  local tail_bytes last
+  tail_bytes="$(tail -c 200 "$1" 2>/dev/null)"
+  last="${tail_bytes##*$'\n'}"
+  [ "$last" = "# guard-end" ]
+}
+
+# _refuse_in_time <what>: the refusal for a command whose plain spelling there was no time to judge.
+_refuse_in_time() {
+  local gn="${GUARD##*/}"
+  gn="${gn%.sh}"
+  : > "$WORK/out"
+  printf '%s\n%s\n' \
+    "BLOCKED by $gn [TOO_COMPLEX]: $1, so it cannot be checked within the hook's time limit and is refused rather than let through unchecked." \
+    "DO THIS INSTEAD: split it into smaller commands (put long data in a file first and refer to the file), or ask the person to run it themselves." \
+    > "$WORK/err"
+  RC=2
+  VIA=plain
+  HINT=block
+}
+
+# _second_pass: the first run allowed a Bash command that may be disguised. Ask the library for the
+# plain spelling and let the same guard judge it. Sets, when the plain pass decided, RC and the
+# saved out/err to the second run's (or a refusal), VIA=plain, HINT (what _record is told) and
+# JUDGE=1 when the refusal should open with the "Judged as" line. Otherwise leaves the first
+# result alone. The whole wrapper stays under 9 s: SECONDS counts whole seconds, so the time spent
+# is taken as SECONDS+1 (never less than the truth), the library gets what is left less 1 s (at
+# most 2 s) and the guard gets what is left less 2 s (at most its own 5 s), so the guard has
+# finished by 8 s at the latest. With no time for the library, or none left for the guard once a
+# plain form exists, the command is refused: a slow first run must not be a way past the second.
+_second_pass() {
+  local e wu budget bv old oi d
+  if ! _unmask_intact "$UNMASK"; then
+    : > "$WORK/out"
+    echo "BLOCKED by guard-run [library-incomplete]: the safety plugin's library '${UNMASK##*/}' is empty or" \
+         "cut off, so this command cannot be checked for disguises and is refused rather than waved through." > "$WORK/err"
+    echo "DO THIS INSTEAD: ask the user to reinstall the safety plugin (reinstalling restores the file)." >> "$WORK/err"
+    RC=2
+    VIA=plain
+    HINT=block
+    AS=guard-run.sh
+    return 0
+  fi
+  e=$((SECONDS + 1))
+  wu=$((8 - e))
+  [ "$wu" -gt 2 ] && wu=2
+  if [ "$wu" -lt 1 ]; then
+    _refuse_in_time "judging it as written used up the time available to check how it would run"
+    return 0
+  fi
+  _run_limited "$wu" /dev/null "$WORK/in2" "$WORK/err2" python3 -I -S "$UNMASK" --payload "$WORK/in"
+  if [ "$LIM_KILLED" = 1 ]; then
+    _refuse_in_time "working out what it would run took longer than $wu seconds"
+    return 0
+  fi
+  if [ "$LIM_RC" = 3 ]; then
+    # Exit 3: the library stopped on its work budget, size limit or time cap. Nothing may get past the
+    # second look by being expensive to read. (Exit 0 with no output is "nothing to see": unsure allows.)
+    _refuse_in_time "working out what it would run took more work than the check allows"
+    return 0
+  fi
+  if [ "$LIM_RC" != 0 ]; then
+    # Any other exit is the library broken: the first result stands and the break is on record.
+    GR_ERRN=err2 GR_PREFIX="the plain-spelling library broke: exit $LIM_RC; " _record break "$LIM_RC"
+    return 0
+  fi
+  [ -s "$WORK/in2" ] && _plain_ok "$WORK/in" "$WORK/in2" || return 0
+  e=$((SECONDS + 1))
+  budget=$((9 - e - 2))
+  if [ "$budget" -lt 1 ]; then
+    _refuse_in_time "judging what it would run needs more time than is left"
+    return 0
+  fi
+  [ "$budget" -gt 5 ] && budget=5
+  # The guards read this and can only lower their own 5 s; keep a lower value already set.
+  bv="$budget"
+  old="${CLAUDE_SAFETY_BUDGET_SECONDS:-}"
+  oi="${old%%.*}"
+  if [[ $old =~ ^([0-9]+[.]?[0-9]*|[.][0-9]+)$ ]] && [[ $old =~ [1-9] ]] && [ "${oi:-0}" -lt "$budget" ]; then
+    bv="$old"
+  fi
+  # The second run writes no rows of its own (a guard's override row is written once, by the first run).
+  mkdir -p "$WORK/nolog" 2>/dev/null
+  CLAUDE_SAFETY_LOG_DIR="$WORK/nolog" CLAUDE_PLUGIN_DATA="$WORK/nolog" CLAUDE_SAFETY_BUDGET_SECONDS="$bv" _run_limited $((budget + 1)) "$WORK/in2" "$WORK/out2" "$WORK/err2" "$GUARD" "$@"
+  if [ "$LIM_KILLED" = 1 ]; then
+    _refuse_in_time "judging what it would run took longer than $budget seconds"
+    return 0
+  fi
+  case "$LIM_RC" in
+    0) d=none
+       if [ -s "$WORK/out2" ]; then
+         case "$(cat "$WORK/out2")" in
+           *'"permissionDecision"'*|*'"decision"'*) d="$(_decision "$WORK/out2")"; d="${d:-deny}" ;;
+         esac
+       fi
+       case "$d" in
+         deny) HINT=allow ;;
+         ask)  mv "$WORK/out2" "$WORK/out"; mv "$WORK/err2" "$WORK/err"
+               RC=0; VIA=plain; JUDGE=1; HINT=ask
+               return 0 ;;
+         *)    return 0 ;;
+       esac ;;
+    2) HINT=block ;;
+    *) GR_ERRN=err2 GR_PREFIX="the plain-spelling run broke: " _record break "$LIM_RC"
+       return 0 ;;
+  esac
+  mv "$WORK/out2" "$WORK/out"
+  mv "$WORK/err2" "$WORK/err"
+  RC="$LIM_RC"
+  VIA=plain
+  JUDGE=1
 }
 
 # --- Integrity gate ----------------------------------------------------------------
@@ -201,6 +475,36 @@ if [ ! -s "$WORK/in" ]; then
 fi
 "$GUARD" "$@" < "$WORK/in" > "$WORK/out" 2> "$WORK/err"
 RC=$?
+
+# A plain allow of a Bash command that may be disguised gets the second pass before anything is
+# printed, because a block there replaces this result.
+VIA=""
+JUDGE=""
+HINT=""
+AS=""
+if [ "$RC" = 0 ] && [ -f "$UNMASK" ]; then
+  FIRST_ALLOWS=1
+  if [ -s "$WORK/out" ]; then
+    case "$(cat "$WORK/out")" in
+      *'"permissionDecision"'*|*'"decision"'*) [ "$(_decision "$WORK/out")" = none ] || FIRST_ALLOWS=0 ;;
+    esac
+  fi
+  PAYLOAD_TEXT=""
+  [ "$FIRST_ALLOWS" = 1 ] && IFS= read -r -d '' PAYLOAD_TEXT < "$WORK/in"
+  if [ "$FIRST_ALLOWS" = 1 ] && _may_hide "$PAYLOAD_TEXT"; then
+    _second_pass "$@"
+  fi
+fi
+
+if [ -n "$VIA" ]; then
+  # The plain pass decided: log it, then show its result with the plain spelling first.
+  GR_VIA="$VIA" GR_JUDGED="$JUDGE" GR_AS="$AS" _record "${HINT:-block}" "$RC"
+  [ -s "$WORK/out" ] && cat "$WORK/out"
+  [ -s "$WORK/judged" ] && cat "$WORK/judged" >&2
+  [ -s "$WORK/err" ] && cat "$WORK/err" >&2
+  exit $RC
+fi
+
 [ -s "$WORK/out" ] && cat "$WORK/out"
 [ -s "$WORK/err" ] && cat "$WORK/err" >&2
 

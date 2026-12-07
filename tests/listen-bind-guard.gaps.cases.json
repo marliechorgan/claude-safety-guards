@@ -221,5 +221,154 @@
     },
     "expect": "allow",
     "why": "a long but ordinary command stays allowed and well inside the budget"
+  },
+  {
+    "name": "perl timeout idiom (perl -e 'alarm 30; exec @ARGV'): python3 -m http.server 8000",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'alarm 30; exec @ARGV' python3 -m http.server 8000"
+      }
+    },
+    "expect": "block",
+    "why": "perl -e 'alarm N; exec @ARGV' CMD runs CMD, so it is judged as CMD"
+  },
+  {
+    "name": "perl timeout idiom (/usr/bin/perl, -we, alarm(30), exec(@ARGV), no spaces): python3 -m http.server 8000",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "/usr/bin/perl -we 'alarm(30);exec(@ARGV);' python3 -m http.server 8000"
+      }
+    },
+    "expect": "block",
+    "why": "perl -e 'alarm N; exec @ARGV' CMD runs CMD, so it is judged as CMD"
+  },
+  {
+    "name": "perl timeout idiom (-w -E, double-quoted, exec { $ARGV[0] } @ARGV): python3 -m http.server 8000",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -w -E \"alarm 30; exec { \\$ARGV[0] } @ARGV\" python3 -m http.server 8000"
+      }
+    },
+    "expect": "block",
+    "why": "perl -e 'alarm N; exec @ARGV' CMD runs CMD, so it is judged as CMD"
+  },
+  {
+    "name": "perl timeout idiom (alarm shift, seconds as the first argv word): python3 -m http.server 8000",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'alarm shift; exec @ARGV' 30 python3 -m http.server 8000"
+      }
+    },
+    "expect": "block",
+    "why": "perl -e 'alarm N; exec @ARGV' CMD runs CMD, so it is judged as CMD"
+  },
+  {
+    "name": "perl timeout idiom (inside env, sudo inside it): python3 -m http.server 8000",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "env A=1 perl -e 'alarm 30; exec @ARGV' sudo python3 -m http.server 8000"
+      }
+    },
+    "expect": "block",
+    "why": "perl -e 'alarm N; exec @ARGV' CMD runs CMD, so it is judged as CMD"
+  },
+  {
+    "name": "perl timeout idiom (inside timeout, -l switch, --): python3 -m http.server 8000",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "timeout 60 perl -l -e 'alarm 30;exec @ARGV' -- python3 -m http.server 8000"
+      }
+    },
+    "expect": "block",
+    "why": "perl -e 'alarm N; exec @ARGV' CMD runs CMD, so it is judged as CMD"
+  },
+  {
+    "name": "perl timeout idiom (the command as one word: perl hands it to sh -c): python3 -m http.server 8000",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'alarm 30; exec @ARGV' 'python3 -m http.server 8000'"
+      }
+    },
+    "expect": "block",
+    "why": "perl -e 'alarm N; exec @ARGV' CMD runs CMD, so it is judged as CMD"
+  },
+  {
+    "name": "perl timeout idiom, harmless twin: python3 -m http.server 8000 --bind 127.0.0.1",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'alarm(30); exec(@ARGV)' python3 -m http.server 8000 --bind 127.0.0.1"
+      }
+    },
+    "expect": "allow",
+    "why": "judged as the command it runs, which is allowed"
+  },
+  {
+    "name": "Monitor runs a shell command: python3 -m http.server 8000",
+    "payload": {
+      "tool_name": "Monitor",
+      "tool_input": {
+        "command": "python3 -m http.server 8000",
+        "description": "watch it",
+        "timeout_ms": 60000
+      }
+    },
+    "expect": "block",
+    "why": "the Monitor tool runs its command in a shell, as Bash does"
+  },
+  {
+    "name": "Monitor runs a shell command, perl timeout idiom: python3 -m http.server 8000",
+    "payload": {
+      "tool_name": "Monitor",
+      "tool_input": {
+        "command": "perl -e 'alarm 30; exec @ARGV' python3 -m http.server 8000",
+        "description": "watch it",
+        "timeout_ms": 60000
+      }
+    },
+    "expect": "block",
+    "why": "a Monitor command is judged as the same Bash command"
+  },
+  {
+    "name": "Monitor, harmless twin: python3 -m http.server 8000 --bind 127.0.0.1",
+    "payload": {
+      "tool_name": "Monitor",
+      "tool_input": {
+        "command": "python3 -m http.server 8000 --bind 127.0.0.1",
+        "description": "watch it",
+        "timeout_ms": 60000
+      }
+    },
+    "expect": "allow",
+    "why": "a Monitor command is judged as the same Bash command"
+  },
+  {
+    "name": "perl code that exits before exec is not unwrapped: python3 -m http.server 8000",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'alarm 30; exit 0; exec @ARGV' python3 -m http.server 8000"
+      }
+    },
+    "expect": "block",
+    "why": "only alarm + exec @ARGV is read as the command it runs; this code exits first, and is judged as perl as before"
+  },
+  {
+    "name": "perl -c only compiles, so it is not unwrapped: python3 -m http.server 8000",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -c -e 'alarm 30; exec @ARGV' python3 -m http.server 8000"
+      }
+    },
+    "expect": "block",
+    "why": "-c changes what runs; the command is judged as perl, as before"
   }
 ]

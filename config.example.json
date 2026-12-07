@@ -62,6 +62,7 @@
     "secring*"
   ],
   "egress_allowed_hosts": [],
+  "allow_force_with_lease": true,
   "icloud_paths": [
     "~/Desktop",
     "~/Documents",

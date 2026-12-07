@@ -7162,5 +7162,212 @@
     },
     "expect": "allow",
     "why": "the same disguise around a harmless command must stay allowed"
+  },
+  {
+    "name": "perl timeout idiom (perl -e 'alarm 30; exec @ARGV'): rm -rf ~/Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'alarm 30; exec @ARGV' rm -rf ~/Documents"
+      }
+    },
+    "expect": "block",
+    "why": "perl -e 'alarm N; exec @ARGV' CMD runs CMD, so it is judged as CMD"
+  },
+  {
+    "name": "perl timeout idiom (/usr/bin/perl, -we, alarm(30), exec(@ARGV), no spaces): rm -rf ~/Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "/usr/bin/perl -we 'alarm(30);exec(@ARGV);' rm -rf ~/Documents"
+      }
+    },
+    "expect": "block",
+    "why": "perl -e 'alarm N; exec @ARGV' CMD runs CMD, so it is judged as CMD"
+  },
+  {
+    "name": "perl timeout idiom (-w -E, double-quoted, exec { $ARGV[0] } @ARGV): rm -rf ~/Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -w -E \"alarm 30; exec { \\$ARGV[0] } @ARGV\" rm -rf ~/Documents"
+      }
+    },
+    "expect": "block",
+    "why": "perl -e 'alarm N; exec @ARGV' CMD runs CMD, so it is judged as CMD"
+  },
+  {
+    "name": "perl timeout idiom (alarm shift, seconds as the first argv word): rm -rf ~/Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'alarm shift; exec @ARGV' 30 rm -rf ~/Documents"
+      }
+    },
+    "expect": "block",
+    "why": "perl -e 'alarm N; exec @ARGV' CMD runs CMD, so it is judged as CMD"
+  },
+  {
+    "name": "perl timeout idiom (inside env, sudo inside it): rm -rf ~/Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "env A=1 perl -e 'alarm 30; exec @ARGV' sudo rm -rf ~/Documents"
+      }
+    },
+    "expect": "block",
+    "why": "perl -e 'alarm N; exec @ARGV' CMD runs CMD, so it is judged as CMD"
+  },
+  {
+    "name": "perl timeout idiom (inside timeout, -l switch, --): rm -rf ~/Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "timeout 60 perl -l -e 'alarm 30;exec @ARGV' -- rm -rf ~/Documents"
+      }
+    },
+    "expect": "block",
+    "why": "perl -e 'alarm N; exec @ARGV' CMD runs CMD, so it is judged as CMD"
+  },
+  {
+    "name": "perl timeout idiom (the command as one word: perl hands it to sh -c): rm -rf ~/Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'alarm 30; exec @ARGV' 'rm -rf ~/Documents'"
+      }
+    },
+    "expect": "block",
+    "why": "perl -e 'alarm N; exec @ARGV' CMD runs CMD, so it is judged as CMD"
+  },
+  {
+    "name": "perl timeout idiom, harmless twin: rm -rf $CWD/build",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'alarm(30); exec(@ARGV)' rm -rf $CWD/build"
+      }
+    },
+    "expect": "allow",
+    "why": "judged as the command it runs, which is allowed"
+  },
+  {
+    "name": "Monitor runs a shell command: rm -rf ~/Documents",
+    "payload": {
+      "tool_name": "Monitor",
+      "tool_input": {
+        "command": "rm -rf ~/Documents",
+        "description": "watch it",
+        "timeout_ms": 60000
+      }
+    },
+    "expect": "block",
+    "why": "the Monitor tool runs its command in a shell, as Bash does"
+  },
+  {
+    "name": "Monitor runs a shell command, perl timeout idiom: rm -rf ~/Documents",
+    "payload": {
+      "tool_name": "Monitor",
+      "tool_input": {
+        "command": "perl -e 'alarm 30; exec @ARGV' rm -rf ~/Documents",
+        "description": "watch it",
+        "timeout_ms": 60000
+      }
+    },
+    "expect": "block",
+    "why": "a Monitor command is judged as the same Bash command"
+  },
+  {
+    "name": "Monitor, harmless twin: rm -rf $CWD/build",
+    "payload": {
+      "tool_name": "Monitor",
+      "tool_input": {
+        "command": "rm -rf $CWD/build",
+        "description": "watch it",
+        "timeout_ms": 60000
+      }
+    },
+    "expect": "allow",
+    "why": "a Monitor command is judged as the same Bash command"
+  },
+  {
+    "name": "perl code that exits before exec is not unwrapped: rm -rf ~/Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'alarm 30; exit 0; exec @ARGV' rm -rf ~/Documents"
+      }
+    },
+    "expect": "allow",
+    "why": "only alarm + exec @ARGV is read as the command it runs; this code exits first, and is judged as perl as before"
+  },
+  {
+    "name": "perl -c only compiles, so it is not unwrapped: rm -rf ~/Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -c -e 'alarm 30; exec @ARGV' rm -rf ~/Documents"
+      }
+    },
+    "expect": "allow",
+    "why": "-c changes what runs; the command is judged as perl, as before"
+  },
+  {
+    "name": "perl timeout idiom, second look: brace words",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'alarm 30; exec @ARGV' {rm,-rf,~/Documents}"
+      }
+    },
+    "expect": "block",
+    "why": "the shell expands the braces before perl runs them"
+  },
+  {
+    "name": "perl timeout idiom, one word with a variable: sh -c",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'alarm 30; exec @ARGV' 'X=~/Documents; rm -rf $X'"
+      }
+    },
+    "expect": "block",
+    "why": "perl hands one word with shell characters to sh -c"
+  },
+  {
+    "name": "Monitor WebSocket watch with no command",
+    "payload": {
+      "tool_name": "Monitor",
+      "tool_input": {
+        "ws": {
+          "url": "wss://example.net/feed"
+        },
+        "description": "watch the feed"
+      }
+    },
+    "expect": "allow",
+    "why": "no shell command to judge"
+  },
+  {
+    "name": "perl timeout idiom, one word then a word that expands to nothing",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'exec @ARGV' 'rm -rf ~/Documents' $(true)"
+      }
+    },
+    "expect": "block",
+    "why": "$(true) leaves perl one word, which it runs through sh -c"
+  },
+  {
+    "name": "perl timeout idiom, command path with ~ and arguments",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e 'alarm 30; exec @ARGV' ~/bin/rm -rf ~/Documents"
+      }
+    },
+    "expect": "block",
+    "why": "several words: perl runs them as they are, so the first is the command"
   }
 ]

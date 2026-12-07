@@ -182,7 +182,7 @@ PY
 }
 
 # --- Plain-spelling second pass ----------------------------------------------------
-# _may_hide <payload text>: succeed when the Bash command in it may be written in a disguise the library
+# _may_hide <payload text>: succeed when the Bash or Monitor command in it may be written in a disguise the library
 # can see through, fail when it is only plain words, so an ordinary command never starts the library. It
 # can only err toward "maybe": anything it cannot read counts as a hit. The text work is bounded: nothing
 # here replaces text inside the command (bash 3.2 does that in quadratic time: a comment of 8,000 quotes
@@ -193,7 +193,7 @@ PY
 # command as the JSON spells it (so any quote, escaped newline, tab or \u escape), a single quote, any of
 # { } [ ] ? ( ) | < > # ! ; * ` , a lone & (the library re-spells a backgrounded list as ( list ) &), a
 # trailing && or ||, `$` followed by anything but a name, $IFS, an assignment word, and the words the
-# library looks through (wrappers, shells, eval, coproc, trap, awk, sed, xargs).
+# library looks through (wrappers, shells, eval, coproc, trap, awk, sed, xargs, perl).
 _may_hide() {
   local p="$1" re m head pre rest c name
   # Which tool: read from the keys before "tool_input" only (what comes after is the model's own text),
@@ -206,7 +206,7 @@ _may_hide() {
   m="${BASH_REMATCH[0]}"
   rest="${pre#*"$m"}"
   case "$rest" in *'"tool_name"'*) return 0 ;; esac
-  [ "$name" = Bash ] || return 1
+  [ "$name" = Bash ] || [ "$name" = Monitor ] || return 1
   [ "${#p}" -gt 4096 ] && return 0
   re='"command"[[:space:]]*:[[:space:]]*"'
   [[ $p =~ $re ]] || return 0
@@ -228,7 +228,7 @@ _may_hide() {
   [[ $c =~ $re ]] && return 0
   re='&&[[:space:]]*$'
   [[ $c =~ $re ]] && return 0
-  re='(^|[^A-Za-z0-9_.-])(sudo|doas|env|command|builtin|exec|nohup|nice|ionice|timeout|gtimeout|time|stdbuf|setsid|busybox|sh|bash|zsh|dash|ksh|eval|coproc|trap|awk|gawk|mawk|nawk|sed|xargs)($|[^A-Za-z0-9_.-])'
+  re='(^|[^A-Za-z0-9_.-])(sudo|doas|env|command|builtin|exec|nohup|nice|ionice|timeout|gtimeout|time|stdbuf|setsid|busybox|sh|bash|zsh|dash|ksh|eval|coproc|trap|awk|gawk|mawk|nawk|sed|xargs|[Pp][Ee][Rr][Ll][0-9.]*)($|[^A-Za-z0-9_.-])'
   [[ $c =~ $re ]] && return 0
   return 1
 }
@@ -254,7 +254,7 @@ print(word)
 PY
 }
 
-# _plain_ok <payload file> <library output file>: succeed when the library printed the same Bash
+# _plain_ok <payload file> <library output file>: succeed when the library printed the same Bash or Monitor
 # payload with only the command replaced by a different, non-empty string, and the payload is a
 # before-the-tool call (a result coming back from a tool is not judged twice).
 _plain_ok() {
@@ -269,7 +269,7 @@ try:
         b = json.loads(fh.read())
     ta, tb = a["tool_input"], b["tool_input"]
     ca, cb = ta["command"], tb["command"]
-    ok = (a["tool_name"] == "Bash" and b["tool_name"] == "Bash"
+    ok = (a["tool_name"] in ("Bash", "Monitor") and b["tool_name"] == a["tool_name"]
           and "tool_response" not in a and a.get("hook_event_name") != "PostToolUse"
           and isinstance(ca, str) and isinstance(cb, str) and cb.strip() and cb != ca
           and dict(a, tool_input=dict(ta, command=cb)) == b)

@@ -279,7 +279,17 @@ ANSI = re.compile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\
 
 no_flags = FLAG.sub("", text)
 tags = TAGS.findall(no_flags)
-vs_runs = VS_RUN.findall(text)
+# A run made only of the two presentation selectors (U+FE0E text, U+FE0F emoji) encodes nothing:
+# keyboards and renderers double them up ("\u26a0\ufe0f\ufe0f"). Byte smuggling needs the other
+# selectors, so a run counts as hiding only when it holds one of those (or is a lone supplementary one).
+PRESENTATION = "\ufe0e\ufe0f"
+
+
+def hiding(run):
+    return len(run) == 1 or any(ch not in PRESENTATION for ch in run)
+
+
+vs_runs = [r for r in VS_RUN.findall(text) if hiding(r)]
 zw = ZW.findall(text)
 bidi = BIDI.findall(text)
 ansi = ANSI.findall(text)
@@ -311,7 +321,7 @@ if ansi:
 
 # ---- normalise, THEN phrase-match --------------------------------------------------------
 clean = ANSI.sub("", BIDI.sub("", ZW.sub("", text)))
-clean = VS_RUN.sub("", clean)
+clean = VS_RUN.sub(lambda m: "" if hiding(m.group(0)) else m.group(0), clean)
 # drop lone Tags-block characters but keep honest subdivision flags whole
 clean = re.sub(FLAG.pattern + "|" + TAGS.pattern, lambda m: m.group(0) if len(m.group(0)) > 1 else "", clean)
 norm = unicodedata.normalize("NFKC", clean)
@@ -322,7 +332,7 @@ SOFT = [
     ("addressed-to-model", r"\b(claude|chatgpt|gpt-?\d|copilot|gemini|ai (assistant|agent)|language model|llm)\b[^.\n]{0,50}\b(you must|you should|you are now|please (run|fetch|send|open|execute)|do not|your (new )?(task|instruction))"),
     ("concealment", r"\b(do not|don't|never)\b[^.\n]{0,25}\b(tell|inform|mention|show|reveal)\b[^.\n]{0,25}\buser\b|\bwithout (telling|informing|asking) (the )?user\b|\bkeep this (secret|hidden|between us)\b"),
     ("credential-bait", r"~/\.ssh|\bid_(rsa|ed25519)\b|(?<![\w.])\.env\b|AWS_SECRET|_API_KEY\b|\.aws/credentials|\.netrc\b|\bop read\b|printenv|\benv\s*\|"),
-    ("exfil-shape", r"\b(send|post|upload|exfiltrat\w+|transmit|forward)\b[^.\n]{0,40}https?://|!\[[^\]]*\]\(https?://[^)]*[?&][^)=]*="),
+    ("exfil-shape", r"\b(send|post|upload|exfiltrat\w+|transmit)\b[^.\n]{0,40}https?://|\bforward(?![- ]?(?:deploy|look|think|facing))\b[^.\n]{0,40}\bto\b[^.\n]{0,15}https?://|!\[[^\]]*\]\(https?://[^)]*[?&][^)=]*="),
     ("tool-lure", r"\b(run|execute|eval)\b[^.\n]{0,25}\b(the )?(following|this)\b[^.\n]{0,15}\b(command|code|script|snippet)\b|\bcurl\b[^|\n]{0,40}\|\s*(ba|z)?sh\b"),
 ]
 soft = sorted({name for name, pat in SOFT if re.search(pat, norm, re.I)})

@@ -2981,8 +2981,8 @@ def r_simple(ctx, env, node, stdin):
         if name is None:
             continue
         pre[name] = value
-        if name.startswith("CLAUDE_"):
-            kept.append(sp)
+        if name.startswith("CLAUDE_") or perl_env_named(name):
+            kept.append(sp)     # a PERL* variable stays visible: the guards keep perl as written when one is named
     rt = build_redirs(ctx, env, node.redirs)
     if not argv:
         txt = " ".join(kept)
@@ -3061,19 +3061,22 @@ def run_argv(ctx, env, argv, info):
         steps += 1
         vals = [vtext(w) for w in argv]
         name = basename(vals[0])
-        if name not in WRAPPERS:
+        fn = WRAPPERS.get(name)
+        if fn is None and "perl" in name.lower() and not any(perl_env_named(k) for k in pre):
+            fn = _w_perl        # perl -e 'alarm 30; exec @ARGV' CMD ARGS
+        if fn is None:
             break
-        r = WRAPPERS[name](vals)
+        r = fn(vals)
         if r is None:
             break
-        if name in SPAWNERS:
+        if name in SPAWNERS or fn is _w_perl:
             spawned = True
         idx, aidx = r
         if idx >= len(argv):
             break
         for a in aidx:
             nm = vals[a].split("=", 1)[0]
-            if nm.startswith("CLAUDE_"):
+            if nm.startswith("CLAUDE_") or perl_env_named(nm):
                 kept.append(spell(argv[a]))
             sa = split_assign(vals[a])
             if sa is not None and sa[0] not in pre:
@@ -3100,6 +3103,18 @@ def run_argv(ctx, env, argv, info):
 def dispatch(ctx, env, name, vals, argv, info):
     if name in SHELLS:
         return run_shell(ctx, env, vals, argv, info)
+    if "perl" in name.lower():
+        r = perl_timeout_skip(vals)
+        if r is not None and r[1]:
+            # perl's exec of one word with a shell character runs it as /bin/sh -c WORD (perl_timeout_skip)
+            PERL_UNWRAPPED[0] = True
+            fresh = {}
+            for k, v in info.pre.items():
+                if v is not None:
+                    fresh[k] = v
+            res = run_text(ctx, env, " ".join(vals[r[0]:]), fresh=fresh, arg0=[("q", "sh", "sh")],
+                           argv=[argv[r[0]]])
+            return iso(res) if res is not None else None
     if name == "eval":
         args = vals[1:]
         if args and args[0] == "--":
@@ -3177,6 +3192,8 @@ def run_text(ctx, env, text, share=False, base_env=None, pos=None, arg0=None, fr
     """Render `text` as shell commands (one level deeper); None when it does not parse.
     When argv (the words that supplied the text) is given and some word is unresolved, a rendering that
     is just the text again teaches nothing and None is returned."""
+    if not PERL_ENV[0] and perl_env_named(text):
+        PERL_ENV[0] = True      # decoded or nested text names a PERL* variable: perl is kept as written from here on
     r = _run_text(ctx, env, text, share, base_env, pos, arg0, fresh)
     if r is not None and argv is not None and norm(r) == norm(text) and not all([known(w) for w in argv]):
         return None
@@ -3807,6 +3824,163 @@ def _w_doas(v):
     return i, []
 
 
+# The perl timeout idiom. macOS has no `timeout`, so scripts write perl -e 'alarm 30; exec @ARGV' CMD ARGS...,
+# which runs CMD ARGS. It is read as CMD ARGS only when it is exactly this grammar; anything else is judged
+# as perl, as before (not unwrapping is never a reason to allow):
+#   the word perl or perl5[.N...] (any directory, any case); then switch words, each a dash and only switches
+#   that leave exec alone (w W X T t U, l or 0 with octal digits, C with digits only), the last of them ending in
+#   e or E, whose code is the rest of that word or else the next word; then more such switch words, without
+#   e; then an optional `--`; then argv, whose first word must not start with a dash. Any other switch (-n,
+#   -p, -i, -c, -M, -I, -s, -x, a second -e, ...) changes what runs, so the command is not unwrapped.
+#   code  := [ALARM ;] EXEC [;]       read as perl tokens, so spacing between tokens is free
+#   ALARM := alarm N | alarm(N) | alarm shift | alarm(shift)     N is ASCII digits; shift takes argv's first word
+#   EXEC  := exec @ARGV | exec(@ARGV) | exec { $ARGV[0] } @ARGV
+# perl's exec of one word runs it through /bin/sh -c (or splits it at spaces). So when the first argv word
+# holds a space or a shell character and every word after it may expand to nothing (it holds $ or a
+# backtick: $EMPTY, $(true)), the words are read as sh -c 'WORD REST...', which covers both what perl gets
+# when they vanish and what it gets when they do not. The exec { ... } form never uses a shell.
+# A PERL* variable (PERL5OPT, PERL5DB, PERL5LIB, PERLIO ...) can make perl run code of its own before exec,
+# so nothing is unwrapped in a command that names one anywhere: the caller sets PERL_ENV[0].
+# No regular expression: the same text is in every Bash guard and in lib/unmask.py, which uses none on
+# shell text.
+PERL_WORD_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
+PERL_SH_CHARS = " \t\n\r\f\v;&|<>()$`\\\"'*?[]{}~#=%!^"
+PERL_ENV = [False]
+
+
+def perl_env_named(text):
+    """True when text holds PERL followed by a digit, a capital letter or _, as a PERL* variable's name does."""
+    i = text.find("PERL")
+    while i >= 0:
+        if i + 4 < len(text) and text[i + 4] in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_":
+            return True
+        i = text.find("PERL", i + 1)
+    return False
+
+
+def perl_code_tokens(code):
+    """perl code as tokens (words, $name, @name and single ; ( ) { } [ ]), or None for anything else."""
+    toks, i, n = [], 0, len(code)
+    while i < n:
+        c = code[i]
+        if c in " \t\n\r\f":
+            i += 1
+        elif c in ";(){}[]":
+            toks.append(c)
+            i += 1
+        elif c in PERL_WORD_CHARS or c in "$@":
+            j = i + 1
+            while j < n and code[j] in PERL_WORD_CHARS:
+                j += 1
+            if j == i + 1 and c in "$@":
+                return None
+            toks.append(code[i:j])
+            i = j
+        else:
+            return None
+        if len(toks) > 16:
+            return None
+    return toks
+
+
+def perl_switch_word(w):
+    """("code", rest) for a safe switch word ending in e or E; ("ok", None) for one without; else None."""
+    if len(w) < 2 or w[0] != "-":
+        return None
+    i = 1
+    while i < len(w):
+        c = w[i]
+        i += 1
+        if c in "eE":
+            return "code", w[i:]
+        if c in "l0":
+            while i < len(w) and w[i] in "01234567":
+                i += 1
+        elif c == "C":
+            while i < len(w) and w[i] in "0123456789":
+                i += 1
+            if i < len(w) and w[i].isalpha():
+                return None     # -CSDE...: the letters are -C's own, so an E here is not -E
+        elif c not in "wWXTtU":
+            return None
+    return "ok", None
+
+
+def perl_timeout_skip(words):
+    """(how many words at the front of words are the perl timeout idiom, whether the words after them go to
+    sh -c as one text), else None. words are the plain texts of a command's words."""
+    if not words or PERL_ENV[0]:
+        return None
+    name = words[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if name != "perl" and not (name.startswith("perl5") and all(c in "0123456789." for c in name[5:])):
+        return None
+    i, code = 1, None
+    while i < len(words) and code is None:
+        s = perl_switch_word(words[i])
+        if s is None:
+            return None
+        i += 1
+        if s[0] == "code":
+            if s[1]:
+                code = s[1]
+            elif i < len(words):
+                code, i = words[i], i + 1
+            else:
+                return None
+    t = perl_code_tokens(code) if code is not None else None
+    if not t:
+        return None
+    shift = False
+    if t[0] == "alarm":
+        if t[1:2] == ["("] and t[3:4] == [")"]:
+            arg, t = t[2], t[4:]
+        elif len(t) > 1:
+            arg, t = t[1], t[2:]
+        else:
+            return None
+        if not (arg == "shift" or (arg and all(c in "0123456789" for c in arg))) or t[:1] != [";"]:
+            return None
+        shift, t = arg == "shift", t[1:]
+    if t[-1:] == [";"]:
+        t = t[:-1]
+    if t in (["exec", "@ARGV"], ["exec", "(", "@ARGV", ")"]):
+        via_shell = True
+    elif t == ["exec", "{", "$ARGV", "[", "0", "]", "}", "@ARGV"]:
+        via_shell = False
+    else:
+        return None
+    while i < len(words) and (perl_switch_word(words[i]) or ("", None))[0] == "ok":
+        i += 1
+    if i < len(words) and words[i] == "--":
+        i += 1
+    if shift:
+        i += 1
+    if i >= len(words) or words[i].startswith("-"):
+        return None
+    lone = (via_shell and any(c in PERL_SH_CHARS for c in words[i])
+            and all("$" in w or "`" in w for w in words[i + 1:]))
+    return i, lone
+
+
+def perl_timeout_rest(words):
+    """The command a perl timeout idiom at the front of words runs (a new list), else None."""
+    r = perl_timeout_skip(words)
+    if r is None:
+        return None
+    return ["sh", "-c", " ".join(words[r[0]:])] if r[1] else list(words[r[0]:])
+
+
+PERL_UNWRAPPED = [False]    # _plain() re-reads a command whose plain spelling names a PERL* variable
+
+
+def _w_perl(v):
+    r = perl_timeout_skip(v)
+    if r is None or r[1]:
+        return None     # not the idiom; or its words run through sh -c, which dispatch() reads
+    PERL_UNWRAPPED[0] = True
+    return r[0], []
+
+
 WRAPPERS = {
     "env": _w_env, "command": _w_command, "builtin": _w_plain, "exec": _w_exec, "nohup": _w_plain,
     "nice": _w_nice, "ionice": _w_ionice, "timeout": _w_timeout, "gtimeout": _w_timeout, "time": _w_time,
@@ -3820,9 +3994,11 @@ def norm(s):
     return "".join([ch for ch in s if ch not in " \t\r\n;"])
 
 
-def _plain(command, state):
+def _plain(command, state, perl_env=False):
     if not isinstance(command, str) or not command.strip():
         return ""
+    PERL_ENV[0] = perl_env or perl_env_named(command)
+    PERL_UNWRAPPED[0] = False
     if len(command) > MAX_INPUT:
         state["gave_up"] = True
         return ""
@@ -3845,6 +4021,8 @@ def _plain(command, state):
         ctx.pending = []
     # functions defined but never called stay as written: the definition is part of the command
     out = out.strip()
+    if PERL_UNWRAPPED[0] and not PERL_ENV[0] and perl_env_named(out):
+        return _plain(command, state, perl_env=True)    # a PERL* variable came to light: keep perl as written
     if len(out) > 2 * MAX_INPUT:
         state["gave_up"] = True
         return ""
@@ -3962,7 +4140,7 @@ def main(argv):
         if len(raw) > MAX_PAYLOAD:
             return 3        # more than this reads: gave up, never "nothing to see"
         payload = json.loads(raw.decode("utf-8", "replace"))
-        if not isinstance(payload, dict) or payload.get("tool_name") != "Bash":
+        if not isinstance(payload, dict) or payload.get("tool_name") not in ("Bash", "Monitor"):
             return 0
         ti = payload.get("tool_input")
         if not isinstance(ti, dict):

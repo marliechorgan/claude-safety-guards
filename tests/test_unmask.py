@@ -362,12 +362,16 @@ def starts_compound(text):
 
 
 def nothing_to_strip(stage, text):
-    """env-prefix in front of a bare assignment or redirection: the shell keeps that statement as it is."""
-    if stage != "env-prefix":
+    """env-prefix in front of a bare assignment or redirection, or redirect-prefix in front of a bare
+    redirection: the shell keeps that statement as it is (there is no command word to uncover)."""
+    if stage not in ("env-prefix", "redirect-prefix"):
         return False
     first = text.split(None, 1)[0] if text.split() else ""
-    return (first[:1] in "<>" and bool(first)) or (first.split("=")[0].isidentifier() and "=" in first) or \
+    redirection = (first[:1] in "<>" and bool(first)) or \
         (first[:1].isdigit() and first.lstrip("0123456789")[:1] in ("<", ">"))
+    if stage == "redirect-prefix":
+        return redirection
+    return redirection or (first.split("=")[0].isidentifier() and "=" in first)
 
 
 def skip_reason(stage, text):

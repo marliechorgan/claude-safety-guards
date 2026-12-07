@@ -14,6 +14,8 @@
 #   stash-drop           git stash drop, git stash clear
 #   force-push           git push --force, -f, a +refspec or --mirror
 #                        (--force-with-lease is allowed)
+#   force-push-lease     git push --force-with-lease, only when the safety config sets
+#                        allow_force_with_lease to false
 #   branch-force-delete  git branch -D, or --delete with --force
 #   branch-reset         git checkout -B, git switch -C / --force-create, git branch -f
 #                        onto a branch that exists (or that the guard cannot show is new): the
@@ -32,6 +34,8 @@
 # it cannot parse is allowed. CLAUDE_GUARD_OVERRIDE='reason' lets one command through when
 # a person is present; it is refused when CLAUDE_SAFETY_UNATTENDED=1.
 HOOK_INPUT="$(cat)"
+SAFETY_CFG_LIB="$(cd "$(dirname "$0")/../lib" 2>/dev/null && pwd)/safety-config.py"
+export SAFETY_CFG_LIB
 # The payload goes on fd 3 so a large command never hits the argument-size limit.
 python3 -I -S - 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
 import os, re, shlex, sys
@@ -67,7 +71,7 @@ def too_complex(why):
 
 def check_size(data):
     ti = data.get("tool_input") if isinstance(data, dict) else None
-    c = ti.get("command") if isinstance(ti, dict) and data.get("tool_name") == "Bash" else None
+    c = ti.get("command") if isinstance(ti, dict) and data.get("tool_name") in ("Bash", "Monitor") else None
     if isinstance(c, str) and len(c) > MAX_COMMAND // 4:
         n = len(c.encode("utf-8", "replace"))
         if n > MAX_COMMAND:
@@ -280,6 +284,152 @@ def takes_next(opt, takes):
     return False
 
 
+# The perl timeout idiom. macOS has no `timeout`, so scripts write perl -e 'alarm 30; exec @ARGV' CMD ARGS...,
+# which runs CMD ARGS. It is read as CMD ARGS only when it is exactly this grammar; anything else is judged
+# as perl, as before (not unwrapping is never a reason to allow):
+#   the word perl or perl5[.N...] (any directory, any case); then switch words, each a dash and only switches
+#   that leave exec alone (w W X T t U, l or 0 with octal digits, C with digits only), the last of them ending in
+#   e or E, whose code is the rest of that word or else the next word; then more such switch words, without
+#   e; then an optional `--`; then argv, whose first word must not start with a dash. Any other switch (-n,
+#   -p, -i, -c, -M, -I, -s, -x, a second -e, ...) changes what runs, so the command is not unwrapped.
+#   code  := [ALARM ;] EXEC [;]       read as perl tokens, so spacing between tokens is free
+#   ALARM := alarm N | alarm(N) | alarm shift | alarm(shift)     N is ASCII digits; shift takes argv's first word
+#   EXEC  := exec @ARGV | exec(@ARGV) | exec { $ARGV[0] } @ARGV
+# perl's exec of one word runs it through /bin/sh -c (or splits it at spaces). So when the first argv word
+# holds a space or a shell character and every word after it may expand to nothing (it holds $ or a
+# backtick: $EMPTY, $(true)), the words are read as sh -c 'WORD REST...', which covers both what perl gets
+# when they vanish and what it gets when they do not. The exec { ... } form never uses a shell.
+# A PERL* variable (PERL5OPT, PERL5DB, PERL5LIB, PERLIO ...) can make perl run code of its own before exec,
+# so nothing is unwrapped in a command that names one anywhere: the caller sets PERL_ENV[0].
+# No regular expression: the same text is in every Bash guard and in lib/unmask.py, which uses none on
+# shell text.
+PERL_WORD_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
+PERL_SH_CHARS = " \t\n\r\f\v;&|<>()$`\\\"'*?[]{}~#=%!^"
+PERL_ENV = [False]
+
+
+def perl_env_named(text):
+    """True when text holds PERL followed by a digit, a capital letter or _, as a PERL* variable's name does."""
+    i = text.find("PERL")
+    while i >= 0:
+        if i + 4 < len(text) and text[i + 4] in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_":
+            return True
+        i = text.find("PERL", i + 1)
+    return False
+
+
+def perl_code_tokens(code):
+    """perl code as tokens (words, $name, @name and single ; ( ) { } [ ]), or None for anything else."""
+    toks, i, n = [], 0, len(code)
+    while i < n:
+        c = code[i]
+        if c in " \t\n\r\f":
+            i += 1
+        elif c in ";(){}[]":
+            toks.append(c)
+            i += 1
+        elif c in PERL_WORD_CHARS or c in "$@":
+            j = i + 1
+            while j < n and code[j] in PERL_WORD_CHARS:
+                j += 1
+            if j == i + 1 and c in "$@":
+                return None
+            toks.append(code[i:j])
+            i = j
+        else:
+            return None
+        if len(toks) > 16:
+            return None
+    return toks
+
+
+def perl_switch_word(w):
+    """("code", rest) for a safe switch word ending in e or E; ("ok", None) for one without; else None."""
+    if len(w) < 2 or w[0] != "-":
+        return None
+    i = 1
+    while i < len(w):
+        c = w[i]
+        i += 1
+        if c in "eE":
+            return "code", w[i:]
+        if c in "l0":
+            while i < len(w) and w[i] in "01234567":
+                i += 1
+        elif c == "C":
+            while i < len(w) and w[i] in "0123456789":
+                i += 1
+            if i < len(w) and w[i].isalpha():
+                return None     # -CSDE...: the letters are -C's own, so an E here is not -E
+        elif c not in "wWXTtU":
+            return None
+    return "ok", None
+
+
+def perl_timeout_skip(words):
+    """(how many words at the front of words are the perl timeout idiom, whether the words after them go to
+    sh -c as one text), else None. words are the plain texts of a command's words."""
+    if not words or PERL_ENV[0]:
+        return None
+    name = words[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if name != "perl" and not (name.startswith("perl5") and all(c in "0123456789." for c in name[5:])):
+        return None
+    i, code = 1, None
+    while i < len(words) and code is None:
+        s = perl_switch_word(words[i])
+        if s is None:
+            return None
+        i += 1
+        if s[0] == "code":
+            if s[1]:
+                code = s[1]
+            elif i < len(words):
+                code, i = words[i], i + 1
+            else:
+                return None
+    t = perl_code_tokens(code) if code is not None else None
+    if not t:
+        return None
+    shift = False
+    if t[0] == "alarm":
+        if t[1:2] == ["("] and t[3:4] == [")"]:
+            arg, t = t[2], t[4:]
+        elif len(t) > 1:
+            arg, t = t[1], t[2:]
+        else:
+            return None
+        if not (arg == "shift" or (arg and all(c in "0123456789" for c in arg))) or t[:1] != [";"]:
+            return None
+        shift, t = arg == "shift", t[1:]
+    if t[-1:] == [";"]:
+        t = t[:-1]
+    if t in (["exec", "@ARGV"], ["exec", "(", "@ARGV", ")"]):
+        via_shell = True
+    elif t == ["exec", "{", "$ARGV", "[", "0", "]", "}", "@ARGV"]:
+        via_shell = False
+    else:
+        return None
+    while i < len(words) and (perl_switch_word(words[i]) or ("", None))[0] == "ok":
+        i += 1
+    if i < len(words) and words[i] == "--":
+        i += 1
+    if shift:
+        i += 1
+    if i >= len(words) or words[i].startswith("-"):
+        return None
+    lone = (via_shell and any(c in PERL_SH_CHARS for c in words[i])
+            and all("$" in w or "`" in w for w in words[i + 1:]))
+    return i, lone
+
+
+def perl_timeout_rest(words):
+    """The command a perl timeout idiom at the front of words runs (a new list), else None."""
+    r = perl_timeout_skip(words)
+    if r is None:
+        return None
+    return ["sh", "-c", " ".join(words[r[0]:])] if r[1] else list(words[r[0]:])
+
+
 def unwrap(words):
     """Strip env assignments, keywords and wrapper commands. Returns (assignments, words)."""
     env, i = {}, 0
@@ -311,7 +461,10 @@ def unwrap(words):
             if name == "timeout" and i < len(words):
                 i += 1  # the duration
         else:
-            break
+            rest = perl_timeout_rest(words[i:])
+            if rest is None:
+                break
+            words = words[:i] + rest
     return env, words[i:]
 
 
@@ -776,6 +929,8 @@ MESSAGES = {
     "force-push": ("a force push replaces the remote branch and can discard commits someone else pushed.",
                    "use `git push --force-with-lease`, which refuses if the remote moved since you last "
                    "fetched; " + SAVE_FIRST + " if local work is involved."),
+    "force-push-lease": ("even with a lease, a force push replaces the remote branch's history, and this machine's safety config blocks it (allow_force_with_lease is false).",
+                         "push to a new branch name instead, or ask the user to run the push themselves."),
     "branch-force-delete": ("this deletes the branch even when its commits are merged nowhere else.",
                             "use `git branch -d`, which refuses to delete unmerged work, or merge or push the "
                             "branch first."),
@@ -795,6 +950,27 @@ MESSAGES = {
 def short_has(arg, letter):
     """True when a short-option cluster such as -fdx contains the letter."""
     return re.fullmatch(r"-[A-Za-z0-9]+", arg) is not None and letter in arg[1:]
+
+
+_LEASE_OK = []
+
+
+def lease_ok():
+    """False only when the safety config sets allow_force_with_lease to false (CONTRACT.md). A config
+    that cannot be read leaves the default, which allows it."""
+    if not _LEASE_OK:
+        ok = True
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("safety_config", os.environ.get("SAFETY_CFG_LIB") or "")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            v = mod.load().get("allow_force_with_lease", True)
+            ok = not (v is False or str(v).strip().lower() in ("false", "0", "no", "off"))
+        except Exception:
+            ok = True
+        _LEASE_OK.append(ok)
+    return _LEASE_OK[0]
 
 
 def long_is(arg, full, shortest):
@@ -930,6 +1106,8 @@ def judge(sub, args, config, cwd):
             return "force-push"
         if any(a.startswith("+") for a in before if not a.startswith("-")):
             return "force-push"
+        if any(long_is(a, "--force-with-lease", "--force-w") for a in before) and not lease_ok():
+            return "force-push-lease"
     if sub == "branch":
         delete = any(a == "--delete" or short_has(a, "d") for a in opts)
         force = any(a == "--force" or short_has(a, "f") for a in opts)
@@ -1060,11 +1238,12 @@ def run(guard, find):
     try:
         data = json.loads(os.fdopen(3, "rb").read().decode("utf-8", "replace") or "{}")
         check_size(data)
-        if not isinstance(data, dict) or data.get("tool_name") != "Bash":
+        if not isinstance(data, dict) or data.get("tool_name") not in ("Bash", "Monitor"):
             return 0
         cmd = (data.get("tool_input") or {}).get("command") or ""
         if not isinstance(cmd, str) or not cmd.strip():
             return 0
+        PERL_ENV[0] = perl_env_named(cmd)     # a PERL* variable: perl may run code before exec
         hit = find(cmd, str(data.get("cwd") or ""))
     except Exception:
         return 0  # unsure what the command does: allow it

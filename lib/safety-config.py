@@ -26,6 +26,7 @@ DEFAULTS = {
                         ".netrc", ".npmrc", ".pypirc", "credentials*", "*.p12", "*.pfx",
                         "*.jks", "*.kdbx", "*.keychain-db", "*.ovpn", "secring*"],
     "egress_allowed_hosts": [],
+    "allow_force_with_lease": True,
     "icloud_paths": ["~/Desktop", "~/Documents", "~/Library/Mobile Documents"],
     "credential_paths": ["~/.ssh/*", "!~/.ssh/config", "!~/.ssh/config.d", "!~/.ssh/*known_hosts*",
                          "!~/.ssh/authorized_keys", "!~/.ssh/allowed_signers", "!~/.ssh/environment",

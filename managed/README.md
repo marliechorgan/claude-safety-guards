@@ -35,6 +35,7 @@ Everything below is `root:wheel` and not writable by you.
 | Path | What |
 |---|---|
 | `/Library/Application Support/ClaudeCode/managed-settings.json` | This folder's `managed-settings.json`: the guard hooks, in exec form, with the same matchers as the plugin's own `hooks/hooks.json` |
+| or `/Library/Application Support/ClaudeCode/managed-settings.d/50-claude-safety.json` | The same file as a drop-in, when `managed-settings.json` is already another policy (see below) |
 | `/Library/Application Support/ClaudeCode/claude-safety/managed-guard` | Rendered from `managed-guard.template`: runs one guard under `env -i` with an allowlist, `PATH` pinned to the Command Line Tools Python and the system folders, `HOME` baked in, `bash -p` |
 | `/Library/Application Support/ClaudeCode/claude-safety/guards/` | Copies of `guard-run.sh` and each guard the settings file names |
 | `/Library/Application Support/ClaudeCode/claude-safety/lib/` | A copy of every `lib/*.py`: `safety-config.py` and `unmask.py`, which `guard-run.sh` reads for its second look at a command's plain spelling |
@@ -44,6 +45,10 @@ The plugin's own hooks keep running as well. A call needs **both** copies to all
 **tightening a guard in the plugin takes effect at once, and loosening one needs a re-install.**
 The managed copies log to `~/.local/state/claude-safety/managed/`, apart from the plugin's own log,
 so neither set of counts doubles.
+
+## When a managed policy is already there
+
+If `/Library/Application Support/ClaudeCode/managed-settings.json` already exists and is not this package's (a policy your company deploys, or another tool's), the installer leaves it exactly as it is and puts the guard hooks beside it as `managed-settings.d/50-claude-safety.json`. Claude Code reads the main file and then every `*.json` drop-in in that folder and merges them into one policy, and lists such as hooks combine, so both sets of hooks run. An install already in place stays where it is on every update. `--verify` checks the drop-in folder and every file in it is root-owned (any of them can change the policy), says if the package is installed twice, and fails if any managed file sets `disableAllHooks`, which would switch these guards off. `--uninstall` removes only this package's own file.
 
 ## Use
 
@@ -80,9 +85,12 @@ version, and `--verify` names the guards that have drifted.
   that needs a newer Python would fail in the managed copy; the install smoke test catches that
   before anything goes live.
 - **If the Command Line Tools are missing** (a macOS upgrade can remove them), the managed copies
-  stop running and every tool call shows a non-blocking error naming the fix
-  (`xcode-select --install`). The plugin's own copies are unaffected.
-- **A guard that times out fails open** — this is Claude Code's documented behaviour for hooks.
+  stop running and every tool call they guard is refused with an error naming the fix
+  (`xcode-select --install`), because each hook sets `"onFailure": "block"`. The plugin's own
+  copies are unaffected.
+- **A guard that fails or times out blocks the call.** Each hook sets `"onFailure": "block"`
+  (Claude Code 2.1.295 or later). Without it, Claude Code's documented behaviour is to let the call
+  through.
 - **Managed settings can also loosen, not only tighten.** If a host that embeds Claude Code passes
   its own policy and you install a managed file, the host's policy may be dropped. If you run Code
   inside such a host, check `/status` before and after installing.

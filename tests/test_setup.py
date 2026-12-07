@@ -272,6 +272,97 @@ def test_setup_sh(base):
     check("setup.sh: an unknown option changes nothing", rc == 1 and calls == "", out + calls)
 
 
+def placement(target, fn="place"):
+    """Run one function from managed/install.sh's placement block against a made-up target folder."""
+    script = ('eval "$(sed -n \'/^# BEGIN placement/,/^# END placement/p\' "$1")"; '
+              'declare -F place >/dev/null || { echo "no placement block" >&2; exit 9; }; "$2" "$3"')
+    p = subprocess.run(["bash", "-c", script, "_", os.path.join(ROOT, "managed", "install.sh"), fn, target],
+                       capture_output=True, text=True, timeout=60)
+    return p.returncode, p.stdout.strip()
+
+
+def test_managed_placement(base):
+    """Where the managed install puts its settings: the main file, or a drop-in beside someone else's."""
+    def target(name, main=None, dropin=None):
+        t = os.path.join(base, "placement", name)
+        os.makedirs(t)
+        if main is not None:
+            write(os.path.join(t, "managed-settings.json"), json.dumps(main))
+        if dropin is not None:
+            write(os.path.join(t, "managed-settings.d", "50-claude-safety.json"), json.dumps(dropin))
+        return t
+
+    def ours(t):
+        return {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+            {"type": "command", "command": os.path.join(t, "claude-safety", "managed-guard"),
+             "args": ["command-guard.sh"]}]}]}}
+    other = {"permissions": {"deny": ["Read(./.env)"]}}
+    other_hooks = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+        {"type": "command", "command": "/opt/example/policy-check"}]}]}}
+    main_file = lambda t: os.path.join(t, "managed-settings.json")
+    drop_file = lambda t: os.path.join(t, "managed-settings.d", "50-claude-safety.json")
+
+    t = target("empty")
+    check("placement: nothing there -> the main file", placement(t) == (0, main_file(t)), str(placement(t)))
+    t = target("foreign-main", main=other)
+    check("placement: another policy in the main file -> a drop-in beside it",
+          placement(t) == (0, drop_file(t)), str(placement(t)))
+    t = target("foreign-hooks", main=other_hooks)
+    check("placement: another tool's hooks in the main file -> a drop-in beside it",
+          placement(t) == (0, drop_file(t)), str(placement(t)))
+    t = os.path.join(base, "placement", "ours-main")
+    os.makedirs(t)
+    write(main_file(t), json.dumps(ours(t)))
+    check("placement: this package's main file stays where it is", placement(t) == (0, main_file(t)), str(placement(t)))
+    t = os.path.join(base, "placement", "ours-dropin")
+    os.makedirs(t)
+    write(drop_file(t), json.dumps(ours(t)))
+    check("placement: this package's drop-in stays a drop-in when the main file is gone",
+          placement(t) == (0, drop_file(t)), str(placement(t)))
+    t = os.path.join(base, "placement", "ours-dropin-foreign-main")
+    os.makedirs(t)
+    write(drop_file(t), json.dumps(ours(t)))
+    write(main_file(t), json.dumps(other))
+    check("placement: this package's drop-in beside another policy stays a drop-in",
+          placement(t) == (0, drop_file(t)) and placement(t, "installed_at") == (0, drop_file(t)), str(placement(t)))
+    t = target("name-taken", main=other, dropin=other_hooks)
+    check("placement: the drop-in's name taken by another file -> refused, nothing printed",
+          placement(t) == (1, ""), str(placement(t)))
+    t = target("not-installed", main=other)
+    check("placement: installed_at names nothing when only another policy is there",
+          placement(t, "installed_at") == (0, ""), str(placement(t, "installed_at")))
+    # A file that looks like this package's but points at another launcher is not this package's.
+    t = os.path.join(base, "placement", "lookalike")
+    os.makedirs(t)
+    fake = ours(t)
+    fake["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = "/tmp/elsewhere/managed-guard"
+    write(main_file(t), json.dumps(fake))
+    check("placement: a look-alike main file (another launcher) is someone else's -> drop-in",
+          placement(t) == (0, drop_file(t)), str(placement(t)))
+    t = os.path.join(base, "placement", "extra-key")
+    os.makedirs(t)
+    extra = ours(t)
+    extra["disableAllHooks"] = True
+    write(main_file(t), json.dumps(extra))
+    check("placement: a main file that also sets other keys is not this package's",
+          placement(t) == (0, drop_file(t)), str(placement(t)))
+    rc, _ = placement(main_file(t), "hooks_off")
+    rc2, _ = placement(os.path.join(base, "placement", "foreign-main", "managed-settings.json"), "hooks_off")
+    check("hooks_off: catches disableAllHooks and passes a policy without it", rc == 0 and rc2 == 1, "%s %s" % (rc, rc2))
+
+
+def test_hooks_block_on_failure(base):
+    # A hook without onFailure "block" lets the call through when the guard crashes, cannot start or
+    # times out (Claude Code's default), so every shipped hook must carry it, in both wirings.
+    for rel in ("hooks/hooks.json", "managed/managed-settings.json"):
+        with open(os.path.join(ROOT, rel)) as fh:
+            d = json.load(fh)
+        hooks = [h for ms in d["hooks"].values() for m in ms for h in m["hooks"]]
+        missing = [" ".join([h.get("command", "")] + h.get("args", []))[-40:]
+                   for h in hooks if h.get("onFailure") != "block"]
+        check("%s: every hook blocks when it fails or times out" % rel, bool(hooks) and not missing, str(missing))
+
+
 def main():
     base = tempfile.mkdtemp(prefix="safety-setup-tests-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None)
     try:
@@ -279,6 +370,8 @@ def main():
         test_selftest(base)
         test_first_run(base)
         test_setup_sh(base)
+        test_managed_placement(base)
+        test_hooks_block_on_failure(base)
     finally:
         shutil.rmtree(base, ignore_errors=True)
     fails = results.count(False)

@@ -17,7 +17,9 @@
 # cannot be turned off from inside a session, so the guards still run. See README.md here.
 #
 # What gets installed, root-owned and not writable by you:
-#   /Library/Application Support/ClaudeCode/managed-settings.json  the guard hooks, in exec form
+#   /Library/Application Support/ClaudeCode/managed-settings.json  the guard hooks, in exec form; or, when
+#       that file is already someone else's policy (a company's, another tool's), the same hooks as the
+#       drop-in managed-settings.d/50-claude-safety.json beside it, which Claude Code merges into one policy
 #   /Library/Application Support/ClaudeCode/claude-safety/managed-guard     the launcher (from the template)
 #   /Library/Application Support/ClaudeCode/claude-safety/guards/           a copy of the plugin's guards
 #   /Library/Application Support/ClaudeCode/claude-safety/lib/              a copy of the plugin's lib
@@ -33,6 +35,9 @@ HERE="$(cd "$(dirname "$0")" && pwd -P)"
 PLUGIN="$(cd "$HERE/.." && pwd -P)"
 TARGET="/Library/Application Support/ClaudeCode"
 HOOKS="$TARGET/claude-safety"   # its own folder, never a shared hooks/ another install may own
+MAIN="$TARGET/managed-settings.json"
+DROPDIR="$TARGET/managed-settings.d"
+DROPIN="$DROPDIR/50-claude-safety.json"
 LOGDIR="$HOME/.local/state/claude-safety/managed"
 PYDIR="/Library/Developer/CommandLineTools/usr/bin"
 SUDO=/usr/bin/sudo
@@ -129,28 +134,91 @@ selftest() {
   return "${PIPESTATUS[0]}"
 }
 
-# ours FILE: true if every hook in FILE runs this package's launcher and FILE sets nothing else.
+# BEGIN placement (tests/test_setup.py loads this block on its own, with a made-up target folder)
+# ours FILE HOOKS_DIR: true if FILE exists, every hook in it runs this package's launcher in
+# HOOKS_DIR and it sets nothing else.
 ours() {
+  [ -f "$1" ] || return 1
   /usr/bin/python3 -c 'import json, sys
 d = json.load(open(sys.argv[1]))
 hs = [h for e in d.get("hooks", {}).values() for g in e for h in g.get("hooks", [])]
 sys.exit(0 if set(d) == {"hooks"} and hs and all(h.get("command") == sys.argv[2] + "/managed-guard" for h in hs) else 1)' \
-    "$1" "$HOOKS" 2>/dev/null
+    "$1" "$2" 2>/dev/null
 }
 
+# installed_at TARGET_DIR: the settings file of this package in place there (the main file, else
+# the drop-in), or nothing.
+installed_at() {
+  local h="$1/claude-safety"
+  if ours "$1/managed-settings.json" "$h"; then printf '%s\n' "$1/managed-settings.json"
+  elif ours "$1/managed-settings.d/50-claude-safety.json" "$h"; then printf '%s\n' "$1/managed-settings.d/50-claude-safety.json"
+  fi
+}
+
+# place TARGET_DIR: where an install writes the settings file. One already installed stays where it
+# is. Otherwise the main file, unless a managed-settings.json is already there and is not this
+# package's (a company's policy, another tool's): that file is left as it is, and the guards go
+# beside it as a drop-in, which Claude Code merges into the same policy (hook lists combine).
+# Fails, printing nothing, when the drop-in's name is taken by a file that is not this package's.
+place() {
+  local now; now="$(installed_at "$1")"
+  if [ -n "$now" ]; then printf '%s\n' "$now"; return 0; fi
+  [ ! -e "$1/managed-settings.d/50-claude-safety.json" ] && [ ! -L "$1/managed-settings.d/50-claude-safety.json" ] || return 1
+  if [ -e "$1/managed-settings.json" ] || [ -L "$1/managed-settings.json" ]; then
+    printf '%s\n' "$1/managed-settings.d/50-claude-safety.json"
+  else
+    printf '%s\n' "$1/managed-settings.json"
+  fi
+}
+
+# root_only PATH: true if PATH is owned by root, writable by no one else and carries no ACL.
+root_only() {
+  local line owner mode
+  line="$(stat -f '%Su %Sp' "$1" 2>/dev/null)" || return 1
+  owner="${line%% *}"; mode="${line#* }"
+  [ "$owner" = root ] && [ "${mode:5:1}" != w ] && [ "${mode:8:1}" != w ] && [ "$(ls -led "$1" | wc -l | tr -d ' ')" = 1 ]
+}
+
+# hooks_off FILE: true if FILE sets disableAllHooks, which would switch these managed hooks off too.
+hooks_off() {
+  /usr/bin/python3 -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if isinstance(d, dict) and d.get("disableAllHooks") is True else 1)' "$1" 2>/dev/null
+}
+# END placement
+
 verify() {
-  local bad=0 p line owner mode g tmp
-  [ -f "$TARGET/managed-settings.json" ] || { say "NOT INSTALLED: no $TARGET/managed-settings.json"; return 1; }
-  say "Checking $TARGET"
-  # 1. Root-owned and not group- or world-writable, from /Library down, with no ACLs.
-  for p in /Library "/Library/Application Support" "$TARGET" "$TARGET/managed-settings.json" "$HOOKS" "$HOOKS/managed-guard"; do
+  local bad=0 p line owner mode g tmp settings f
+  local paths=()
+  settings="$(installed_at "$TARGET")"
+  [ -n "$settings" ] || { say "NOT INSTALLED: no settings file of this package ($MAIN or $DROPIN)"; return 1; }
+  say "Checking $TARGET (settings: ${settings#"$TARGET"/})"
+  # 1. Root-owned and not group- or world-writable, from /Library down, with no ACLs. Every file in
+  # managed-settings.d is checked too: any of them can change the policy these guards run under.
+  paths=(/Library "/Library/Application Support" "$TARGET" "$settings" "$HOOKS" "$HOOKS/managed-guard")
+  if [ -e "$DROPDIR" ] || [ -L "$DROPDIR" ]; then
+    paths+=("$DROPDIR")
+    for f in "$DROPDIR"/*.json; do [ -e "$f" ] && paths+=("$f"); done
+  fi
+  for p in "${paths[@]}"; do
     line="$(stat -f '%Su %Sp' "$p" 2>/dev/null)" || { say "  MISSING: $p"; bad=1; continue; }
     owner="${line%% *}"; mode="${line#* }"
     [ "$owner" = root ] || { say "  BAD owner $owner: $p"; bad=1; }
     [ "${mode:5:1}" != w ] && [ "${mode:8:1}" != w ] || { say "  BAD mode $mode: $p"; bad=1; }
     [ "$(ls -led "$p" | wc -l | tr -d ' ')" = 1 ] || { say "  BAD: $p carries an ACL"; bad=1; }
   done
-  [ ! -d "$TARGET/managed-settings.d" ] || say "  NOTE: $TARGET/managed-settings.d exists; its files merge with this policy"
+  # 1b. Installed once, and no managed file switches every hook off.
+  if ours "$MAIN" "$HOOKS" && ours "$DROPIN" "$HOOKS"; then
+    say "  BAD: installed twice ($MAIN and $DROPIN), so every guard runs twice; re-run install.sh"; bad=1
+  fi
+  for f in "$MAIN" "$DROPDIR"/*.json; do
+    [ -f "$f" ] && hooks_off "$f" && { say "  BAD: $f sets disableAllHooks, which switches these guards off"; bad=1; }
+  done
+  if [ "$settings" = "$DROPIN" ] && [ -f "$MAIN" ]; then
+    say "  NOTE: $MAIN is another policy (not this package's); Claude Code merges this drop-in into it"
+  elif [ -d "$DROPDIR" ]; then
+    say "  NOTE: $DROPDIR exists; its files merge with this policy"
+  fi
   # 2. The installed guard copies match the plugin (a guard changed since install = re-run install).
   for g in guard-run.sh $(guards); do
     [ -f "$PLUGIN/guards/$g" ] || continue
@@ -159,7 +227,7 @@ verify() {
   # 3. The launcher and the settings file match this package.
   tmp="$(mktemp -d)"; build "$tmp" "$HOOKS" "$LOGDIR" >/dev/null
   cmp -s "$tmp/hooks/managed-guard" "$HOOKS/managed-guard" || { say "  DRIFT: managed-guard differs from the template"; bad=1; }
-  cmp -s "$HERE/managed-settings.json" "$TARGET/managed-settings.json" || { say "  DRIFT: managed-settings.json differs from this package's"; bad=1; }
+  cmp -s "$HERE/managed-settings.json" "$settings" || { say "  DRIFT: ${settings#"$TARGET"/} differs from this package's managed-settings.json"; bad=1; }
   rm -rf "$tmp"
   # 4. The interpreter the launcher pins, and the chain end to end.
   [ -x "$PYDIR/python3" ] || { say "  BAD: $PYDIR/python3 is missing (xcode-select --install)"; bad=1; }
@@ -169,10 +237,16 @@ verify() {
 }
 
 dry_run() {
-  local tmp rc=0; tmp="$(mktemp -d)"
+  local tmp rc=0 settings; tmp="$(mktemp -d)"
   say "Dry run in $tmp (nothing outside it changes)"
-  say "This would install, root-owned, into $TARGET:"
-  say "  managed-settings.json   the guard hooks, in exec form"
+  if settings="$(place "$TARGET")"; then
+    say "This would install, root-owned, into $TARGET:"
+    say "  ${settings#"$TARGET"/}   the guard hooks, in exec form"
+    [ "$settings" != "$DROPIN" ] || [ ! -f "$MAIN" ] || ours "$MAIN" "$HOOKS" \
+      || say "      (managed-settings.json there is another policy; it is left as it is, and Claude Code merges the two)"
+  else
+    say "  BLOCKED: $DROPIN exists and is not this package's, so there is nowhere to put the settings"; rc=1
+  fi
   say "  claude-safety/managed-guard     the environment-rebuilding launcher"
   say "  claude-safety/guards/           guard-run.sh and: $(guards | tr '\n' ' ')"
   say "  claude-safety/lib/              safety-config.py"
@@ -186,11 +260,13 @@ dry_run() {
 }
 
 install_real() {
-  local stage
+  local stage settings tmpname
   no_session
   [ -x "$PYDIR/python3" ] || die "$PYDIR/python3 is missing; install the Command Line Tools first (xcode-select --install)"
-  if [ -f "$TARGET/managed-settings.json" ] && ! ours "$TARGET/managed-settings.json"; then
-    die "$TARGET/managed-settings.json exists and is not this package's. Merge by hand; nothing changed."
+  settings="$(place "$TARGET")" || die "$DROPIN exists and is not this package's. Nothing changed."
+  if [ "$settings" = "$DROPIN" ] && { [ -e "$DROPDIR" ] || [ -L "$DROPDIR" ]; }; then
+    [ -d "$DROPDIR" ] && [ ! -L "$DROPDIR" ] || die "$DROPDIR exists and is not a folder. Nothing changed."
+    root_only "$DROPDIR" || die "$DROPDIR must be owned by root and writable only by root (any file in it changes the policy). Nothing changed."
   fi
   if [ -e "$HOOKS" ] && [ ! -f "$HOOKS/$MARKER" ]; then
     die "$HOOKS exists but was not installed by this package (no $MARKER). Nothing changed."
@@ -218,23 +294,35 @@ install_real() {
     die "the installed hooks failed the smoke test, so the settings file was not installed and nothing is active."
   fi
   "$SUDO" /bin/rm -rf "$HOOKS.old"
-  "$SUDO" /usr/bin/install -o root -g wheel -m 644 "$stage/managed-settings.json" "$TARGET/.managed-settings.json.new"
-  "$SUDO" /bin/mv -f "$TARGET/.managed-settings.json.new" "$TARGET/managed-settings.json"
+  if [ "$settings" = "$DROPIN" ] && [ ! -d "$DROPDIR" ]; then
+    "$SUDO" /bin/mkdir "$DROPDIR"
+    "$SUDO" /usr/sbin/chown root:wheel "$DROPDIR"; "$SUDO" /bin/chmod 755 "$DROPDIR"
+  fi
+  # A hidden name with no .json ending: Claude Code reads neither, so a half-written file is never policy.
+  tmpname="$(dirname "$settings")/.$(basename "$settings").new"
+  "$SUDO" /usr/bin/install -o root -g wheel -m 644 "$stage/managed-settings.json" "$tmpname"
+  "$SUDO" /bin/mv -f "$tmpname" "$settings"
+  # A second copy of this package's settings (left by hand) would run every guard twice.
+  [ "$settings" = "$DROPIN" ] || ! ours "$DROPIN" "$HOOKS" || "$SUDO" /bin/rm -f "$DROPIN"
   rm -rf "$stage"
+  say "Settings: $settings"
+  [ "$settings" != "$DROPIN" ] || [ ! -f "$MAIN" ] \
+    || say "  ($MAIN is another policy and was left as it is; Claude Code merges the two.)"
   say ""; verify && say "Next: ./canary.sh, the acceptance test (a few short headless runs)."
 }
 
 uninstall() {
+  local f files=()
   no_session
-  [ -e "$TARGET/managed-settings.json" ] || [ -e "$HOOKS" ] || { say "Nothing installed."; return 0; }
-  if [ -f "$TARGET/managed-settings.json" ] && ! ours "$TARGET/managed-settings.json"; then
-    die "$TARGET/managed-settings.json is not this package's; not touching it"
-  fi
+  # Only this package's own settings files are removed; another policy's file is never touched.
+  for f in "$MAIN" "$DROPIN"; do ours "$f" "$HOOKS" && files+=("$f"); done
+  [ "${#files[@]}" -gt 0 ] || [ -e "$HOOKS" ] || { say "Nothing installed."; return 0; }
   if [ -e "$HOOKS" ] && [ ! -f "$HOOKS/$MARKER" ]; then
     die "$HOOKS was not installed by this package (no $MARKER); not touching it"
   fi
-  ask "Remove $TARGET/managed-settings.json and $HOOKS?" || die "stopped; nothing changed"
-  [ ! -f "$TARGET/managed-settings.json" ] || "$SUDO" /bin/rm -f "$TARGET/managed-settings.json"
+  ask "Remove ${files[*]:+${files[*]} and }$HOOKS?" || die "stopped; nothing changed"
+  # Settings first, so no policy ever points at a launcher that is gone.
+  for f in "${files[@]}"; do "$SUDO" /bin/rm -f "$f"; done
   "$SUDO" /bin/rm -rf "$HOOKS"
   say "Removed. The plugin's own hooks are unchanged and still run. Logs stay in $LOGDIR."
 }

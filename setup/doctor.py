@@ -32,7 +32,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 # Tool names a matcher is tried against, to tell whether two wirings meet on the same call.
-PROBE_TOOLS = ["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit", "Read", "WebFetch",
+PROBE_TOOLS = ["Bash", "Monitor", "Write", "Edit", "MultiEdit", "NotebookEdit", "Read", "WebFetch",
                "WebSearch", "mcp__server__tool"]
 DEFAULT_TIMEOUT = 600  # Claude Code's default for a command hook, in seconds
 

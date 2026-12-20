@@ -7,6 +7,7 @@ A Claude Code marketplace holding one plugin, `safety`, at the repo root: guard 
 - `python3 tests/test_guard_run_plain.py`, `python3 tests/test_precheck_sound.py` and `python3 -I -S tests/test_unmask.py`: the wrapper's plain-spelling second pass, its shortcut (it must never skip a command `lib/unmask.py` rewrites: add a new word the library looks through to the shortcut in `guards/guard-run.sh`) and the library itself.
 - `python3 tests/test_perl_wrapper.py`: the perl timeout idiom reader is the same text in every Bash guard and in `lib/unmask.py`, its grammar, and Monitor payloads.
 - `python3 tests/test_setup.py`: the doctor, the install self-test, the first-run replay and `setup.sh`.
+- `python3 tests/test_docs.py`: every link in the Markdown pages resolves, the README's test case count is the real one, and every guard is named in the README and `docs/guards.md` and wired in `hooks/hooks.json`. It plants a break for each check in a copy and fails unless each is caught.
 - `python3 test-kit/probe.py --guard guards/command-guard.sh --guard guards/config-guard.sh --guard guards/egress-guard.sh --guard guards/git-guard.sh --guard guards/listen-bind-guard.sh --guard guards/icloud-walk-guard.sh --guard guards/credential-guard.sh`: must end on `0 HOLES | 0 OVER-BLOCKS`.
 - `claude plugin validate .`
 
@@ -15,4 +16,5 @@ A Claude Code marketplace holding one plugin, `safety`, at the repo root: guard 
 - **Test cases are synthetic.** Never add cases taken from real transcripts.
 - **Guards:** follow [CONTRACT.md](../CONTRACT.md) (exit 2 + a `DO THIS INSTEAD:` line to block, fail open on uncertainty, stdlib Python via `python3 -I -S`, bash 3.2). Every protection gets an allow case and a block case, including disguised forms.
 - **Licences:** new files are MIT. `guards/command-guard.sh` is AGPL-3.0-or-later (derived from Tura); keep its header.
+- **README:** the first screen says what the guards stop and how to install them; keep it short. Detail goes in `docs/guards.md` (every guard in full), `docs/limits.md` (what is not judged) and `docs/layers.md` (how to set it up). A new limit goes in `docs/limits.md`; a new guard goes in the README table and `docs/guards.md`.
 - **Walkthrough:** `docs/how-it-works.html` is one self-contained file with no build step and no outside requests. `docs/how-it-works.pdf` is printed from it (Chrome, A4, background graphics on, no headers or footers); update both together, and re-check any figure or message you change against the real guards.

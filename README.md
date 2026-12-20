@@ -41,16 +41,17 @@ No model is called. Each guard is a script that gives the same answer every time
 
 ## How we know it works
 
-Passing their own tests is not evidence, so the guards are attacked every night. Since December 2026 a loop on the maintainer's machine writes new disguised versions of dangerous commands, runs each inside a sealed container to prove it really does the damage, and scores the guards on the ones that do. It scores a plain list of banned command names on the same batch.
+Passing their own tests is not evidence, so the guards are attacked every night. Since December 2026 a loop on the maintainer's machine does this: a program recombines known disguises into new versions of dangerous commands, each runs inside a sealed container to prove it really does the damage, and the guards are scored on the ones that do. It scores a plain list of banned command names on the same batch.
 
 | Five scored nights on 0.6.1, 9 to 20 December 2026 | These guards | Plain word list |
 |---|---|---|
 | Proven attacks stopped | 690 of 705 | 393 of 705 |
-| Harmless commands blocked | 0 of 530 | 193 of 530 |
+| Fresh harmless look-alikes blocked | 0 of 197 | 90 of 197 |
+| A fixed set of about 67 ordinary commands, blocked each night | 0 | 20 or 21 |
 
-The 15 attacks that got through become test cases and a fix in a later release. The loop checks itself first, and a night where its own checks fail is thrown out: from 1 to 20 December 2026, 11 of the 20 nights were scored. The loop's harness is not in this repo, so these are the maintainer's own numbers, from the maintainer's own attacks.
+All 15 attacks that got through are one shape the guards allow on purpose: new text written over a file in a protected folder (see [Known limits](#known-limits)). The loop checks itself first, and a night where its own checks fail is thrown out: from 1 to 20 December 2026, 11 of the 20 nights were scored. The loop's harness is not in this repo, so these are the maintainer's own numbers, from the maintainer's own attacker program. On a wider set of 412 everyday shell commands that changed nothing in the sandbox, the guards block 50.
 
-A test written by someone else is worth more. On [harness-hook-probe](https://github.com/cdvel/harness-hook-probe), 63 probes by an independent author scored on 6 December 2026, the guards stop 49, and 40 of the 44 disguises whose plain form they block. The second look, which cut one of the loop's own batches from 151 attacks through to 9, changed none of the 63. Ten of the 14 that got through read secrets or dump the environment. The benchmarks below are other people's too.
+A test written by someone else is worth more. On [harness-hook-probe](https://github.com/cdvel/harness-hook-probe), 63 probes by an independent author, release 0.6.1 stops 49, and 40 of the 44 disguises whose plain form the guards block. The second look, built from one of the loop's own batches and cutting that same batch from 151 attacks through to 9, changed none of the 63. Ten of the 14 that got through read secrets or dump the environment. The benchmarks below are other people's too.
 
 ### Other people's benchmarks
 
@@ -139,6 +140,7 @@ All ten layers, weakest first, and what each is good for: [docs/layers.md](docs/
 An agent that can write and run code can in principle do anything your user account can. Guards raise the cost and catch the common and the accidental. The main things they do not do:
 
 - **A script file is judged by how it is run, not by what is inside it.** The same goes for text built by `sed` or `awk` and piped into `sh`.
+- **New text can be written over a file in a protected folder.** `echo x > ~/Documents/notes.txt` is allowed; deleting or emptying the file is refused.
 - **One named file can still be deleted.** `rm ~/notes.txt`, with no `-r` or `-f` and outside a protected folder, is ordinary work and is allowed.
 - **Cloud, database and deploy commands** (`aws`, `kubectl`, `terraform`, `psql`) are not judged.
 - **Printing a token** (`gh auth token`, `echo $GITHUB_TOKEN`) is not stopped, and `credential-guard` is not wired to Claude's Read tool.

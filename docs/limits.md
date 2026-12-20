@@ -33,6 +33,10 @@ Variables, quoting, wrappers, `sh -c` and command substitution are followed by t
 
 `rm -rf ~/.cache/pip` or a scratch folder in your home is blocked, because the guard judges where a delete lands, not whether you will miss it. Add the folder to `delete_allowed_roots` in your settings if agents should clear it.
 
+## Writing over a file in a protected folder
+
+`echo text > ~/Documents/notes.txt` is allowed: writing new content into a protected folder is not judged. Deleting the file (`rm ~/Documents/notes.txt`) or leaving it empty (`> ~/Documents/notes.txt`) is refused. Every miss the nightly attack loop found on 0.6.1 is this shape.
+
 ## Deleting one named file
 
 `rm ~/notes.txt` is allowed: one named file, with no `-r` or `-f`, outside the protected folders. Recursive, forced and batch deletes outside the session folder are refused, and so is any delete inside a protected folder (`rm ~/Documents/a.txt`).

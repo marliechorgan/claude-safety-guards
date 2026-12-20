@@ -4131,8 +4131,10 @@ def main(argv):
 
             def _cap(signum, frame):
                 os._exit(3)         # the 1.0 s cap: gave up, so the wrapper refuses (CONTRACT.md)
-            signal.signal(signal.SIGALRM, _cap)
-            signal.setitimer(signal.ITIMER_REAL, 1.0)
+            # Processor time, not the clock: on a busy machine the wait for a turn is not the command's doing. A library
+            # that hangs without working is stopped by the wrapper, which holds the clock.
+            signal.signal(signal.SIGPROF, _cap)
+            signal.setitimer(signal.ITIMER_PROF, 1.0)
         except Exception:
             pass
         with open(argv[2], "rb") as fh:
@@ -4157,7 +4159,7 @@ def main(argv):
         line = json.dumps(payload) + "\n"
         try:
             import signal
-            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.setitimer(signal.ITIMER_PROF, 0)
         except Exception:
             pass
         sys.stdout.write(line)

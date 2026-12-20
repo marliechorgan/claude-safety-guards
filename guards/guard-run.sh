@@ -1,7 +1,10 @@
 #!/bin/bash
 # guard-run.sh: run one guard and record what it decided.
 #
-#   settings.json hook command:  bash <plugin>/guards/guard-run.sh <plugin>/guards/<guard>.sh
+#   settings.json hook command:  bash <plugin>/guards/guard-run.sh <plugin>/guards/<guard>.sh [--hook-timeout N]
+#
+# N is the hook's own "timeout" in the same file, in seconds, so the wrapper knows how long it has and
+# decides before Claude Code stops waiting. Without it the wrapper assumes 10.
 #
 # A guard reports a block by exit 2 and a reason on stderr. Claude reads that reason and
 # nothing keeps it, so without this wrapper nobody can answer "has this guard blocked
@@ -25,12 +28,22 @@
 # the plain command. It can add a block; it never removes one. The first run's result stands
 # unless the second run blocks or asks. Nothing switches it off or points it elsewhere: the
 # library is found only from this file's own location. A command with no such shape never
-# starts the library, so an ordinary command pays for one pattern test and no process.
+# starts the library, so an ordinary command pays for one pattern test and no process. When there
+# is such a shape the library runs beside the guard's first run, so the two waits are not added up.
 
 SECONDS=0                                  # count from here, whatever SECONDS the environment holds
 unset GR_ERRN GR_PREFIX GR_VIA GR_JUDGED GR_AS   # _record's per-call settings come from this file only
 GUARD="${1:-}"
 [ $# -gt 0 ] && shift
+# LIMIT: the second after which nothing more is started or waited for. It comes from the hook command only,
+# never from the environment: a limit past the hook's timeout would let Claude Code stop waiting first.
+HOOK_SECONDS=10
+if [ "${1:-}" = "--hook-timeout" ]; then
+  case "${2:-}" in ""|0*|*[!0-9]*|????*) ;; *) HOOK_SECONDS="$2" ;; esac
+  shift
+  [ $# -gt 0 ] && shift
+fi
+if [ "$HOOK_SECONDS" -ge 20 ]; then LIMIT=$((HOOK_SECONDS - 5)); else LIMIT=$((HOOK_SECONDS - 1)); fi
 
 case "$GUARD" in "~/"*) GUARD="$HOME/${GUARD#\~/}" ;; esac
 # The wrapper leaves the caller's directory below, so pin a relative guard path first.
@@ -45,7 +58,8 @@ LOGDIR="${CLAUDE_SAFETY_LOG_DIR:-${CLAUDE_PLUGIN_DATA:-$HOME/.local/state/claude
 # mktemp with an explicit template behaves the same on macOS and Linux.
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/guard-run.XXXXXX" 2>/dev/null)" \
   || WORK="$(mktemp -d "/tmp/guard-run.XXXXXX" 2>/dev/null)" || WORK=""
-[ -n "$WORK" ] && trap 'rm -rf "$WORK"' EXIT
+LIB=""                                     # the library's process while it may still be running
+[ -n "$WORK" ] && trap '[ -n "$LIB" ] && { kill -9 "$LIB"; wait "$LIB"; } 2>/dev/null; rm -rf "$WORK"' EXIT
 
 # Write the log rows for a non-allow verdict. Given the hint "allow", first decide
 # whether the exit-0 guard in fact denied through JSON on stdout.
@@ -288,7 +302,7 @@ _run_limited() {
   rm -f "$WORK/fired"
   "$@" < "$inf" > "$outf" 2> "$errf" &
   pid=$!
-  ( sleep "$secs"; : > "$WORK/fired"; kill -9 "$pid" ) < /dev/null > /dev/null 2>&1 &
+  _watchdog "$secs" "$pid"
   wd=$!
   wait "$pid" 2>/dev/null
   LIM_RC=$?
@@ -296,6 +310,46 @@ _run_limited() {
   { wait "$wd"; } 2>/dev/null
   LIM_KILLED=0
   [ -e "$WORK/fired" ] && LIM_KILLED=1
+  return 0
+}
+
+# _watchdog <seconds> <pid>: in the background, after that long, note it in $WORK/fired and kill the pid. Its own
+# sleep goes when it is stopped with a plain kill, so no timer outlives the wrapper.
+_watchdog() {
+  ( sp=""
+    trap '[ -n "$sp" ] && kill "$sp"; exit 0' TERM
+    sleep "$1" &
+    sp=$!
+    wait "$sp"
+    : > "$WORK/fired"
+    kill -9 "$2" ) < /dev/null > /dev/null 2>&1 &
+}
+
+# _start_library: ask the library for the plain spelling, in the background. Sets LIB.
+_start_library() {
+  python3 -I -S "$UNMASK" --payload "$WORK/in" < /dev/null > "$WORK/in2" 2> "$WORK/err2" &
+  LIB=$!
+}
+
+# _finish_library <seconds>: wait at most that long for the library, then stop it. Sets LIM_RC to its exit
+# code and LIM_KILLED to 1 when this stopped it. One that had already finished is never called late: its
+# answer is whole. The watchdog is started only for one still running.
+_finish_library() {
+  local wd="" pid="$LIB"
+  rm -f "$WORK/fired"
+  if kill -0 "$pid" 2>/dev/null; then
+    _watchdog "$1" "$pid"
+    wd=$!
+  fi
+  { wait "$pid"; } 2>/dev/null
+  LIM_RC=$?
+  LIB=""
+  if [ -n "$wd" ]; then
+    kill "$wd" 2>/dev/null
+    { wait "$wd"; } 2>/dev/null
+  fi
+  LIM_KILLED=0
+  [ "$LIM_RC" -gt 128 ] && [ -e "$WORK/fired" ] && LIM_KILLED=1
   return 0
 }
 
@@ -324,18 +378,19 @@ _refuse_in_time() {
   HINT=block
 }
 
-# _second_pass: the first run allowed a Bash command that may be disguised. Ask the library for the
-# plain spelling and let the same guard judge it. Sets, when the plain pass decided, RC and the
-# saved out/err to the second run's (or a refusal), VIA=plain, HINT (what _record is told) and
-# JUDGE=1 when the refusal should open with the "Judged as" line. Otherwise leaves the first
-# result alone. The whole wrapper stays under 9 s: SECONDS counts whole seconds, so the time spent
-# is taken as SECONDS+1 (never less than the truth), the library gets what is left less 1 s (at
-# most 2 s) and the guard gets what is left less 2 s (at most its own 5 s), so the guard has
-# finished by 8 s at the latest. With no time for the library, or none left for the guard once a
-# plain form exists, the command is refused: a slow first run must not be a way past the second.
+# _second_pass: the first run allowed a Bash command that may be disguised. Take the plain spelling from
+# the library, which was started beside the first run, and let the same guard judge it. Sets, when the
+# plain pass decided, RC and the saved out/err to the second run's (or a refusal), VIA=plain, HINT (what
+# _record is told) and JUDGE=1 when the refusal should open with the "Judged as" line. Otherwise leaves
+# the first result alone. It is done by LIMIT: SECONDS counts whole seconds, so the time spent is taken
+# as SECONDS+1 (never less than the truth), the library may run until 1 s before LIMIT (its own cap is 1 s
+# of processor time, so a busy machine does not count against the command and a costly one still stops
+# early) and so may the guard, which is told to judge for 1 s less than that (at most its own 5 s). With a
+# library not finished by then, or no time left for the guard once a plain form exists, the command is
+# refused: a slow check must not be a way past it.
 _second_pass() {
   local e wu budget bv old oi d
-  if ! _unmask_intact "$UNMASK"; then
+  if [ -z "$LIB" ]; then                        # it was not intact, so it was never started
     : > "$WORK/out"
     echo "BLOCKED by guard-run [library-incomplete]: the safety plugin's library '${UNMASK##*/}' is empty or" \
          "cut off, so this command cannot be checked for disguises and is refused rather than waved through." > "$WORK/err"
@@ -347,15 +402,16 @@ _second_pass() {
     return 0
   fi
   e=$((SECONDS + 1))
-  wu=$((8 - e))
-  [ "$wu" -gt 2 ] && wu=2
-  if [ "$wu" -lt 1 ]; then
-    _refuse_in_time "judging it as written used up the time available to check how it would run"
+  wu=$((LIMIT - 1 - e))
+  [ "$wu" -lt 0 ] && wu=0
+  _finish_library "$wu"
+  if [ "$LIM_KILLED" = 1 ]; then
+    _refuse_in_time "working out what it would run did not finish in the time available"
     return 0
   fi
-  _run_limited "$wu" /dev/null "$WORK/in2" "$WORK/err2" python3 -I -S "$UNMASK" --payload "$WORK/in"
-  if [ "$LIM_KILLED" = 1 ]; then
-    _refuse_in_time "working out what it would run took longer than $wu seconds"
+  if [ "$LIM_RC" -gt 128 ]; then
+    # Ended by a signal this did not send (the system short of memory, a stray kill): it never answered.
+    _refuse_in_time "working out what it would run was stopped before it finished"
     return 0
   fi
   if [ "$LIM_RC" = 3 ]; then
@@ -371,11 +427,12 @@ _second_pass() {
   fi
   [ -s "$WORK/in2" ] && _plain_ok "$WORK/in" "$WORK/in2" || return 0
   e=$((SECONDS + 1))
-  budget=$((9 - e - 2))
+  budget=$((LIMIT - 2 - e))
   if [ "$budget" -lt 1 ]; then
     _refuse_in_time "judging what it would run needs more time than is left"
     return 0
   fi
+  wu=$((budget + 1))
   [ "$budget" -gt 5 ] && budget=5
   # The guards read this and can only lower their own 5 s; keep a lower value already set.
   bv="$budget"
@@ -386,9 +443,9 @@ _second_pass() {
   fi
   # The second run writes no rows of its own (a guard's override row is written once, by the first run).
   mkdir -p "$WORK/nolog" 2>/dev/null
-  CLAUDE_SAFETY_LOG_DIR="$WORK/nolog" CLAUDE_PLUGIN_DATA="$WORK/nolog" CLAUDE_SAFETY_BUDGET_SECONDS="$bv" _run_limited $((budget + 1)) "$WORK/in2" "$WORK/out2" "$WORK/err2" "$GUARD" "$@"
+  CLAUDE_SAFETY_LOG_DIR="$WORK/nolog" CLAUDE_PLUGIN_DATA="$WORK/nolog" CLAUDE_SAFETY_BUDGET_SECONDS="$bv" _run_limited "$wu" "$WORK/in2" "$WORK/out2" "$WORK/err2" "$GUARD" "$@"
   if [ "$LIM_KILLED" = 1 ]; then
-    _refuse_in_time "judging what it would run took longer than $budget seconds"
+    _refuse_in_time "judging what it would run did not finish in the time available"
     return 0
   fi
   case "$LIM_RC" in
@@ -473,7 +530,19 @@ if [ ! -s "$WORK/in" ]; then
   _record absent 2
   exit 2
 fi
-"$GUARD" "$@" < "$WORK/in" > "$WORK/out" 2> "$WORK/err"
+# A command that may be disguised has the library started now, beside the first run. Its answer is read
+# only if that run allows; otherwise it is stopped on the way out.
+MAY_HIDE=0
+if [ -f "$UNMASK" ]; then
+  PAYLOAD_TEXT=""
+  IFS= read -r -d '' PAYLOAD_TEXT < "$WORK/in"
+  if _may_hide "$PAYLOAD_TEXT"; then
+    MAY_HIDE=1
+    _unmask_intact "$UNMASK" && _start_library
+  fi
+fi
+# The braces keep bash's own notice of a background job that died (the library, killed from outside) off stderr.
+{ "$GUARD" "$@" < "$WORK/in" > "$WORK/out" 2> "$WORK/err"; } 2>/dev/null
 RC=$?
 
 # A plain allow of a Bash command that may be disguised gets the second pass before anything is
@@ -482,18 +551,14 @@ VIA=""
 JUDGE=""
 HINT=""
 AS=""
-if [ "$RC" = 0 ] && [ -f "$UNMASK" ]; then
+if [ "$RC" = 0 ] && [ "$MAY_HIDE" = 1 ]; then
   FIRST_ALLOWS=1
   if [ -s "$WORK/out" ]; then
     case "$(cat "$WORK/out")" in
       *'"permissionDecision"'*|*'"decision"'*) [ "$(_decision "$WORK/out")" = none ] || FIRST_ALLOWS=0 ;;
     esac
   fi
-  PAYLOAD_TEXT=""
-  [ "$FIRST_ALLOWS" = 1 ] && IFS= read -r -d '' PAYLOAD_TEXT < "$WORK/in"
-  if [ "$FIRST_ALLOWS" = 1 ] && _may_hide "$PAYLOAD_TEXT"; then
-    _second_pass "$@"
-  fi
+  [ "$FIRST_ALLOWS" = 1 ] && _second_pass "$@"
 fi
 
 if [ -n "$VIA" ]; then

@@ -11,6 +11,7 @@ Exit 0 when every case matches.
 """
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -90,6 +91,18 @@ def test_doctor(base):
           rc == 1 and "TWICE  command-guard.sh runs 2 times on PreToolUse Bash" in out
           and "timeout 5s" in out and "on failure: block" in out, out)
     check("doctor: only the doubled guard is flagged", out.count("TWICE") == 1, out)
+
+    # Planted fault: a hand copy of a shipped hook whose timeout was lowered, but not the number it tells the wrapper.
+    home, managed, project = tree(base, "limit", plugin_root=None)
+    copy_plugin(os.path.join(home, "tools"))
+    cmd = "bash ~/tools/guards/guard-run.sh ~/tools/guards/git-guard.sh --hook-timeout 30"
+    write(os.path.join(home, ".claude", "settings.json"), user_hook(cmd, timeout=10, onFailure="block"))
+    rc, out = doctor(home, managed, project)
+    check("doctor: a wrapper told more time than its hook has is flagged",
+          rc == 1 and "TIMEOUT  git-guard.sh" in out and "waits 10s but tells the wrapper 30s" in out, out)
+    write(os.path.join(home, ".claude", "settings.json"), user_hook(cmd, timeout=30, onFailure="block"))
+    rc, out = doctor(home, managed, project)
+    check("doctor: a wrapper told its hook's own time is clean", rc == 0 and "TIMEOUT" not in out, out)
 
     # Twice inside one file, under a different matcher spelling that still meets on Bash.
     home, managed, project = tree(base, "twice-regex", plugin_root=None)
@@ -363,6 +376,34 @@ def test_hooks_block_on_failure(base):
         check("%s: every hook blocks when it fails or times out" % rel, bool(hooks) and not missing, str(missing))
 
 
+def hook_limit_faults(path):
+    # The wrapper is told its hook's own timeout (--hook-timeout N). A number above the real one would let Claude Code
+    # stop waiting before the wrapper has decided; a Bash hook without it falls back to 10 s and refuses on a busy machine.
+    with open(path) as fh:
+        d = json.load(fh)
+    bad = []
+    for event, groups in d["hooks"].items():
+        for group in groups:
+            for h in group["hooks"]:
+                toks = h["args"] if "args" in h else shlex.split(h["command"])
+                told = toks[toks.index("--hook-timeout") + 1] if "--hook-timeout" in toks else None
+                if told != (str(h["timeout"]) if "Bash" in group["matcher"] else None):
+                    bad.append("%s %s: timeout %s, told %s" % (event, toks[0][-40:], h["timeout"], told))
+    return bad
+
+
+def test_hooks_tell_the_wrapper_their_timeout(base):
+    for rel in ("hooks/hooks.json", "managed/managed-settings.json"):
+        path = os.path.join(ROOT, rel)
+        faults = hook_limit_faults(path)
+        check("%s: every Bash hook tells the wrapper its real timeout" % rel, not faults, str(faults))
+        with open(path) as fh:
+            text = fh.read()
+        broken = os.path.join(base, "broken-limit.json")
+        write(broken, text.replace('"timeout": 30', '"timeout": 10', 1))
+        check("%s: a hook whose timeout was lowered alone is caught" % rel, len(hook_limit_faults(broken)) == 1)
+
+
 def main():
     base = tempfile.mkdtemp(prefix="safety-setup-tests-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None)
     try:
@@ -372,6 +413,7 @@ def main():
         test_setup_sh(base)
         test_managed_placement(base)
         test_hooks_block_on_failure(base)
+        test_hooks_tell_the_wrapper_their_timeout(base)
     finally:
         shutil.rmtree(base, ignore_errors=True)
     fails = results.count(False)

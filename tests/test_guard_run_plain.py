@@ -135,9 +135,9 @@ class PlainPassTest(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(text)
 
-    def run_wrapper(self, payload, guard=None, env=None):
+    def run_wrapper(self, payload, guard=None, env=None, args=()):
         started = time.monotonic()
-        p = subprocess.run([BASH, self.wrapper, guard or self.stub], input=payload, capture_output=True,
+        p = subprocess.run([BASH, self.wrapper, guard or self.stub] + list(args), input=payload, capture_output=True,
                            text=True, env=dict(self.env, **(env or {})), cwd=self.base, timeout=40)
         p.wall = time.monotonic() - started
         return p
@@ -280,7 +280,7 @@ class PlainPassTest(unittest.TestCase):
     def test_long_command_is_not_scanned_in_bash(self):
         # Bash is slow on long text (120,000 escaped quotes took over 40 s to replace in a 250 KB
         # command), and a hook that runs past its limit lets the command run. A long command goes
-        # straight to the library, which has its own 1 s limit, and the wrapper stays quick.
+        # straight to the library, which has its own limit (1 s of processor time), and the wrapper stays quick.
         for unit in ('"a" ', "abc ", "a=1 ", "'a' "):
             for f in glob.glob(os.path.join(self.base, "*.log")):
                 os.remove(f)
@@ -305,8 +305,23 @@ class PlainPassTest(unittest.TestCase):
                 p = self.run_wrapper(bash_payload(cmd))
                 self.assertEqual(p.returncode, rc, p.stderr)
                 self.assertEqual(self.guard_runs(), 1, "the guard must run once")
-                self.assertFalse(self.consulted())
                 self.assertNotIn(PREFIX, p.stderr)
+
+    def test_first_run_that_decides_does_not_wait_for_the_library(self):
+        # The library runs beside the first run. Once that run has blocked, its answer is not needed: the wrapper
+        # stops it, says nothing about it and leaves no process and no temp folder behind.
+        pidfile = os.path.join(self.base, "library.pid")
+        self.set_library("import os, time\nopen(%r, 'w').write(str(os.getpid()))\ntime.sleep(60)\n" % pidfile)
+        p = self.run_wrapper(bash_payload("rm -rf ~/x && {echo,hi}"), env={"STUB_SLEEP_FIRST": "2"})
+        self.assertEqual(p.returncode, 2)
+        self.assertEqual(p.stderr, "BLOCKED by stub-guard [DELETE]: a delete under the home folder was refused (run 1).\n"
+                                   "DO THIS INSTEAD: leave it in place.\n")
+        self.assertEqual(os.listdir(self.tmp), [], "the private temp folder is gone")
+        self.assertEqual(len(self.ledger()), 1)
+        if os.path.exists(pidfile):                     # a very slow machine may stop it before it writes this
+            with open(pidfile) as fh:
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(fh.read()), 0)
 
     def test_no_second_run_for_other_tools(self):
         payloads = [
@@ -418,7 +433,6 @@ class PlainPassTest(unittest.TestCase):
         self.assertTrue(p.stderr.startswith("BLOCKED by stub-guard [DELETE]"), p.stderr)
         self.assertNotIn("TOO_COMPLEX", p.stderr)
         self.assertEqual(self.guard_runs(), 1)
-        self.assertFalse(self.consulted(), "the library is not asked after a block")
         self.assertNotIn("via", self.ledger()[-1])
 
     # --- a library that is there but broken is refused, one that is missing is not -----
@@ -561,17 +575,39 @@ class PlainPassTest(unittest.TestCase):
         self.assertLess(q.wall, 9.0)
 
     def test_time_second_run_gets_only_what_is_left(self):
-        # The real guard, slowed by its own test seam to 3.5 s a run. The first run allows in about
-        # 3.5 s; the second is given what remains of 9 s, less than it needs, so the guard itself
-        # stops it and refuses as TOO_COMPLEX. Total wall time stays under 9 s.
+        # The first run takes at least 3 s, so by the wrapper's count at least 4 of its 9 are gone, and the second
+        # run may be given 3 at most, whatever this machine's speed. A slower machine leaves it less, or nothing:
+        # then the wrapper refuses and the guard does not run again. What is never right is more than is left.
+        given = os.path.join(self.base, "budget")
+        with open(self.stub, encoding="utf-8") as fh:
+            text = fh.read()
+        with open(self.stub, "w", encoding="utf-8") as fh:
+            fh.write(text.replace('IN="$(cat)"\n', 'IN="$(cat)"\necho "$N ${CLAUDE_SAFETY_BUDGET_SECONDS:-none}" >> "%s"\n' % given, 1))
+        p = self.run_wrapper(bash_payload("{echo,hi}"), env={"STUB_SLEEP_FIRST": "3"})
+        rows = [line.split() for line in lines(given)]
+        self.assertEqual(rows[0], ["1", "none"], "the first run keeps the guard's own budget")
+        if len(rows) == 1:
+            self.assertEqual(p.returncode, 2, "no time for the second run is a refusal")
+        else:
+            self.assertLessEqual(int(rows[1][1]), 3)
+            self.assertGreaterEqual(int(rows[1][1]), 1)
+        if p.returncode != 0:
+            self.assertIn("[TOO_COMPLEX]", p.stderr)
+
+    def test_time_second_run_past_its_budget_is_refused(self):
+        # The real guard, told to wait a minute before it judges, under a budget of half a second: it stops itself on
+        # the first run. Under the wrapper's second look the same guard must refuse too, so the delay is added only
+        # for the plain spelling, by a guard that stands in front of it.
         guard = os.path.join(self.root, "guards", "command-guard.sh")
-        env = {"CLAUDE_SAFETY_TEST_DELAY_SECONDS": "3.5"}
-        p = self.run_wrapper(bash_payload("{echo,hi}"), guard=guard, env=env)
+        front = os.path.join(self.root, "guards", "front-guard.sh")
+        with open(front, "w") as fh:
+            fh.write('#!/bin/bash\necho run >> "$STUB_LOG"\n[ "$(wc -l < "$STUB_LOG")" -gt 1 ] && export '
+                     'CLAUDE_SAFETY_TEST_DELAY_SECONDS=60 CLAUDE_SAFETY_BUDGET_SECONDS=0.5\n"%s"\nexit\n' % guard)
+        os.chmod(front, 0o755)
+        p = self.run_wrapper(bash_payload("{echo,hi}"), guard=front)
         self.assertEqual(p.returncode, 2, p.stderr)
         self.assertIn("[TOO_COMPLEX]", p.stderr)
-        self.assertTrue(p.stderr.startswith(PREFIX + "echo hi"), p.stderr)
-        self.assertLess(p.wall, 9.0)
-        self.assertGreater(p.wall, 3.5)
+        self.assertIn("DO THIS INSTEAD:", p.stderr)
 
     def test_time_library_that_hangs_is_refused(self):
         self.set_library("import time\ntime.sleep(60)\n")
@@ -580,6 +616,85 @@ class PlainPassTest(unittest.TestCase):
         self.assertIn("[TOO_COMPLEX]", p.stderr)
         self.assertLess(p.wall, 9.0)
         self.assertEqual(self.guard_runs(), 1)
+
+    def test_time_slow_library_is_waited_for(self):
+        # A library that waits 3 s for its turn, as on a busy machine, is not the command's doing: its answer is used.
+        with open(os.path.join(ROOT, "lib", "unmask.py"), encoding="utf-8") as fh:
+            real = fh.read()
+        mark = 'if __name__ == "__main__":\n'
+        self.assertEqual(real.count(mark), 1)
+        self.set_library(real.replace(mark, mark + "    import time\n    time.sleep(3)\n"))
+        p = self.run_wrapper(bash_payload("{rm,-rf,~/x}"))
+        self.assertEqual(p.returncode, 2)
+        self.assertTrue(p.stderr.startswith(PREFIX + "rm -rf ~/x\n"), p.stderr)
+        for f in glob.glob(os.path.join(self.base, "*.log")):
+            os.remove(f)
+        q = self.run_wrapper(bash_payload("{echo,hi}"))
+        self.assertEqual((q.returncode, q.stdout, q.stderr), (0, "allow-run-1\n", "note-1\n"))
+
+    def test_time_the_hook_command_says_how_long_there_is(self):
+        # A library that answers after 9 s: too late for a 10 s hook (the default, and what anything but a plain number
+        # means), in time for a 30 s one. Nothing in the environment changes it, and the guard never sees the option.
+        with open(os.path.join(ROOT, "lib", "unmask.py"), encoding="utf-8") as fh:
+            real = fh.read()
+        mark = 'if __name__ == "__main__":\n'
+        self.set_library(real.replace(mark, mark + "    import time\n    time.sleep(9)\n"))
+        with open(self.stub, encoding="utf-8") as fh:
+            text = fh.read()
+        seen = os.path.join(self.base, "guard-args")
+        with open(self.stub, "w", encoding="utf-8") as fh:
+            fh.write(text.replace('IN="$(cat)"\n', 'IN="$(cat)"\necho "$#:$*" >> "%s"\n' % seen, 1))
+        env = {"HOOK_SECONDS": "30", "LIMIT": "25"}
+        for args in ((), ("--hook-timeout", "30x"), ("--hook-timeout", "-30")):
+            with self.subTest(args=args):
+                p = self.run_wrapper(bash_payload("{rm,-rf,~/x}"), args=args, env=env)
+                self.assertEqual(p.returncode, 2)
+                self.assertIn("[TOO_COMPLEX]", p.stderr)
+        p = self.run_wrapper(bash_payload("{rm,-rf,~/x}"), args=("--hook-timeout", "30"))
+        self.assertEqual(p.returncode, 2)
+        self.assertTrue(p.stderr.startswith(PREFIX + "rm -rf ~/x\n"), p.stderr)
+        self.assertEqual(set(lines(seen)), {"0:"}, "the option is the wrapper's, not the guard's")
+
+    def test_library_cap_counts_work_not_waiting(self):
+        # The library's own cap is 1 s of processor time. One that works without end stops itself and says it gave up
+        # (exit 3); one kept waiting for longer than the cap answers as usual.
+        with open(os.path.join(ROOT, "lib", "unmask.py"), encoding="utf-8") as fh:
+            real = fh.read()
+        mark = 'if __name__ == "__main__":\n'
+        payload = os.path.join(self.base, "payload.json")
+        with open(payload, "w") as fh:
+            fh.write(bash_payload("{echo,hi}"))
+        for body, want in (("while True: pass", 3), ("time.sleep(1.5); return real(command)", 0)):
+            with self.subTest(body=body):
+                self.set_library(real.replace(mark, "import time\nreal = plain_result\ndef plain_result(command):\n    "
+                                              + body + "\n\n" + mark))
+                r = subprocess.run([REAL_PYTHON, "-I", "-S", os.path.join(self.root, "lib", "unmask.py"), "--payload", payload],
+                                   capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, want)
+                self.assertEqual(r.stdout, "" if want else bash_payload("echo hi") + "\n")
+
+    def test_time_library_that_had_finished_is_used_after_a_slow_first_run(self):
+        # 8 s is gone when the first run allows. The library answered long before ("nothing to see through"), so the
+        # answer counts; with a plain spelling to judge there is no time left, and that is refused.
+        slow = {"STUB_SLEEP_FIRST": "8"}
+        p = self.run_wrapper(bash_payload('echo "hi"'), env=slow)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "allow-run-1\n", "note-1\n"))
+        for f in glob.glob(os.path.join(self.base, "*.log")):
+            os.remove(f)
+        q = self.run_wrapper(bash_payload("{rm,-rf,~/x}"), env=slow)
+        self.assertEqual(q.returncode, 2)
+        self.assertIn("[TOO_COMPLEX]", q.stderr)
+        self.assertEqual(self.guard_runs(), 1)
+
+    def test_library_ended_by_a_signal_is_refused(self):
+        # Killed from outside (the system short of memory, a stray kill): it never answered, so nothing is waved through.
+        for name in ("SIGKILL", "SIGTERM"):
+            with self.subTest(signal=name):
+                self.set_library("import os, signal\nos.kill(os.getpid(), signal.%s)\n" % name)
+                p = self.run_wrapper(bash_payload("{echo,hi}"))
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn("[TOO_COMPLEX]", p.stderr)
+                self.assertIn("stopped before it finished", p.stderr)
 
     # --- the text pre-check is bounded -----------------------------------------------
     def test_time_precheck_is_bounded_on_shapes_near_the_cutoff(self):

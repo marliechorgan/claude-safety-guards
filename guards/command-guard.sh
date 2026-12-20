@@ -667,9 +667,8 @@ def compute(data):
                     (not current or current[-1].isspace()):
                 comment = True
             if ch == "\\" and text[i + 1:i + 2] in ("\n", "") and not (single or backtick or paren):
-                if not comment:
-                    i += 2; continue
-                current.append(ch)
+                i += 1 if comment else 2       # in a comment the backslash is text, and goes
+                continue
             elif ch == "\\" and not single:
                 current.append(ch); escaped = True
             elif ch == "'" and not double and not backtick:
@@ -1509,10 +1508,9 @@ def compute(data):
         if is_inplace_edit(base, args):
             verb = base + (" -i" if base == "sed" else " -pi")
             for t in inplace_operands(base, args):
-                hit = control_hit_forms(t)
-                if hit:
-                    return ("CONTROL_FILE", "`%s` rewriting a control file in place (%s)" % (verb, hit))
                 hit = guarded_write_target(t)
+                if hit and control_hit_forms(t):     # say so: the Edit tool is refused there too
+                    return ("CONTROL_FILE", "`%s` rewriting a control file in place (%s)" % (verb, control_hit_forms(t)))
                 if hit:
                     return ("PROTECTED", "`%s` rewriting a file inside a protected path in place (%s)"
                             % (verb, hit[0]))
@@ -2380,7 +2378,9 @@ def compute(data):
             prev = s
             s = sub_outside(LIT_WRAPPED, lambda m: m.group(1), s)
             s = sub_outside(LIT_METHOD_JOIN, lambda m: "'" + join_literals("'%s' , %s" % (m.group(2), m.group(3))) + "'", s)
-            s = sub_outside(LIT_JOIN, lambda m: "'" + join_literals(m.group(1)) + "'", s)
+            # lines.join('') joins a list: only a join of real path pieces folds
+            s = sub_outside(LIT_JOIN, lambda m: "'" + join_literals(m.group(1)) + "'"
+                            if join_literals(m.group(1)) else m.group(0), s)
             s = sub_outside(LIT_CONCAT, lambda m: m.group(1) + m.group(2) + (
                 ("" if m.group(2).endswith("/") or m.group(5).startswith("/") else "/")
                 if m.group(3) == "/" else "") + m.group(5) + m.group(1), s)
@@ -2548,7 +2548,8 @@ def compute(data):
     # Calls that put content into an open file or a stream; with none of them in the program, a
     # file opened for writing is left empty.
     WRITES_CONTENT = re.compile(r"\.write\s*\(|\.writelines\s*\(|\bprint\b|\bprintf\b|\bsay\b|\bsyswrite\b|"
-                                r"\bputs\b|\bfputs\b|\bfwrite\b|<<|\.dump\s*\(|\bdump\s*\(|\.pipe\s*\(|"
+                                r"\bputs\b|\bfputs\b|\bfwrite\b|<<|dump\s*\(|\.pipe\s*\(|\bwriter\s*\(|"
+                                r"\bDictWriter\s*\(|\b(?:stdout|stream|file)\s*=|"
                                 r"\bshutil\.copy|\.end\s*\(\s*\S|\bcopyfileobj\b")
     EMPTY_LIT = re.compile(r"""\s*b?(?:''|""|``)\s*$""")
 
@@ -2572,24 +2573,32 @@ def compute(data):
 
     # p = Path('~/x'); f = '~/x': a name the program gives one literal path, once. fold_script has
     # already turned Path('~/x') into '~/x'.
-    NAMED_PATH = re.compile(r"(?<![\w.$@])([$@]?[A-Za-z_]\w*)\s*=(?![=>])\s*(?:pathlib\s*\.\s*)?(%s)"
+    NAMED_PATH = re.compile(r"(?<![\w.$@])([$@]?[A-Za-z_]\w*)(?:\s*:\s*[\w.]+)?\s*=(?![=>])\s*(?:pathlib\s*\.\s*)?(%s)"
                             r"(?:\s*\.\s*(?:expanduser|resolve|absolute)\(\s*\))*[ \t]*(?=[;\n]|$)" % LIT)
 
-    NAME_SET = re.compile(r"(?<![\w.$@])([$@]?[A-Za-z_]\w*)\s*(?:[-+*/|.]?=(?![=>])|\bin\b)")
+    NAME_SET = re.compile(r"(?<![\w.$@])([$@]?[A-Za-z_]\w*)(?:\s*:\s*[\w.]+)?\s*(?:[-+*/|.]?=(?![=>])|\bin\b)")
     NAME_USED = re.compile(r"(?<![\w.$@])[$@]?[A-Za-z_]\w*(?!\w|\s*=[^=>])")
+    # Names bound another way: parameters (def f(p), lambda p:), with ... as p, except ... as p.
+    NAME_BOUND = re.compile(r"\b(?:def\s+\w+\s*\(([^)]*)\)|lambda([^:]*):|as\s+(\w+))")
 
     def fill_named_paths(s):
         # Put the literal in place of the name, so open(f, 'w') reads as open('~/x', 'w').
         if len(s) > 20000:                  # fold_script's own limit
             return s
         times_set = NAME_SET.findall(s)
+        for m in NAME_BOUND.finditer(s):
+            times_set += re.findall(r"\w+", "".join(x for x in m.groups() if x)) * 2
         held = {name: lit for name, lit in NAMED_PATH.findall(s) if times_set.count(name) == 1}
         return sub_outside(NAME_USED, lambda m: held.get(m.group(0), m.group(0)), s) if held else s
 
     def library_write_calls(text):
         # (path literal, mode, content arg or None) for each write-style call with a literal path.
         # mode is "w" (truncate), "a" (append or update in place), "r" (read) or "?" (unknown).
-        s = fill_named_paths(fold_script(text))
+        s = fold_script(text)
+        for _ in range(3):                  # b = '~/x'; p = b + '/a.txt' takes two rounds
+            prev, s = s, fold_script(fill_named_paths(s))
+            if s == prev:
+                break
         s = re.sub(r"\bopen\s+((?:my\s+)?[$\w]+\s*,[^;\n]*)", r"open(\1)", s)   # perl: open F, '>', $p;
         out = []
         for marker, arg, at in marker_calls(s, list(LIB_WRITE_MARKERS)):

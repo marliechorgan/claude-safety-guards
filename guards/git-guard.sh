@@ -169,14 +169,19 @@ def git_output(words):
     sub, args = git_sub(words)
     before, after = split_dashdash(args)
     opts = [a for a in before if a.startswith("-")]
-    named = [a for a in before if not a.startswith("-") and a not in ("HEAD", "@")]
+    # a bare number is the 2 of 2>/dev/null, which the shell takes as part of the redirection
+    named = [a for a in before if not a.startswith("-") and a not in ("HEAD", "@") and not a.isdigit()]
     kinds = [a.partition("=")[2] for a in opts if a.startswith("--diff-filter=")]
     if not all(is_whole(a, "") for a in named) or after and not any(is_whole(a, "") for a in after) or \
             any(a.startswith(("-S", "-G", "--output")) for a in opts) or \
             any(re.search("[A-Z]", k) and "M" not in k for k in kinds):
         return None
+    if sub == "rev-parse":                       # the top folder is the whole tree, as . is
+        return CHANGED if "--show-toplevel" in opts else None
+    if sub == "ls-tree":                         # every tracked file
+        return CHANGED if "--name-only" in opts and any(a == "-r" or short_has(a, "r") for a in opts) else None
     if sub in ("diff", "diff-files", "diff-index"):
-        if "--name-only" in opts or "--name-status" in opts:
+        if "--name-only" in opts or "--name-status" in opts or "--numstat" in opts:
             return CHANGED
         if "--cached" in opts or "--staged" in opts:
             return None                          # the working tree still holds what is staged
@@ -194,7 +199,7 @@ def keeps_every_name(name, args):
         return len(args) == 1 and args[0].startswith("s")
     if name in ("awk", "gawk"):
         return len(args) == 1 and re.fullmatch(r"\s*\{\s*print\b[^{}]*\}\s*", args[0]) is not None
-    return name in ("sort", "uniq", "tr", "cut")
+    return name in ("sort", "uniq", "tr", "cut", "tac", "paste")
 
 
 NESTED = [0]
@@ -203,7 +208,7 @@ NESTED = [0]
 def stand_in(text):
     """The stand-in for what the command inside $( ) or <( ) prints, or None. An error here, or
     nesting more than 8 deep, means None: it must not stop the rest of the command being judged."""
-    if "git" not in text or NESTED[0] >= 8:
+    if "git" not in text.lower() or NESTED[0] >= 8:
         return None
     NESTED[0] += 1
     try:
@@ -228,6 +233,8 @@ def undoes_everything(words, texts):
         if os.path.basename(words[0]) not in ("patch", "gpatch"):
             return False
         args = words[1:]
+        if any(a.startswith("-d") or a.startswith("--di") for a in args):
+            return False                         # patch -d DIR: another folder
     if any(a.startswith(("--check", "--stat", "--numstat", "--summary", "--cached", "--dry-run", "--include",
                          "--exclude", "--directory", "--output")) for a in args):
         return False                             # writes nothing here, or only part of it
@@ -1320,6 +1327,17 @@ def judge_git(env, words, cwd, depth=0, moved=False):
     return judge(sub, args, config, cwd)
 
 
+def picks(words):
+    """True for a test that compares a name from the list with a pattern or another value, so the
+    command picks among the names. Comparing with nothing, or with itself, picks nothing."""
+    for k, w in enumerate(words):
+        if w in ("=", "==", "!=", "=~") and 0 < k < len(words) - 1:
+            a, b = words[k - 1], words[k + 1]
+            if (CHANGED in a) != (CHANGED in b) and (a if CHANGED in b else b) not in ("", '""', "''"):
+                return True
+    return False
+
+
 def expand_known(words, known):
     """Fill in variables this command set earlier. A word that is only a variable is split, as the
     shell splits it (G="git reset"; $G --hard)."""
@@ -1347,8 +1365,7 @@ def find(cmd, cwd="", depth=0):
         if name == "for" and len(words) > 1:     # for f in LIST: f stands for everything, or is forgotten
             known.pop(words[1], None)
             known.update({words[1]: w for w in words[3:] if is_whole(w, cwd)})
-        elif (name == "case" or any(w in ("=", "==", "!=", "=~") for w in words)) and \
-                any(CHANGED in w for w in words):
+        elif name == "case" and any(CHANGED in w for w in words[1:2]) or picks(words):
             known = {k: v for k, v in known.items() if v != CHANGED}   # the loop picks among the names
         if name in ("cd", "pushd", "popd"):
             moved = True

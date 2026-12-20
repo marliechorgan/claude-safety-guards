@@ -7470,6 +7470,39 @@
     "why": "a comment ends at its line break, so the delete runs"
   },
   {
+    "name": "comment ending in a backslash at the very end",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rm -rf build # old \\\n"
+      }
+    },
+    "expect": "allow",
+    "why": "the comment runs nothing"
+  },
+  {
+    "name": "a line joined after $# is one echo",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo $# \\\nrm -rf ~/Documents"
+      }
+    },
+    "expect": "allow",
+    "why": "joined, the delete words are echo's arguments"
+  },
+  {
+    "name": "in-place edit of a project settings file is left to config-guard",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sed -i '' 's/a/b/' .claude/settings.json"
+      }
+    },
+    "expect": "allow",
+    "why": "command-guard refuses no more than before; config-guard refuses this"
+  },
+  {
     "name": "a # inside a word is not a comment",
     "payload": {
       "tool_name": "Bash",
@@ -7614,6 +7647,72 @@
     },
     "expect": "allow",
     "why": "writing content is not judged"
+  },
+  {
+    "name": "python writes csv to a protected file through a variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c \"import csv; f='~/Documents/a.csv'\nwith open(f,'w',newline='') as h:\n    w=csv.writer(h); w.writerow([1])\""
+      }
+    },
+    "expect": "allow",
+    "why": "writing content is not judged"
+  },
+  {
+    "name": "python dumps yaml to a protected file through a variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c \"import yaml; f='~/Documents/a.yml'\nwith open(f,'w') as h: yaml.safe_dump({'a': 1}, h)\""
+      }
+    },
+    "expect": "allow",
+    "why": "writing content is not judged"
+  },
+  {
+    "name": "node writes joined lines to a protected file through a const",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "node -e \"const fs=require('fs'); const p='~/Documents/a.txt'; fs.writeFileSync(p, ['a','b'].join(''))\""
+      }
+    },
+    "expect": "allow",
+    "why": "a join of a list is content, not an empty string"
+  },
+  {
+    "name": "python parameter with the same name as a path variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c \"f='~/Documents/a.txt'\ndef w(f): open(f,'w').close()\nw('out.txt')\""
+      }
+    },
+    "expect": "allow",
+    "why": "the parameter is another name"
+  },
+  {
+    "name": "python empties a protected file through an annotated variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c \"p: str = '~/Documents/a.txt'; open(p,'w').close()\""
+      }
+    },
+    "expect": "block",
+    "why": "the annotation changes nothing"
+  },
+  {
+    "name": "python empties a protected file through a joined variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c \"d='~/Documents'; p=d+'/a.txt'; open(p,'w').close()\""
+      }
+    },
+    "expect": "block",
+    "why": "two literals joined through a name"
   },
   {
     "name": "python reads a protected file through a variable and writes a project file",

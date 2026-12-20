@@ -2488,6 +2488,83 @@
     "why": "a list git makes of every changed file is every file, not files named"
   },
   {
+    "name": "every file: the list with its errors thrown away",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --name-only 2>/dev/null | xargs git checkout --"
+      }
+    },
+    "expect": "block",
+    "why": "2>/dev/null changes nothing git prints"
+  },
+  {
+    "name": "every file: the diff with its errors thrown away",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff 2>/dev/null | git apply -R"
+      }
+    },
+    "expect": "block",
+    "why": "2>/dev/null changes nothing git prints"
+  },
+  {
+    "name": "every file: the list compared with nothing first",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "FILES=$(git diff --name-only); if [ \"$FILES\" != \"\" ]; then git checkout -- $FILES; fi"
+      }
+    },
+    "expect": "block",
+    "why": "a test for an empty list narrows nothing"
+  },
+  {
+    "name": "every file: numstat cut to names",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --numstat | awk '{print $3}' | xargs git checkout --"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: every tracked file",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git ls-tree -r --name-only HEAD | xargs git checkout HEAD --"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: the top folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git checkout -- \"$(git rev-parse --show-toplevel)\""
+      }
+    },
+    "expect": "block",
+    "why": "the top folder is the whole tree"
+  },
+  {
+    "name": "every file: the list reversed and joined",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --name-only | tac | paste -sd' ' - | xargs git checkout --"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
     "name": "every file: status list cut to names",
     "payload": {
       "tool_name": "Bash",
@@ -2926,6 +3003,28 @@
     },
     "expect": "allow",
     "why": "writes a copy elsewhere"
+  },
+  {
+    "name": "diff reversed into another folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff | patch -R -p1 -d /tmp/copy"
+      }
+    },
+    "expect": "allow",
+    "why": "patch -d works on a copy"
+  },
+  {
+    "name": "the top folder printed",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "cd \"$(git rev-parse --show-toplevel)\" && git status"
+      }
+    },
+    "expect": "allow",
+    "why": "nothing is overwritten"
   },
   {
     "name": "checkout-index all, without force",

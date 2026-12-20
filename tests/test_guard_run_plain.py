@@ -769,7 +769,10 @@ class PlainPassTest(unittest.TestCase):
         rows = self.ledger()
         self.assertEqual(len(rows), 1)
         self.assertNotIn("via", rows[0])
-        self.assertEqual(set(rows[0]), {"ts", "guard", "verdict", "rc", "tool", "cwd", "unattended", "subject", "reason"})
+        self.assertTrue({"ts", "guard", "verdict", "rc", "tool", "cwd", "unattended", "subject", "reason"} <= set(rows[0]))
+        self.assertTrue(set(rows[0]) <= {"ts", "guard", "verdict", "rc", "tool", "cwd", "unattended", "subject", "reason",
+                                         "outcome", "class", "session_id", "tool_use_id", "event", "version", "copy",
+                                         "guard_sha", "ms"}, set(rows[0]))
 
     def test_judged_line_is_redacted_and_short(self):
         secret = "hunter2hunter2"

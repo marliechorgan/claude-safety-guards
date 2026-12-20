@@ -227,5 +227,139 @@ class GuardRunTest(unittest.TestCase):
         self.assertEqual(self.ledger(), [])
 
 
+# --- one row per call: calls-YYYY-MM-DD.jsonl --------------------------------------------
+CALL_KEYS = {"ts", "guard", "outcome", "rc", "event", "tool", "session_id", "tool_use_id", "cwd", "unattended",
+             "version", "copy", "guard_sha", "second_look", "ms", "override"}
+
+
+def ids_payload(command, n=1):
+    return json.dumps({"session_id": "sess-1", "tool_use_id": "toolu-%d" % n, "hook_event_name": "PreToolUse",
+                       "tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/tmp"}) + "\n"
+
+
+class CallLogTest(unittest.TestCase):
+    setUp, tearDown, guard, run_wrapper, ledger = (GuardRunTest.setUp, GuardRunTest.tearDown, GuardRunTest.guard,
+                                                   GuardRunTest.run_wrapper, GuardRunTest.ledger)
+
+    def calls(self, want=None, wait=15.0):
+        """The call rows; with want, wait (an allowed call's row is written after the wrapper exits) until there are that many."""
+        import time
+        end = time.monotonic() + (wait if want else 0)
+        while True:
+            rows = []
+            for f in sorted(glob.glob(os.path.join(self.logs, "calls-*.jsonl"))):
+                rows += [json.loads(line) for line in lines(f)]
+            if want is None or len(rows) >= want or time.monotonic() > end:
+                return rows
+            time.sleep(0.1)
+
+    def test_every_call_has_one_row_with_its_outcome(self):
+        cases = [
+            ("allow", '#!/bin/bash\ncat > /dev/null\nexit 0\n', "allow", None),
+            ("block", '#!/bin/bash\necho "BLOCKED by g [DELETE]: no" >&2\nexit 2\n', "block", "DELETE"),
+            ("time", '#!/bin/bash\necho "BLOCKED by g [TOO_COMPLEX]: slow, so it cannot be checked" >&2\nexit 2\n',
+             "refuse-time", "TOO_COMPLEX"),
+            ("break", '#!/bin/bash\nexit 1\n', "break", ""),
+            ("ask", '#!/bin/bash\necho \'{"hookSpecificOutput": {"permissionDecision": "ask"}}\'\nexit 0\n', "allow", None),
+        ]
+        for i, (name, body, outcome, cls) in enumerate(cases):
+            with self.subTest(case=name):
+                shutil.rmtree(self.logs, ignore_errors=True)
+                g = self.guard(body, name="g%d.sh" % i)
+                self.run_wrapper([g], payload=ids_payload("ls -la", i))
+                rows = self.calls(want=1)
+                self.assertEqual(len(rows), 1, rows)
+                r = rows[0]
+                self.assertTrue(CALL_KEYS <= set(r), CALL_KEYS - set(r))
+                self.assertEqual((r["outcome"], r["guard"], r["session_id"], r["tool_use_id"], r["event"], r["copy"]),
+                                 (outcome, "g%d.sh" % i, "sess-1", "toolu-%d" % i, "PreToolUse", "plugin"))
+                self.assertEqual(r.get("class"), cls)
+                self.assertIn("total", r["ms"])
+                self.assertEqual(len(r["guard_sha"]), 12)
+                if outcome != "allow":
+                    led = self.ledger()[-1]
+                    self.assertEqual((led["outcome"], led["tool_use_id"], led["verdict"]), (outcome, "toolu-%d" % i,
+                                     "block" if outcome in ("block", "refuse-time") else "break"))
+
+    def test_missing_guard_is_refuse_integrity(self):
+        self.run_wrapper([os.path.join(self.base, "gone.sh")], payload=ids_payload("ls"))
+        self.assertEqual([r["outcome"] for r in self.calls()], ["refuse-integrity"])
+
+    def test_allowed_row_holds_no_command_text(self):
+        g = self.guard('#!/bin/bash\ncat > /dev/null\nexit 0\n')
+        secret = "unusual-word-zq81"
+        self.run_wrapper([g], payload=ids_payload("grep %s notes.txt" % secret))
+        rows = self.calls(want=1)
+        self.assertEqual(len(rows), 1)
+        text = ""
+        for f in glob.glob(os.path.join(self.logs, "*")):
+            with open(f, encoding="utf-8") as fh:
+                text += fh.read()
+        self.assertNotIn(secret, text)
+        self.assertNotIn("subject", rows[0])
+
+    def test_allowed_row_is_written_after_the_call_returns(self):
+        # A python3 in front of the real one that takes 3 s whenever it writes a row: the call must not wait for it.
+        import time
+        real = shutil.which("python3", path="/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin")
+        bindir = os.path.join(self.base, "bin")
+        os.makedirs(bindir)
+        shim = os.path.join(bindir, "python3")
+        with open(shim, "w") as fh:
+            fh.write('#!/bin/bash\n[ "$GR_FINAL" = 1 ] && sleep 3\nexec "%s" "$@"\n' % real)
+        os.chmod(shim, 0o755)
+        g = self.guard('#!/bin/bash\ncat > /dev/null\nexit 0\n')
+        env = dict(self.env, PATH=bindir + ":" + self.env["PATH"])
+        started = time.monotonic()
+        p = self.run_wrapper([g], payload=ids_payload("ls"), env=env)
+        took = time.monotonic() - started
+        self.assertEqual(p.returncode, 0)
+        self.assertLess(took, 2.5, "the call waited %.1f s for its log row" % took)
+        self.assertEqual([r["outcome"] for r in self.calls(want=1)], ["allow"])
+        for _ in range(50):
+            if not os.listdir(self.tmp):
+                break
+            time.sleep(0.1)
+        self.assertEqual(os.listdir(self.tmp), [], "the writer removes the temp folder when it is done")
+
+    def test_a_call_stopped_by_a_signal_is_recorded(self):
+        # Claude Code stops a hook past its timeout with a signal. Before, nothing was written.
+        import signal, time
+        g = self.guard('#!/bin/bash\ncat > /dev/null\nsleep 30\nexit 0\n')
+        p = subprocess.Popen([BASH, WRAPPER, g], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             env=self.env, cwd=self.base)
+        p.stdin.write(ids_payload("ls").encode())
+        p.stdin.close()
+        time.sleep(1.5)
+        p.send_signal(signal.SIGTERM)
+        p.wait(timeout=10)
+        p.stdout.close()
+        p.stderr.close()
+        self.assertEqual([r["outcome"] for r in self.calls(want=1)], ["stopped"])
+
+    def test_managed_copy_names_itself_and_its_release(self):
+        root = os.path.join(self.base, "managed")
+        os.makedirs(os.path.join(root, "guards"))
+        shutil.copy(WRAPPER, os.path.join(root, "guards", "guard-run.sh"))
+        with open(os.path.join(root, "managed-guard"), "w") as fh:
+            fh.write("#!/bin/bash\n")
+        with open(os.path.join(root, "VERSION"), "w") as fh:
+            fh.write("9.9.9\n")
+        g = os.path.join(root, "guards", "g.sh")
+        with open(g, "w") as fh:
+            fh.write('#!/bin/bash\necho "BLOCKED by g [X]: no" >&2\nexit 2\n')
+        os.chmod(g, 0o755)
+        subprocess.run([BASH, os.path.join(root, "guards", "guard-run.sh"), g], input=ids_payload("ls"), text=True,
+                       capture_output=True, env=self.env, cwd=self.base, timeout=30)
+        r = self.calls()[0]
+        self.assertEqual((r["copy"], r["version"]), ("managed", "9.9.9"))
+        with open(os.path.join(os.path.dirname(HERE), ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
+            plugin_version = json.load(fh)["version"]
+        g2 = self.guard('#!/bin/bash\nexit 2\n')
+        shutil.rmtree(self.logs)
+        self.run_wrapper([g2], payload=ids_payload("ls"))
+        self.assertEqual((self.calls()[0]["copy"], self.calls()[0]["version"]), ("plugin", plugin_version))
+
+
 if __name__ == "__main__":
     unittest.main()

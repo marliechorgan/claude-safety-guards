@@ -81,6 +81,9 @@ build() {
   done
   chmod -R 755 "$out/hooks/guards" "$out/hooks/lib"
   cp "$CFG_SRC" "$out/hooks/config.json"; chmod 644 "$out/hooks/config.json"
+  # The release, for the log rows the wrapper writes (it has no plugin.json beside it here).
+  sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$PLUGIN/.claude-plugin/plugin.json" | head -1 > "$out/hooks/VERSION"
+  chmod 644 "$out/hooks/VERSION"
   sed -e "s|@ROOT_DIR@|$rd|g" -e "s|@HOME@|$HOME|g" -e "s|@LOGDIR@|$ld|g" -e "s|@PYDIR@|$PYDIR|g" \
     "$HERE/managed-guard.template" > "$out/hooks/managed-guard"
   chmod 755 "$out/hooks/managed-guard"

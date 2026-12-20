@@ -20,7 +20,9 @@
 #   absent  the guard is missing or damaged (see the integrity gate below)
 #
 # Logs (see CONTRACT.md): a daily activity-YYYY-MM-DD.tsv with one fixed-shape row per
-# non-allow verdict, and ledger.jsonl with the reason and a redacted, shortened subject.
+# non-allow verdict, ledger.jsonl with the reason and a redacted, shortened subject, and a daily
+# calls-YYYY-MM-DD.jsonl with one row for every call, allowed or not: outcome, timings, ids and
+# version, never the command. An allowed call's row is written after the wrapper has exited.
 #
 # One addition: the plain-spelling second pass. When a guard allows a Bash command as written
 # and the command has a shape a disguise needs, lib/unmask.py (next to guards/) re-spells it
@@ -32,7 +34,8 @@
 # is such a shape the library runs beside the guard's first run, so the two waits are not added up.
 
 SECONDS=0                                  # count from here, whatever SECONDS the environment holds
-unset GR_ERRN GR_PREFIX GR_VIA GR_JUDGED GR_AS   # _record's per-call settings come from this file only
+unset GR_ERRN GR_PREFIX GR_VIA GR_JUDGED GR_AS GR_FINAL GR_CLEAN   # _record's per-call settings come from this file only
+SL=skipped                                 # what the second look did, for the call row
 GUARD="${1:-}"
 [ $# -gt 0 ] && shift
 # LIMIT: the second after which nothing more is started or waited for. It comes from the hook command only,
@@ -59,7 +62,10 @@ LOGDIR="${CLAUDE_SAFETY_LOG_DIR:-${CLAUDE_PLUGIN_DATA:-$HOME/.local/state/claude
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/guard-run.XXXXXX" 2>/dev/null)" \
   || WORK="$(mktemp -d "/tmp/guard-run.XXXXXX" 2>/dev/null)" || WORK=""
 LIB=""                                     # the library's process while it may still be running
-[ -n "$WORK" ] && trap '[ -n "$LIB" ] && { kill -9 "$LIB"; wait "$LIB"; } 2>/dev/null; rm -rf "$WORK"' EXIT
+GPID=""                                    # the guard's first run while it is running
+KEEP=""                                    # 1 once a background row-writer owns $WORK and removes it
+[ -n "$WORK" ] && trap '[ -n "$LIB" ] && { kill -9 "$LIB"; wait "$LIB"; } 2>/dev/null; [ -n "$KEEP" ] || rm -rf "$WORK"' EXIT
+[ -n "$WORK" ] && : > "$WORK/m0"           # timing marks: a file's change time is read later, so no clock process runs now
 
 # Write the log rows for a non-allow verdict. Given the hint "allow", first decide
 # whether the exit-0 guard in fact denied through JSON on stdout.
@@ -67,13 +73,103 @@ LIB=""                                     # the library's process while it may 
 # Optional, set by the caller for one call: GR_ERRN (which saved stderr is the reason),
 # GR_PREFIX (text put before the reason), GR_VIA (a "via" field on the ledger row, which
 # is left out otherwise), GR_JUDGED=1 (also write the "Judged as" line to $WORK/judged) and GR_AS (the
-# name to record as the guard, when guard-run itself decided).
+# name to record as the guard, when guard-run itself decided). GR_FINAL=1 marks the call's final verdict,
+# which also writes the call row; GR_CLEAN=1 has the writer remove $WORK when it is done (it runs after exit).
 _record() {
   mkdir -p "$LOGDIR" 2>/dev/null
-  GR_GUARD="$GUARD" GR_HINT="$1" GR_RC="$2" GR_WORK="$WORK" GR_LOGDIR="$LOGDIR" \
+  [ -n "$WORK" ] && [ "${GR_FINAL:-}" = 1 ] && [ ! -e "$WORK/m4" ] && : > "$WORK/m4"
+  GR_GUARD="$GUARD" GR_HINT="$1" GR_RC="$2" GR_WORK="$WORK" GR_LOGDIR="$LOGDIR" GR_SELF="$SELF" GR_SL="$SL" \
   GR_ERRN="${GR_ERRN:-err}" GR_PREFIX="${GR_PREFIX:-}" GR_VIA="${GR_VIA:-}" GR_JUDGED="${GR_JUDGED:-}" GR_AS="${GR_AS:-}" \
-  python3 -I -S - <<'PY' 2>/dev/null
+  GR_FINAL="${GR_FINAL:-}" GR_CLEAN="${GR_CLEAN:-}" python3 -I -S - <<'PY' 2>/dev/null
 import json, os, re, time
+
+def _clean():
+    if os.environ.get("GR_CLEAN") == "1" and os.environ.get("GR_WORK"):
+        import shutil
+        shutil.rmtree(os.environ["GR_WORK"], ignore_errors=True)
+
+def write_call(verdict, reason, data):
+    """One row per call in calls-YYYY-MM-DD.jsonl: outcome, timings, ids and version. Never the command."""
+    if os.environ.get("GR_FINAL") != "1":
+        return
+    row = call_row(verdict, reason, data)
+    try:
+        logdir = os.environ.get("GR_LOGDIR") or "."
+        with open(os.path.join(logdir, "calls-%s.jsonl" % row["ts"][:10]), "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+def call_row(verdict, reason, data):
+    w = os.environ.get("GR_WORK") or ""
+    def mark(name):
+        try:
+            return os.stat(os.path.join(w, name)).st_mtime_ns if w else None
+        except OSError:
+            return None
+    m = [mark("m%d" % i) for i in range(5)]
+    end = m[4] or time.time_ns()
+    ms = {}
+    if m[0]:
+        if m[1]:
+            ms["first"] = (m[1] - m[0]) // 1000000
+            if m[2]:
+                ms["library_wait"] = (m[2] - m[1]) // 1000000
+                if m[3]:
+                    ms["second"] = (m[3] - m[2]) // 1000000
+        ms["total"] = (end - m[0]) // 1000000
+    if verdict == "block" and "[TOO_COMPLEX]" in reason:
+        outcome = "refuse-time"
+    elif verdict == "absent" or (verdict == "block" and "[library-incomplete]" in reason):
+        outcome = "refuse-integrity"
+    elif verdict == "stopped":
+        outcome = "stopped"
+    else:
+        outcome = verdict
+    self_dir = os.path.dirname(os.environ.get("GR_SELF") or "")
+    root = os.path.dirname(self_dir)
+    copy = "managed" if os.path.exists(os.path.join(root, "managed-guard")) else "plugin"
+    version = ""
+    for path in (os.path.join(root, "VERSION"), os.path.join(root, ".claude-plugin", "plugin.json")):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read(65536)
+            version = str(json.loads(text).get("version") or "") if path.endswith(".json") else text.strip()[:40]
+            break
+        except (OSError, ValueError, AttributeError):
+            continue
+    guard_sha = ""
+    try:
+        import hashlib
+        with open(os.environ.get("GR_GUARD") or "", "rb") as fh:
+            guard_sha = hashlib.sha256(fh.read()).hexdigest()[:12]
+    except OSError:
+        pass
+    ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+    cmd = ti.get("command") if isinstance(ti.get("command"), str) else ""
+    row = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+           "guard": os.path.basename(os.environ.get("GR_AS") or os.environ.get("GR_GUARD") or "?"),
+           "outcome": outcome, "rc": int(os.environ.get("GR_RC") or 0),
+           "event": str(data.get("hook_event_name") or ""), "tool": str(data.get("tool_name") or ""),
+           "session_id": str(data.get("session_id") or ""), "tool_use_id": str(data.get("tool_use_id") or ""),
+           "cwd": str(data.get("cwd") or ""),
+           "unattended": "1" if os.environ.get("CLAUDE_SAFETY_UNATTENDED") == "1" else "0",
+           "version": version, "copy": copy, "guard_sha": guard_sha,
+           "second_look": os.environ.get("GR_SL") or "", "ms": ms,
+           "override": cmd.lstrip().startswith("CLAUDE_GUARD_OVERRIDE=")}
+    if os.environ.get("GR_VIA"):
+        row["via"] = os.environ["GR_VIA"]
+    if outcome not in ("allow", "stopped"):
+        m = re.search(r"\[([A-Za-z_-]+)\]", reason)
+        row["class"] = m.group(1) if m else ""
+    return row
+
+def payload():
+    try:
+        d = json.loads(read("in") or "{}")
+    except ValueError:
+        d = {}
+    return d if isinstance(d, dict) else {}
 
 work = os.environ.get("GR_WORK") or ""
 def read(name):
@@ -108,7 +204,11 @@ if verdict == "ask":
         reason = str(hso.get("permissionDecisionReason") or reason)
     except (ValueError, AttributeError):
         pass
-if verdict == "allow":
+if verdict in ("allow", "stopped"):
+    try:
+        write_call(verdict, reason, payload())
+    finally:
+        _clean()
     raise SystemExit(0)
 
 SECRET_PATTERNS = [
@@ -146,12 +246,7 @@ def redact(text, limit):
         text = re.sub(pat, rep, text, flags=re.S)
     return text[:limit]
 
-try:
-    data = json.loads(read("in") or "{}")
-except ValueError:
-    data = {}
-if not isinstance(data, dict):
-    data = {}
+data = payload()
 ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
 subject = ti.get("command") or ti.get("file_path") or ti.get("url") or ti.get("path") or ""
 
@@ -186,14 +281,44 @@ row = {
 if os.environ.get("GR_VIA"):
     row["via"] = os.environ["GR_VIA"]
 try:
+    # The same call's outcome, ids and release as its row in calls-*.jsonl, so the two files join on tool_use_id.
+    call = call_row(verdict, os.environ.get("GR_PREFIX", "") + reason, data)
+    for k in ("outcome", "class", "session_id", "tool_use_id", "event", "version", "copy", "guard_sha", "ms"):
+        if k in call:
+            row[k] = call[k]
+except Exception:
+    pass
+try:
     with open(os.path.join(logdir, "activity-%s.tsv" % ts[:10]), "a", encoding="utf-8") as fh:
         fh.write("\t".join([ts, guard, verdict, unattended]) + "\n")
     with open(os.path.join(logdir, "ledger.jsonl"), "a", encoding="utf-8") as fh:
         fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 except OSError:
     pass
+try:
+    write_call(verdict, os.environ.get("GR_PREFIX", "") + reason, data)
+finally:
+    _clean()
 PY
 }
+
+# _record_later <verdict> <rc>: the final row of a call that was let through, written by a detached
+# process after this one exits, so writing it never holds up the call. That process owns $WORK from here.
+_record_later() {
+  [ -n "$WORK" ] && : > "$WORK/m4"
+  KEEP=1
+  ( GR_FINAL=1 GR_CLEAN=1 _record "$1" "$2" ) < /dev/null > /dev/null 2>&1 &
+}
+
+# Stopped from outside (Claude Code's hook timeout sends a signal first): note it, then go.
+_stopped() {
+  [ -n "$GPID" ] && kill -9 "$GPID" 2>/dev/null
+  _record_later stopped "$1"
+  exit "$1"
+}
+trap '_stopped 143' TERM
+trap '_stopped 129' HUP
+trap '_stopped 130' INT
 
 # --- Plain-spelling second pass ----------------------------------------------------
 # _may_hide <payload text>: succeed when the Bash or Monitor command in it may be written in a disguise the library
@@ -390,6 +515,7 @@ _refuse_in_time() {
 # refused: a slow check must not be a way past it.
 _second_pass() {
   local e wu budget bv old oi d
+  SL=refused
   if [ -z "$LIB" ]; then                        # it was not intact, so it was never started
     : > "$WORK/out"
     echo "BLOCKED by guard-run [library-incomplete]: the safety plugin's library '${UNMASK##*/}' is empty or" \
@@ -405,6 +531,7 @@ _second_pass() {
   wu=$((LIMIT - 1 - e))
   [ "$wu" -lt 0 ] && wu=0
   _finish_library "$wu"
+  : > "$WORK/m2"
   if [ "$LIM_KILLED" = 1 ]; then
     _refuse_in_time "working out what it would run did not finish in the time available"
     return 0
@@ -422,10 +549,13 @@ _second_pass() {
   fi
   if [ "$LIM_RC" != 0 ]; then
     # Any other exit is the library broken: the first result stands and the break is on record.
+    SL=broke
     GR_ERRN=err2 GR_PREFIX="the plain-spelling library broke: exit $LIM_RC; " _record break "$LIM_RC"
     return 0
   fi
+  SL=nothing
   [ -s "$WORK/in2" ] && _plain_ok "$WORK/in" "$WORK/in2" || return 0
+  SL=refused
   e=$((SECONDS + 1))
   budget=$((LIMIT - 2 - e))
   if [ "$budget" -lt 1 ]; then
@@ -444,10 +574,12 @@ _second_pass() {
   # The second run writes no rows of its own (a guard's override row is written once, by the first run).
   mkdir -p "$WORK/nolog" 2>/dev/null
   CLAUDE_SAFETY_LOG_DIR="$WORK/nolog" CLAUDE_PLUGIN_DATA="$WORK/nolog" CLAUDE_SAFETY_BUDGET_SECONDS="$bv" _run_limited "$wu" "$WORK/in2" "$WORK/out2" "$WORK/err2" "$GUARD" "$@"
+  : > "$WORK/m3"
   if [ "$LIM_KILLED" = 1 ]; then
     _refuse_in_time "judging what it would run did not finish in the time available"
     return 0
   fi
+  SL=judged
   case "$LIM_RC" in
     0) d=none
        if [ -s "$WORK/out2" ]; then
@@ -463,7 +595,8 @@ _second_pass() {
          *)    return 0 ;;
        esac ;;
     2) HINT=block ;;
-    *) GR_ERRN=err2 GR_PREFIX="the plain-spelling run broke: " _record break "$LIM_RC"
+    *) SL=broke
+       GR_ERRN=err2 GR_PREFIX="the plain-spelling run broke: " _record break "$LIM_RC"
        return 0 ;;
   esac
   mv "$WORK/out2" "$WORK/out"
@@ -500,7 +633,7 @@ if [ -z "$GUARD" ] || [ ! -x "$GUARD" ] || ! _guard_intact "$GUARD"; then
        "temp file and mv it into place so no reader sees a partial file. A guard that is" \
        "intact must end on a line such as 'exit 0', 'fi', 'PY' or '# guard-end'." >&2
   [ -n "$WORK" ] && cat > "$WORK/in" 2>/dev/null
-  _record absent 2
+  GR_FINAL=1 _record absent 2
   exit 2
 fi
 
@@ -515,7 +648,7 @@ if [ -z "$WORK" ]; then
   # No temp space: run the guard straight through and log the verdict without detail.
   "$GUARD" "$@"
   RC=$?
-  case "$RC" in 0) ;; 2) _record block 2 ;; *) _record break "$RC" ;; esac
+  case "$RC" in 0) ;; 2) GR_FINAL=1 _record block 2 ;; *) GR_FINAL=1 _record break "$RC" ;; esac
   exit $RC
 fi
 
@@ -527,7 +660,7 @@ if [ ! -s "$WORK/in" ]; then
        "is refused rather than waved through unchecked." >&2
   echo "DO THIS INSTEAD: ask the user to restart Claude Code. If it happens again, check that" \
        "nothing on PATH is standing in for cat." >&2
-  _record absent 2
+  GR_FINAL=1 _record absent 2
   exit 2
 fi
 # A command that may be disguised has the library started now, beside the first run. Its answer is read
@@ -538,12 +671,15 @@ if [ -f "$UNMASK" ]; then
   IFS= read -r -d '' PAYLOAD_TEXT < "$WORK/in"
   if _may_hide "$PAYLOAD_TEXT"; then
     MAY_HIDE=1
+    SL=not-needed
     _unmask_intact "$UNMASK" && _start_library
   fi
 fi
 # The braces keep bash's own notice of a background job that died (the library, killed from outside) off stderr.
-{ "$GUARD" "$@" < "$WORK/in" > "$WORK/out" 2> "$WORK/err"; } 2>/dev/null
-RC=$?
+# It runs in the background and is waited for, so a stop signal is handled at once (_stopped), not after it.
+{ "$GUARD" "$@" < "$WORK/in" > "$WORK/out" 2> "$WORK/err" & GPID=$!; wait "$GPID"; RC=$?; } 2>/dev/null
+GPID=""
+: > "$WORK/m1"
 
 # A plain allow of a Bash command that may be disguised gets the second pass before anything is
 # printed, because a block there replaces this result.
@@ -563,7 +699,7 @@ fi
 
 if [ -n "$VIA" ]; then
   # The plain pass decided: log it, then show its result with the plain spelling first.
-  GR_VIA="$VIA" GR_JUDGED="$JUDGE" GR_AS="$AS" _record "${HINT:-block}" "$RC"
+  GR_FINAL=1 GR_VIA="$VIA" GR_JUDGED="$JUDGE" GR_AS="$AS" _record "${HINT:-block}" "$RC"
   [ -s "$WORK/out" ] && cat "$WORK/out"
   [ -s "$WORK/judged" ] && cat "$WORK/judged" >&2
   [ -s "$WORK/err" ] && cat "$WORK/err" >&2
@@ -575,13 +711,15 @@ fi
 
 case "$RC" in
   0)
-    # Only an exit-0 guard that printed a decision needs a closer look.
+    # Only an exit-0 guard that printed a decision needs a closer look now; a plain allow's row comes later.
+    DECIDED=""
     if [ -s "$WORK/out" ]; then
       case "$(cat "$WORK/out")" in
-        *'"permissionDecision"'*|*'"decision"'*) _record allow 0 ;;
+        *'"permissionDecision"'*|*'"decision"'*) DECIDED=1 ;;
       esac
-    fi ;;
-  2) _record block 2 ;;
-  *) _record break "$RC" ;;
+    fi
+    if [ -n "$DECIDED" ]; then GR_FINAL=1 _record allow 0; else _record_later allow 0; fi ;;
+  2) GR_FINAL=1 _record block 2 ;;
+  *) GR_FINAL=1 _record break "$RC" ;;
 esac
 exit $RC

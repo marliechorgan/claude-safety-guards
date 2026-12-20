@@ -73,7 +73,23 @@ It reads the first file that exists of `$CLAUDE_SAFETY_CONFIG`, `$CLAUDE_PLUGIN_
 
 ## Logging
 
-The wrapper writes `$CLAUDE_SAFETY_LOG_DIR`, else `$CLAUDE_PLUGIN_DATA`, else `~/.local/state/claude-safety`: a daily `activity-YYYY-MM-DD.tsv` for blocks and breaks (and for an ask the plain-spelling second pass raised), and `ledger.jsonl` with the reason and a redacted subject. Guards do not write logs themselves, except an override row. A `ledger.jsonl` row carries `"via": "plain"` when the plain-spelling second pass decided: a block or an ask from the plain spelling, or one of its refusals. The daily file keeps its four fields. `[library-incomplete]` is recorded as a `block` by `guard-run.sh`, not as a guard being absent. A library that exits by itself with a code other than 0 or 3 is recorded as one `break` row whose reason begins `the plain-spelling library broke:` and carries the exit code and the library's message, with no `via`; a second guard run that breaks is recorded the same way with a reason beginning `the plain-spelling run broke:`.
+The wrapper writes `$CLAUDE_SAFETY_LOG_DIR`, else `$CLAUDE_PLUGIN_DATA`, else `~/.local/state/claude-safety`: a daily `activity-YYYY-MM-DD.tsv` for blocks and breaks (and for an ask the plain-spelling second pass raised), and `ledger.jsonl` with the reason and a redacted subject.
+
+Every call also gets one row in a daily `calls-YYYY-MM-DD.jsonl`, whatever the verdict, so rates have a total. It never holds the command or any text of it, allowed or not. Fields:
+
+| Field | Meaning |
+|---|---|
+| `ts`, `guard`, `rc`, `tool`, `cwd`, `unattended` | As in `ledger.jsonl` |
+| `outcome` | `allow`, `block` (a guard's own reason), `refuse-time` (any `[TOO_COMPLEX]` refusal, the guard's or the wrapper's), `refuse-integrity` (guard missing or damaged, no payload, library incomplete), `ask`, `break`, or `stopped` (the wrapper was ended by `TERM`, `HUP` or `INT`, as a hook stopped at its timeout may be; how Claude Code stops one is not documented, and a `SIGKILL` cannot be recorded) |
+| `class` | The bracketed class of the reason (`DELETE`, `TOO_COMPLEX`, ...) when the outcome is not `allow` or `stopped` |
+| `session_id`, `tool_use_id`, `event` | From the hook payload, so a row can be joined to the session's transcript and the seven guards' rows for one call grouped |
+| `version`, `copy`, `guard_sha` | The release (`plugin.json`, or the `VERSION` file the managed installer writes), `plugin` or `managed`, and the first 12 hex digits of the SHA-256 of the guard file |
+| `second_look` | `skipped` (no disguise shape), `not-needed` (the first run decided), `nothing` (no plain spelling), `judged`, `refused` (out of time, stopped, or the library gave up or is damaged), `broke` |
+| `ms` | Milliseconds: `first` (the guard's first run), `library_wait` (waiting for the library after it), `second` (the second run), `total` |
+| `override` | The command starts with `CLAUDE_GUARD_OVERRIDE=` (whether the guard honoured it is in the guard's own override row) |
+| `via` | As in `ledger.jsonl` |
+
+Rows in `ledger.jsonl` carry the same `outcome`, `class`, `session_id`, `tool_use_id`, `event`, `version`, `copy`, `guard_sha` and `ms` beside the fields above; no field changed name or meaning. Writing a row can never hold up or change a call: an allowed call's row is written by a detached process after the wrapper has exited, and that process also removes the call's temp folder. Timings come from the change times of marker files in that folder, so no clock process runs while a call is judged. Any error while writing a row is ignored. The files are not rotated or compressed: about 300 bytes a row, seven rows per shell command with all guards wired. Guards do not write logs themselves, except an override row. A `ledger.jsonl` row carries `"via": "plain"` when the plain-spelling second pass decided: a block or an ask from the plain spelling, or one of its refusals. The daily file keeps its four fields. `[library-incomplete]` is recorded as a `block` by `guard-run.sh`, not as a guard being absent. A library that exits by itself with a code other than 0 or 3 is recorded as one `break` row whose reason begins `the plain-spelling library broke:` and carries the exit code and the library's message, with no `via`; a second guard run that breaks is recorded the same way with a reason beginning `the plain-spelling run broke:`.
 
 ## Tests
 

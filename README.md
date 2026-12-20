@@ -28,7 +28,7 @@ bash claude-safety-guards/setup.sh replay --days 7
 bash claude-safety-guards/setup.sh install
 ```
 
-**Remove** it (the guards' own settings file and the log of blocks stay):
+**Remove** it. Your settings file stays; Claude Code deletes the plugin's log of blocks with the plugin:
 
 ```bash
 bash claude-safety-guards/setup.sh uninstall

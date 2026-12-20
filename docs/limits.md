@@ -9,6 +9,7 @@ What the guards do not see or do not judge, in full.
 - Claude Code runs the guards side by side, so a shell command waits roughly 0.15 to 0.2 seconds (129 to 224 ms for five guards on an M-series Mac, measured before two more guards were added).
 - A benchmark that runs the seven hooks one after another measured about 0.7 seconds a command.
 - Remove a guard from `hooks/hooks.json` if you don't need it.
+- A guard that runs out of time refuses the command, as `[TOO_COMPLEX]`, whether or not the command is harmful. On an idle machine that takes a command built to be slow to read; on a badly overloaded one an ordinary command can hit it.
 - The second look at a command's plain spelling (below) costs time only when it starts: measured once, on one test machine, a command that does not start it adds about 1 ms (median) and one that does adds about 87 ms (median), because it starts the library and runs the guard again.
 - Any quote, backslash, brace, pipe, redirection or `;` starts it, so a command like `git commit -m "fix typo"` pays it; 41 of 142 ordinary commands tried did.
 

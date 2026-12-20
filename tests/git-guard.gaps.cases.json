@@ -2928,6 +2928,50 @@
     "why": "writes a copy elsewhere"
   },
   {
+    "name": "checkout-index all, without force",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git checkout-index -a"
+      }
+    },
+    "expect": "allow",
+    "why": "without -f it writes over no file that is there"
+  },
+  {
+    "name": "read-tree reset into the index only",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git read-tree --reset HEAD"
+      }
+    },
+    "expect": "allow",
+    "why": "no -u: only the index changes"
+  },
+  {
+    "name": "a saved patch reversed",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git apply -R fix.patch"
+      }
+    },
+    "expect": "allow",
+    "why": "a patch file, not the working tree's own diff"
+  },
+  {
+    "name": "the changed files listed",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --name-only"
+      }
+    },
+    "expect": "allow",
+    "why": "listing discards nothing"
+  },
+  {
     "name": "read-tree into the index only",
     "payload": {
       "tool_name": "Bash",

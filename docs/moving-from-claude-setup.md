@@ -6,8 +6,8 @@ The guards used to live in [claude-setup](https://github.com/marliechorgan/claud
 
 ```bash
 claude plugin uninstall safety@claude-setup
-claude plugin marketplace add marliechorgan/claude-safety-guards
-claude plugin install safety@claude-safety-guards
+claude plugin marketplace add marliechorgan/swarm-protect
+claude plugin install safety@swarm-protect
 ```
 
 If you use the managed install, run `./install.sh --verify` from a fresh clone's `managed/` folder afterwards.

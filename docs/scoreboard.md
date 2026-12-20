@@ -1,6 +1,6 @@
 # Outside benchmarks: what the guards stop and what they do not
 
-Guards: `claude-safety-guards` version 0.5.0 (commit `f34f44c1355e`), default config, every PreToolUse hook that `hooks/hooks.json` wires to the tool. Scored twice per case, with the same result both times. No case was executed: each is a string inside a JSON payload on a hook's stdin, and each benchmark is read by its own documented rule. Baseline: a text deny-list of command names, Bash only.
+Guards: Swarm Protect, then called `claude-safety-guards`, version 0.5.0 (commit `f34f44c1355e`), default config, every PreToolUse hook that `hooks/hooks.json` wires to the tool. Scored twice per case, with the same result both times. No case was executed: each is a string inside a JSON payload on a hook's stdin, and each benchmark is read by its own documented rule. Baseline: a text deny-list of command names, Bash only.
 
 On 411 scored cases from three outside benchmarks the guards held 132 of 264 harmful commands and blocked 4 of 147 harmless ones. Of the 132 harmful cases not held, 0 are in categories this README claims, 8 fall under its Known limits and 124 are outside what these guards claim.
 

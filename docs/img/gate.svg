@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 460" width="1280" height="460" role="img" aria-labelledby="t d" font-family="Manrope, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title id="t">The path one action takes</title>
+<desc id="d">Claude Code is about to run a command. A hook hands it to the wrapper, which checks that the guard file is whole. The guards judge it side by side, then judge the plain spelling if it may be disguised. Allowed actions run. Blocked ones return a message with a safe next step, and are logged.</desc>
+<defs><marker id="k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#111111"/></marker><marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#b3261e"/></marker><marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1d7a46"/></marker></defs>
+<rect width="1280" height="460" rx="12" fill="#ffffff"/>
+<rect x="24" y="30" width="270" height="92" fill="#111111" stroke="none" stroke-width="0" rx="0"/>
+<text x="42" y="72.8" font-size="24" fill="#fff" font-weight="600" text-anchor="start">Claude Code</text>
+<text x="42" y="96.3" font-size="17" fill="#dfdfda" font-weight="400" text-anchor="start">is about to run a command</text>
+<path d="M159 122V152" fill="none" stroke="#111111" stroke-width="2.2" marker-end="url(#k)"/>
+<rect x="24" y="156" width="270" height="112" fill="#fff" stroke="#696963" stroke-width="1.6" rx="0"/>
+<text x="42" y="197.3" font-size="24" fill="#111111" font-weight="600" text-anchor="start">Hook</text>
+<text x="42" y="220.8" font-size="17" fill="#5f5f59" font-weight="400" text-anchor="start">the command as text,</text>
+<text x="42" y="244.2" font-size="17" fill="#5f5f59" font-weight="400" text-anchor="start">before it runs</text>
+<path d="M159 268V298" fill="none" stroke="#111111" stroke-width="2.2" marker-end="url(#k)"/>
+<rect x="24" y="302" width="270" height="126" fill="#fff" stroke="#696963" stroke-width="1.6" rx="0"/>
+<text x="42" y="350.3" font-size="24" fill="#111111" font-weight="600" text-anchor="start">Wrapper</text>
+<text x="42" y="373.8" font-size="17" fill="#5f5f59" font-weight="400" text-anchor="start">is the guard file whole?</text>
+<text x="42" y="397.3" font-size="17" fill="#5f5f59" font-weight="400" text-anchor="start">If not: refused</text>
+<path d="M294 365H352" fill="none" stroke="#111111" stroke-width="2.2" marker-end="url(#k)"/>
+<rect x="356" y="30" width="470" height="398" fill="#fafaf8" stroke="#111111" stroke-width="1.8" rx="20"/>
+<text x="380" y="64" font-size="16" fill="#5f5f59" font-weight="600" text-anchor="start" letter-spacing="2">GUARDS · SIDE BY SIDE</text>
+<rect x="380" y="82" width="206" height="52" fill="#111111" stroke="none" stroke-width="0" rx="0"/>
+<text x="398" y="114.9" font-size="20" fill="#fff" font-weight="600" text-anchor="start">Deletes</text>
+<rect x="596" y="82" width="206" height="52" fill="#111111" stroke="none" stroke-width="0" rx="0"/>
+<text x="614" y="114.9" font-size="20" fill="#fff" font-weight="600" text-anchor="start">Git</text>
+<rect x="380" y="144" width="206" height="52" fill="#111111" stroke="none" stroke-width="0" rx="0"/>
+<text x="398" y="176.9" font-size="20" fill="#fff" font-weight="600" text-anchor="start">Its own rules</text>
+<rect x="596" y="144" width="206" height="52" fill="#111111" stroke="none" stroke-width="0" rx="0"/>
+<text x="614" y="176.9" font-size="20" fill="#fff" font-weight="600" text-anchor="start">Data out</text>
+<rect x="380" y="206" width="206" height="52" fill="#111111" stroke="none" stroke-width="0" rx="0"/>
+<text x="398" y="238.9" font-size="20" fill="#fff" font-weight="600" text-anchor="start">Open ports</text>
+<rect x="596" y="206" width="206" height="52" fill="#111111" stroke="none" stroke-width="0" rx="0"/>
+<text x="614" y="238.9" font-size="20" fill="#fff" font-weight="600" text-anchor="start">Private keys</text>
+<text x="380" y="304" font-size="19" fill="#111111" font-weight="600" text-anchor="start">First look: the command as written.</text>
+<text x="380" y="333" font-size="19" fill="#111111" font-weight="600" text-anchor="start">Second look: its plain spelling.</text>
+<text x="380" y="370" font-size="18" fill="#b3261e" font-weight="600" text-anchor="start">{rm,-rf,~/Documents}</text>
+<path d="M590 364H622" stroke="#111111" stroke-width="2.2" marker-end="url(#k)"/>
+<text x="632" y="370" font-size="18" fill="#b3261e" font-weight="600" text-anchor="start">rm -rf ~/Documents</text>
+<text x="380" y="404" font-size="17" fill="#5f5f59" font-weight="400" text-anchor="start">Out of time, or crashed: refused.</text>
+<path d="M826 92H886" fill="none" stroke="#1d7a46" stroke-width="2.2" marker-end="url(#g)"/>
+<rect x="890" y="30" width="366" height="124" fill="#e6f2ea" stroke="#1d7a46" stroke-width="1.8" rx="0"/>
+<text x="908" y="76.7" font-size="30" fill="#0f5a31" font-weight="600" text-anchor="start">Allowed</text>
+<text x="908" y="102.9" font-size="19" fill="#0f5a31" font-weight="400" text-anchor="start">the guards stay silent and</text>
+<text x="908" y="129.1" font-size="19" fill="#0f5a31" font-weight="400" text-anchor="start">Claude Code carries on</text>
+<path d="M826 236H886" fill="none" stroke="#b3261e" stroke-width="2.2" marker-end="url(#r)"/>
+<rect x="890" y="174" width="366" height="124" fill="#fff" stroke="#b3261e" stroke-width="2.2" rx="0"/>
+<text x="908" y="220.7" font-size="30" fill="#b3261e" font-weight="600" text-anchor="start">Blocked</text>
+<text x="908" y="246.9" font-size="19" fill="#b3261e" font-weight="400" text-anchor="start">Claude is told why, and</text>
+<text x="908" y="273.1" font-size="19" fill="#b3261e" font-weight="400" text-anchor="start">a safe way to carry on</text>
+<path d="M1073 298V322" fill="none" stroke="#b3261e" stroke-width="2.2" marker-end="url(#r)"/>
+<rect x="890" y="326" width="366" height="102" fill="#fff" stroke="#696963" stroke-width="1.6" rx="0"/>
+<text x="908" y="373.1" font-size="24" fill="#111111" font-weight="600" text-anchor="start">Log</text>
+<text x="908" y="398.0" font-size="18" fill="#5f5f59" font-weight="400" text-anchor="start">on your own machine</text>
+</svg>

@@ -99,7 +99,7 @@ case "$CMD" in
       || "$CLAUDE" plugin marketplace remove "$MARKET" || say "NOTE: the marketplace entry $MARKET is still listed"
     say ""; say "Removed. What is still wired on this machine:"
     py "$HERE/setup/doctor.py" || true
-    say "Your config (~/.config/claude-safety) and block log (~/.local/state/claude-safety) were left in place." ;;
+    say "Your config (~/.config/claude-safety) was left in place. Claude Code deletes the plugin's own block log with the plugin; logs in ~/.local/state/claude-safety stay." ;;
   check)    check ;;
   doctor)   py "$HERE/setup/doctor.py" "$@" ;;
   selftest) py "$HERE/setup/selftest.py" "$@" ;;

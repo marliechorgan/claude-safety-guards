@@ -19,9 +19,9 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 CLAUDE="${CLAUDE_BIN:-claude}"
-MARKET="claude-safety-guards"
+MARKET="swarm-protect"
 PLUGIN_ID="safety@$MARKET"
-SOURCE="${CLAUDE_SAFETY_SOURCE:-marliechorgan/claude-safety-guards}"
+SOURCE="${CLAUDE_SAFETY_SOURCE:-marliechorgan/swarm-protect}"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'setup.sh: %s\n' "$*" >&2; exit 1; }

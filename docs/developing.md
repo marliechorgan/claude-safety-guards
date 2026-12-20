@@ -33,7 +33,7 @@ setup.sh     install, update, uninstall, doctor, self-test and first-run replay 
 setup/       the doctor and the self-test
 test-kit/    tools to attack your own guards and replay real commands (disguises.py: the disguise stages)
 managed/     macOS installer that makes the guards impossible for a session to switch off
-docs/        the visual walkthrough (PDF and interactive HTML), every guard in full, the layers, the known limits and the scoreboard
+docs/        every guard in full, the evidence, the layers, the known limits, the scoreboard and the pictures (docs/img/)
 ```
 
 How a guard must behave (exit codes, messages, time budget, logging) is in [CONTRACT.md](../CONTRACT.md).

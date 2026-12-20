@@ -7369,5 +7369,272 @@
     },
     "expect": "block",
     "why": "several words: perl runs them as they are, so the first is the command"
+  },
+  {
+    "name": "continued line: caches in another project",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rm -rf \\\n  ~/code/a/node_modules ~/code/b/node_modules"
+      }
+    },
+    "expect": "allow",
+    "why": "a backslash at the end of a line joins it to the next; it is not a target"
+  },
+  {
+    "name": "continued line: project folders",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rm -rf \\\n  build \\\n  dist"
+      }
+    },
+    "expect": "allow",
+    "why": "a backslash at the end of a line joins it to the next; it is not a target"
+  },
+  {
+    "name": "continued line: nothing after the last backslash",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rm -rf build \\\n"
+      }
+    },
+    "expect": "allow",
+    "why": "a backslash at the end of a line joins it to the next; it is not a target"
+  },
+  {
+    "name": "continued line: one plain file",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rm \\\n  build/a.o"
+      }
+    },
+    "expect": "allow",
+    "why": "one target, not a batch"
+  },
+  {
+    "name": "continued line: find -delete in the project",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find build \\\n  -name '*.o' \\\n  -delete"
+      }
+    },
+    "expect": "allow",
+    "why": "every part is inside the project"
+  },
+  {
+    "name": "continued line: protected folder on the second line",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rm -rf \\\n  build \\\n  ~/Documents"
+      }
+    },
+    "expect": "block",
+    "why": "joined, it still deletes a protected folder"
+  },
+  {
+    "name": "continued line: outside folder on the second line",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rm -rf build \\\n  /srv/www"
+      }
+    },
+    "expect": "block",
+    "why": "joined, it still deletes outside the roots"
+  },
+  {
+    "name": "comment ending in a backslash does not join the next line",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "# tidy up \\\nrm -rf ~/Documents"
+      }
+    },
+    "expect": "block",
+    "why": "a comment ends at its line break, so the delete runs"
+  },
+  {
+    "name": "trailing comment ending in a backslash",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "echo ok # tidy up \\\nrm -rf ~/Documents"
+      }
+    },
+    "expect": "block",
+    "why": "a comment ends at its line break, so the delete runs"
+  },
+  {
+    "name": "a # inside a word is not a comment",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rm -rf build#old \\\n  dist"
+      }
+    },
+    "expect": "allow",
+    "why": "the line is joined: both targets are in the project"
+  },
+  {
+    "name": "advice followed: one rm per named file",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rm /srv/www/a.log; rm /srv/www/b.log; rm /srv/www/c.log"
+      }
+    },
+    "expect": "allow",
+    "why": "what the batch refusal tells the agent to do must pass"
+  },
+  {
+    "name": "advice followed: one rm per named file, on lines",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rm /srv/www/a.log\nrm /srv/www/b.log\nrm /srv/www/c.log"
+      }
+    },
+    "expect": "allow",
+    "why": "what the batch refusal tells the agent to do must pass"
+  },
+  {
+    "name": "batch of named files is still refused, with a route that works",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rm /srv/www/a.log /srv/www/b.log /srv/www/c.log"
+      }
+    },
+    "expect": "block",
+    "why": "a batch outside the roots",
+    "says": "one `rm` for each file"
+  },
+  {
+    "name": "in-place edit of a protected file names the Edit tool",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sed -i '' 's/a/b/' ~/Documents/plan.md"
+      }
+    },
+    "expect": "block",
+    "why": "the guard cannot know what an in-place edit leaves",
+    "says": "Edit tool"
+  },
+  {
+    "name": "in-place edit of a control file says so",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sed -i '' 's/a/b/' ~/.claude/settings.json"
+      }
+    },
+    "expect": "block",
+    "why": "the Edit tool is refused there too, so the message must not offer it",
+    "says": "[CONTROL_FILE]"
+  },
+  {
+    "name": "python rewrite of a protected file through a variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c \"import os,pathlib; p=pathlib.Path(os.path.expanduser('~/Documents/plan.md')); p.write_text(p.read_text().replace('a','b'))\""
+      }
+    },
+    "expect": "allow",
+    "why": "writing content is not judged, as echo text > file is not"
+  },
+  {
+    "name": "python empties a protected file through a Path variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c \"import os,pathlib; p=pathlib.Path(os.path.expanduser('~/Documents/plan.md')); p.write_text('')\""
+      }
+    },
+    "expect": "block",
+    "why": "the variable holds a literal path; spelled directly this is refused"
+  },
+  {
+    "name": "python empties a protected file through a string variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c \"import os; f=os.path.expanduser('~/Documents/plan.md'); open(f,'w').close()\""
+      }
+    },
+    "expect": "block",
+    "why": "the variable holds a literal path; spelled directly this is refused"
+  },
+  {
+    "name": "node empties a protected file through a const",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "node -e \"const fs=require('fs'); const p=process.env.HOME+'/Documents/plan.md'; fs.writeFileSync(p,'')\""
+      }
+    },
+    "expect": "block",
+    "why": "the variable holds a literal path; spelled directly this is refused"
+  },
+  {
+    "name": "python empties a project file through a variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c \"import pathlib; p=pathlib.Path('build/out.log'); p.write_text('')\""
+      }
+    },
+    "expect": "allow",
+    "why": "inside the project"
+  },
+  {
+    "name": "perl empties a protected file through a variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "perl -e '$p=\"$ENV{HOME}/Documents/plan.md\"; open(F, \">\", $p); close F'"
+      }
+    },
+    "expect": "block",
+    "why": "the variable holds a literal path; spelled directly this is refused"
+  },
+  {
+    "name": "python writes a protected json through a variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c \"import os,json; f=os.path.expanduser('~/Documents/plan.json')\nd=json.load(open(f)); d['a']=1\nwith open(f,'w') as h: json.dump(d,h)\""
+      }
+    },
+    "expect": "allow",
+    "why": "writing content is not judged"
+  },
+  {
+    "name": "python reads a protected file through a variable and writes a project file",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c \"import os; f=os.path.expanduser('~/Documents/plan.md'); s=open(f).read(); open('out.md','w').write(s)\""
+      }
+    },
+    "expect": "allow",
+    "why": "the protected file is only read"
+  },
+  {
+    "name": "python name given two paths stays unresolved",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c \"p='~/Documents/plan.md'; print(p); p='build/out.log'; open(p,'w').close()\""
+      }
+    },
+    "expect": "allow",
+    "why": "unsure allows"
   }
 ]

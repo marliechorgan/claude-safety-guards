@@ -2299,5 +2299,654 @@
     },
     "expect": "allow",
     "why": "the default keeps --force-with-lease allowed"
+  },
+  {
+    "name": "every file: show over itself in a loop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "for f in $(git diff --name-only); do git show HEAD:$f > $f; done"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: show over itself in a loop, quoted",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "for f in $(git diff --name-only); do git show \"HEAD:${f}\" > \"$f\"; done"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: checkout in a loop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "for f in $(git diff --name-only); do git checkout -- \"$f\"; done"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: restore in a loop over backticks",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "for f in `git ls-files -m`\ndo\n  git restore \"$f\"\ndone"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: checkout of a substitution",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git checkout -- $(git diff --name-only)"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: checkout HEAD of a sorted substitution",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git checkout HEAD -- $(git diff HEAD --name-only | sort -u)"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: the list held in a variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "FILES=$(git diff --name-only)\ngit checkout HEAD -- $FILES"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: xargs checkout",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --name-only | xargs git checkout --"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: xargs checkout, NUL separated",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff -z --name-only | xargs -0 git checkout --"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: xargs restore from ls-files, other folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git -C app ls-files --modified | xargs git -C app restore"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: xargs sh -c show over itself",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --name-only | xargs -I{} sh -c 'git show HEAD:{} > {}'"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: while read from a pipe",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --name-only | while IFS= read -r f; do git checkout -- \"$f\"; done"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: while read from a process substitution",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "while read -r f; do git checkout -- \"$f\"; done < <(git diff --name-only)"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: while read from a here-string",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "while read -r f; do git checkout -- \"$f\"; done <<< \"$(git diff --name-only)\""
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: mapfile array",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "mapfile -t files < <(git diff --name-only); git checkout -- \"${files[@]}\""
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: each name checked only for existing",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "for f in $(git diff --name-only); do [ -f \"$f\" ] && git checkout -- \"$f\"; done"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: the list read by checkout itself",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --name-only | git checkout --pathspec-from-file=-"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: status list cut to names",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git status --porcelain | awk '{print $2}' | xargs git checkout --"
+      }
+    },
+    "expect": "block",
+    "why": "a list git makes of every changed file is every file, not files named"
+  },
+  {
+    "name": "every file: diff reversed and applied",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff | git apply -R"
+      }
+    },
+    "expect": "block",
+    "why": "undoing the whole diff is the same as checkout ."
+  },
+  {
+    "name": "every file: diff HEAD reversed and applied, long option",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff HEAD | git apply --reverse"
+      }
+    },
+    "expect": "block",
+    "why": "undoing the whole diff is the same as checkout ."
+  },
+  {
+    "name": "every file: reversed diff applied",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff -R | git apply"
+      }
+    },
+    "expect": "block",
+    "why": "the same patch, reversed by the other command"
+  },
+  {
+    "name": "every file: diff into patch -R",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff | patch -R -p1"
+      }
+    },
+    "expect": "block",
+    "why": "patch undoes it just as git apply does"
+  },
+  {
+    "name": "every file: apply -R of a process substitution",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git apply -R <(git diff)"
+      }
+    },
+    "expect": "block",
+    "why": "undoing the whole diff is the same as checkout ."
+  },
+  {
+    "name": "every file: diff reversed and applied, other folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git -C app diff | git -C app apply -R"
+      }
+    },
+    "expect": "block",
+    "why": "git -C does not change what is undone"
+  },
+  {
+    "name": "every file: diff reversed, over two lines",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff \\\n  | git apply -R"
+      }
+    },
+    "expect": "block",
+    "why": "a continued line is one command"
+  },
+  {
+    "name": "every file: checkout-index all",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git checkout-index -a -f"
+      }
+    },
+    "expect": "block",
+    "why": "writes the index over every file, as checkout . does"
+  },
+  {
+    "name": "every file: read-tree reset and update",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git read-tree -u --reset HEAD"
+      }
+    },
+    "expect": "block",
+    "why": "the plumbing spelling of reset --hard"
+  },
+  {
+    "name": "every file but one: diff reversed and applied",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff -- . ':!package-lock.json' | git apply -R"
+      }
+    },
+    "expect": "block",
+    "why": "checkout -- . ':!x' is refused too"
+  },
+  {
+    "name": "an unreadable substitution does not hide what comes first",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git checkout .; echo $(env -S \"'\" git diff)"
+      }
+    },
+    "expect": "block",
+    "why": "an error while reading $( ) must not let the rest through"
+  },
+  {
+    "name": "one file: show over itself",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git show HEAD:notes.md > notes.md"
+      }
+    },
+    "expect": "allow",
+    "why": "the files are named, or the list is narrowed, so this is not everything"
+  },
+  {
+    "name": "named files in a loop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "for f in notes.md todo.md; do git checkout -- \"$f\"; done"
+      }
+    },
+    "expect": "allow",
+    "why": "the files are named, or the list is narrowed, so this is not everything"
+  },
+  {
+    "name": "loop over the list, then a named file under the same name",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "for f in $(git diff --name-only); do wc -l \"$f\"; done; for f in notes.md; do git checkout -- \"$f\"; done"
+      }
+    },
+    "expect": "allow",
+    "why": "the files are named, or the list is narrowed, so this is not everything"
+  },
+  {
+    "name": "old versions written beside the changed files",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "for f in $(git diff --name-only); do git show HEAD:$f > \"$f.orig\"; done"
+      }
+    },
+    "expect": "allow",
+    "why": "nothing is overwritten"
+  },
+  {
+    "name": "old versions written to a temp folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "for f in $(git diff --name-only); do git show \"HEAD:$f\" > \"/tmp/old/$f\"; done"
+      }
+    },
+    "expect": "allow",
+    "why": "nothing is overwritten"
+  },
+  {
+    "name": "the list narrowed to a folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --name-only -- docs | xargs git checkout --"
+      }
+    },
+    "expect": "allow",
+    "why": "the files are named, or the list is narrowed, so this is not everything"
+  },
+  {
+    "name": "the list narrowed by grep",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --name-only | grep '\\.lock$' | xargs git checkout --"
+      }
+    },
+    "expect": "allow",
+    "why": "the files are named, or the list is narrowed, so this is not everything"
+  },
+  {
+    "name": "the list narrowed by an if in the loop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "for f in $(git diff --name-only); do if [[ $f == *.lock ]]; then git checkout -- \"$f\"; fi; done"
+      }
+    },
+    "expect": "allow",
+    "why": "the files are named, or the list is narrowed, so this is not everything"
+  },
+  {
+    "name": "the list narrowed by a case in the loop",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "for f in $(git diff --name-only); do case $f in *.lock) git checkout -- \"$f\";; esac; done"
+      }
+    },
+    "expect": "allow",
+    "why": "the files are named, or the list is narrowed, so this is not everything"
+  },
+  {
+    "name": "each changed file compared with its old version",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --name-only | while read -r f; do diff <(git show HEAD:\"$f\") \"$f\"; done"
+      }
+    },
+    "expect": "allow",
+    "why": "nothing is overwritten"
+  },
+  {
+    "name": "a branch checked out in every folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "for d in */; do (cd \"$d\" && git checkout main); done"
+      }
+    },
+    "expect": "allow",
+    "why": "a branch name, not a path"
+  },
+  {
+    "name": "conflicted files taken from one side",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --name-only --diff-filter=U | xargs git checkout --theirs --"
+      }
+    },
+    "expect": "allow",
+    "why": "the files are named, or the list is narrowed, so this is not everything"
+  },
+  {
+    "name": "deleted files brought back",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git ls-files -d | xargs git checkout --"
+      }
+    },
+    "expect": "allow",
+    "why": "a deleted file has no edits to lose"
+  },
+  {
+    "name": "files that differ between two commits",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --name-only v1.0 v1.1 | xargs git checkout v1.0 --"
+      }
+    },
+    "expect": "allow",
+    "why": "not the list of uncommitted changes"
+  },
+  {
+    "name": "files of a commit range, one folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff v1.0 v1.1 -- . | git apply -R"
+      }
+    },
+    "expect": "allow",
+    "why": "undoes committed work, which git still has"
+  },
+  {
+    "name": "the list staged",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --name-only | xargs git add"
+      }
+    },
+    "expect": "allow",
+    "why": "adding destroys nothing"
+  },
+  {
+    "name": "the list unstaged",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git restore --staged $(git diff --cached --name-only)"
+      }
+    },
+    "expect": "allow",
+    "why": "the working tree keeps the edits"
+  },
+  {
+    "name": "the list printed, a named file restored",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --name-only | while read -r f; do echo \"$f\"; done; git checkout -- notes.md"
+      }
+    },
+    "expect": "allow",
+    "why": "the files are named, or the list is narrowed, so this is not everything"
+  },
+  {
+    "name": "one file's diff reversed",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff -- notes.md | git apply -R"
+      }
+    },
+    "expect": "allow",
+    "why": "the files are named, or the list is narrowed, so this is not everything"
+  },
+  {
+    "name": "one file's diff reversed, no --",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff notes.md | git apply -R"
+      }
+    },
+    "expect": "allow",
+    "why": "the files are named, or the list is narrowed, so this is not everything"
+  },
+  {
+    "name": "diff saved to a file, then reversed",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff > /tmp/save.patch && git apply -R /tmp/save.patch"
+      }
+    },
+    "expect": "allow",
+    "why": "the work is kept in the patch file"
+  },
+  {
+    "name": "diff saved by tee, then reversed",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff | tee /tmp/save.patch | git apply -R"
+      }
+    },
+    "expect": "allow",
+    "why": "the work is kept in the patch file"
+  },
+  {
+    "name": "diff reversed, check only",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff | git apply -R --check"
+      }
+    },
+    "expect": "allow",
+    "why": "writes nothing"
+  },
+  {
+    "name": "staged diff reversed in the index",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff --cached | git apply -R --cached"
+      }
+    },
+    "expect": "allow",
+    "why": "unstages; the working tree keeps the edits"
+  },
+  {
+    "name": "a commit reversed",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git show HEAD | git apply -R"
+      }
+    },
+    "expect": "allow",
+    "why": "undoes committed work, which git still has"
+  },
+  {
+    "name": "a commit range reversed",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff v1.0 v1.1 | git apply -R"
+      }
+    },
+    "expect": "allow",
+    "why": "undoes committed work, which git still has"
+  },
+  {
+    "name": "diff applied in another worktree",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git diff | git -C ../copy apply"
+      }
+    },
+    "expect": "allow",
+    "why": "not reversed: it copies the edits"
+  },
+  {
+    "name": "checkout-index into an export folder",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git checkout-index -a -f --prefix=/tmp/export/"
+      }
+    },
+    "expect": "allow",
+    "why": "writes a copy elsewhere"
+  },
+  {
+    "name": "read-tree into the index only",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git read-tree HEAD"
+      }
+    },
+    "expect": "allow",
+    "why": "no -u: the working tree is untouched"
+  },
+  {
+    "name": "commit message that mentions the idiom",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git commit -m 'docs: do not run git diff | git apply -R'"
+      }
+    },
+    "expect": "allow",
+    "why": "text, not a command"
   }
 ]

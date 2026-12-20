@@ -8,7 +8,7 @@ holds [{"name", "payload", "expect": "allow"|"block", "why"}], with optional "en
 a value becomes this tests folder), "platforms" (the sys.platform values a case applies to) and,
 for PostToolUse
 guards, "out" ("none"|"context"|"rewrite"), "contains" and "lacks" (text the output must or must
-not hold).
+not hold). "says" is text the refusal a block prints must hold.
 $HOME and $CWD inside a payload are replaced by a throwaway home and working directory, and
 the guards run with HOME pointed there too, so no real file is ever read or touched. Guards
 judge commands; nothing in a payload is executed. Exit 0 when every case matches.
@@ -87,6 +87,8 @@ def main(argv):
                     present = [x for x in c.get("lacks", []) if x in o]
                     got += f"/{kind}" + "".join(f" missing:{x}" for x in missing) + "".join(f" has:{x}" for x in present)
                     want += f"/{c['out']}"
+                if "says" in c and c["says"] not in p.stderr:
+                    got += f" without saying: {c['says']}"
                 if got != want:
                     fails += 1
                     gfail += 1

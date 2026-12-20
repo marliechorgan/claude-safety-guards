@@ -20,7 +20,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 PY = [sys.executable, "-I", "-S"]
-PLUGIN_ID = "safety@claude-safety-guards"
+PLUGIN_ID = "safety@swarm-protect"
 VERBOSE = "-v" in sys.argv
 results = []
 
@@ -230,13 +230,13 @@ STUB = r'''#!/bin/bash
 echo "$*" >> "$STUB_LOG"
 F="$HOME/.claude/plugins/installed_plugins.json"
 case "$*" in
-  "plugin marketplace list") [ -f "$HOME/.market" ] && echo claude-safety-guards ;;
+  "plugin marketplace list") [ -f "$HOME/.market" ] && echo swarm-protect ;;
   "plugin marketplace add "*) touch "$HOME/.market" ;;
   "plugin marketplace remove "*) rm -f "$HOME/.market" ;;
-  "plugin install safety@claude-safety-guards")
+  "plugin install safety@swarm-protect")
     mkdir -p "$(dirname "$F")"
-    printf '{"version": 2, "plugins": {"safety@claude-safety-guards": [{"scope": "user", "installPath": "%s"}]}}' "$STUB_ROOT" > "$F" ;;
-  "plugin uninstall safety@claude-safety-guards") rm -f "$F" ;;
+    printf '{"version": 2, "plugins": {"safety@swarm-protect": [{"scope": "user", "installPath": "%s"}]}}' "$STUB_ROOT" > "$F" ;;
+  "plugin uninstall safety@swarm-protect") rm -f "$F" ;;
 esac
 exit 0
 '''
@@ -262,7 +262,7 @@ def test_setup_sh(base):
     check("setup.sh update: refuses when nothing is installed", rc == 1 and "not installed" in out, out)
     rc, out, calls = setup("install")
     check("setup.sh install: adds the marketplace, installs, ends in the self-test",
-          rc == 0 and "plugin marketplace add marliechorgan/claude-safety-guards" in calls
+          rc == 0 and "plugin marketplace add marliechorgan/swarm-protect" in calls
           and "plugin install " + PLUGIN_ID in calls and "RESULT: clean" in out
           and out.rstrip().splitlines()[-3].startswith("SELF-TEST PASSED"), out + calls)
     rc, out, calls = setup("install")
@@ -270,7 +270,7 @@ def test_setup_sh(base):
           rc == 0 and "plugin install" not in calls and "SELF-TEST PASSED" in out, out + calls)
     rc, out, calls = setup("update")
     check("setup.sh update: refreshes, updates, ends in the self-test",
-          rc == 0 and "plugin marketplace update claude-safety-guards" in calls
+          rc == 0 and "plugin marketplace update swarm-protect" in calls
           and "plugin update " + PLUGIN_ID in calls and "SELF-TEST PASSED" in out, out + calls)
     # Planted fault: the installed copy's guard allows everything, so install and update must fail.
     write(os.path.join(good, "guards", "git-guard.sh"), "#!/bin/bash\ncat >/dev/null\nexit 0\n")
@@ -280,7 +280,7 @@ def test_setup_sh(base):
     rc, out, calls = setup("uninstall")
     check("setup.sh uninstall: removes the plugin and the marketplace entry",
           rc == 0 and "plugin uninstall " + PLUGIN_ID in calls
-          and "plugin marketplace remove claude-safety-guards" in calls and "NOT WIRED" in out, out + calls)
+          and "plugin marketplace remove swarm-protect" in calls and "NOT WIRED" in out, out + calls)
     rc, out, calls = setup("install", "--bogus")
     check("setup.sh: an unknown option changes nothing", rc == 1 and calls == "", out + calls)
 

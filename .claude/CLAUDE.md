@@ -1,6 +1,6 @@
 # Working on this repo
 
-A Claude Code marketplace holding one plugin, `safety`, at the repo root: guard hooks, their tests, a test kit and a macOS managed installer. It is public: everything committed here is published.
+Swarm Protect: a Claude Code marketplace (`swarm-protect`) holding one plugin, `safety`, at the repo root: guard hooks, their tests, a test kit and a macOS managed installer. It is public: everything committed here is published.
 
 ## Checks (run before every commit)
 - `python3 tests/run_cases.py` and `python3 tests/test_guard_run.py`: every guard's cases and the wrapper.
@@ -12,9 +12,12 @@ A Claude Code marketplace holding one plugin, `safety`, at the repo root: guard 
 - `claude plugin validate .`
 
 ## Rules
+- **Names:** the project is Swarm Protect. The plugin is still `safety`, and `~/.config/claude-safety`, the `CLAUDE_SAFETY_*` variables, `CLAUDE_GUARD_OVERRIDE`, the managed folder and the guard file names keep their old names, because installed copies depend on them. Claim support for Claude Code only.
 - **Nothing personal.** No real names, emails, company or client names, private paths, internal ids or real command history. Examples are invented (`~/Projects/app`, `example.net`).
 - **Test cases are synthetic.** Never add cases taken from real transcripts.
 - **Guards:** follow [CONTRACT.md](../CONTRACT.md) (exit 2 + a `DO THIS INSTEAD:` line to block, fail open on uncertainty, stdlib Python via `python3 -I -S`, bash 3.2). Every protection gets an allow case and a block case, including disguised forms.
 - **Licences:** new files are MIT. `guards/command-guard.sh` is AGPL-3.0-or-later (derived from Tura); keep its header.
-- **README:** the first screen says what the guards stop and how to install them; keep it short. Detail goes in `docs/guards.md` (every guard in full), `docs/limits.md` (what is not judged) and `docs/layers.md` (how to set it up). A new limit goes in `docs/limits.md`; a new guard goes in the README table and `docs/guards.md`.
-- **Walkthrough:** `docs/how-it-works.html` is one self-contained file with no build step and no outside requests. `docs/how-it-works.pdf` is printed from it (Chrome, A4, background graphics on, no headers or footers); update both together, and re-check any figure or message you change against the real guards.
+- **README:** the first screen says what the guards stop, who they are for, and how to try, install and remove them; keep it short. Detail goes in `docs/guards.md` (every guard in full), `docs/limits.md` (what is not judged), `docs/layers.md` (how to set it up) and `docs/developing.md` (tests and folders). A new limit goes in `docs/limits.md`; a new guard goes in the README table and `docs/guards.md`.
+- **Demo:** the guard's message in `docs/demo.svg` is copied from a real run. If the message changes, redraw it.
+- **Comparison table:** it quotes other projects and carries the date it was read. Re-read the sources before changing a cell, and move the date.
+- **Pictures:** the README explains itself with the SVGs in `docs/img/`: plain files with no outside fonts, on a white card so they read in light and dark. They carry figures, limits and guard names, so check them when any of those change, and keep each `alt` text true. `docs/evidence.md` holds the results in full.

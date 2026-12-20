@@ -29,12 +29,12 @@ One gap stays, the same one the plugin has today: a script the agent writes and 
 
 ## What happens to each verdict
 
-`guard-run.sh` is the one place every guard's answer passes through, so the change is made there and no guard is touched.
+`guard-run.sh` is the one place every guard's answer passes through, so the change is made there and no guard is touched. The log keeps the real verdict; one extra field, `enforced`, says whether it was acted on.
 
 | Verdict | In the trial |
 |---|---|
-| Block or ask | Logged as `would-block`, then allowed. Claude is told nothing, so it behaves as it would with no guards |
-| **Hard floor** (protected folders, disks, backups, the agent's own rules) | Also logged and allowed, marked `floor`, and listed first in the report |
+| Block or ask | Logged as it is today, with `enforced: false`, then allowed. Claude is told nothing, so it behaves as it would with no guards |
+| **Hard floor** (protected folders, disks, backups, the agent's own rules) | Also logged and allowed. The report knows a floor by its guard and class, and lists floors first |
 | Out of time (`TOO_COMPLEX`) | Logged and allowed, counted apart: it usually means a slow machine, not a risky command |
 | Guard file missing or damaged | Logged and allowed, and shown at the next session start |
 | The wrapper itself crashes or passes the hook's time limit | Still blocked. Claude Code does that, from the plugin's `onFailure` setting, before any of this code can decide |
@@ -58,7 +58,11 @@ Would have been blocked: 9 of 640 distinct commands
 To see them: bash setup.sh trial --list
 ```
 
-Counts only by default, like `replay`. `--list` adds each command from the log, shortened and with secrets redacted, beside the setting that would allow it. A command tried five times counts once. The total needs the wrapper to count allowed commands, which it does not do today: a number only, never the text.
+Counts only by default, like `replay`. `--list` adds each blocked command, shortened and with secrets redacted, beside the setting that would allow it.
+
+**The report has no log of its own.** It reads the guards' ordinary log and keeps the rows with `enforced: false`. That log has rows only for refusals today. A planned change gives it what the report needs: a row for every call, with no command text on allowed ones; a separate outcome for running out of time; a salted hash that groups five tries at one command; and the call's own id, so that a call two guards object to counts once.
+
+So trial mode adds one field and one reader, and should be built after that log, not beside it. While nothing is blocked the agent could also write to the log, so the report is a guide for an honest week, not evidence against a hostile agent.
 
 ## Switching to blocking
 
@@ -80,4 +84,5 @@ Each must fail on a version with the matching mistake planted in it.
 - The key misspelt, or the file broken: still blocks.
 - The managed copy with the key present: still blocks.
 - A Write, a shell redirect and `setup.sh trial --start` from a session, with the guards blocking: all refused.
-- Every must-block case in `tests/`, in the trial: exit 0, nothing printed, exactly one `would-block` row.
+- Every must-block case in `tests/`, in the trial: exit 0, nothing printed, the same `outcome` in the log as when blocking, and `enforced: false`.
+- The report on a log with a repeated command, a call two guards object to, and a time refusal: each counted once, under the right line.

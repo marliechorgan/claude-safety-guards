@@ -43,7 +43,7 @@ python3 -I -S - 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
 import functools, os, re, shlex, sys
 
 # ---- Budget: the one place a guard fails closed (CONTRACT.md, "Time and size budget") ----
-# Claude Code lets a command run when its hook passes the hook timeout (10 s), and a short
+# Claude Code lets a command run when its hook passes the hook timeout, and a short
 # command can be shaped to make a parser slow, so a timeout is a bypass anyone can force.
 # The judging runs in a child process; this parent waits BUDGET_SECONDS at most and then
 # refuses the command. Waiting from outside also stops a child stuck in one long C call (a

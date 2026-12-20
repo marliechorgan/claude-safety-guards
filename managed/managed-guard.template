@@ -40,4 +40,4 @@ exec /usr/bin/env -i ${keep[@]+"${keep[@]}"} PYTHONNOUSERSITE=1 PYTHONDONTWRITEB
   HOME="@HOME@" PATH="@PYDIR@:/usr/bin:/bin:/usr/sbin:/sbin" \
   TMPDIR="$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)" \
   CLAUDE_SAFETY_CONFIG="$D/config.json" CLAUDE_SAFETY_LOG_DIR="@LOGDIR@" \
-  /bin/bash -p "$D/guards/guard-run.sh" "$D/guards/$1"
+  /bin/bash -p "$D/guards/guard-run.sh" "$D/guards/$1" "${@:2}"

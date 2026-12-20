@@ -19,9 +19,9 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 CLAUDE="${CLAUDE_BIN:-claude}"
-MARKET="claude-safety-guards"
+MARKET="swarm-protect"
 PLUGIN_ID="safety@$MARKET"
-SOURCE="${CLAUDE_SAFETY_SOURCE:-marliechorgan/claude-safety-guards}"
+SOURCE="${CLAUDE_SAFETY_SOURCE:-marliechorgan/swarm-protect}"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'setup.sh: %s\n' "$*" >&2; exit 1; }
@@ -99,7 +99,7 @@ case "$CMD" in
       || "$CLAUDE" plugin marketplace remove "$MARKET" || say "NOTE: the marketplace entry $MARKET is still listed"
     say ""; say "Removed. What is still wired on this machine:"
     py "$HERE/setup/doctor.py" || true
-    say "Your config (~/.config/claude-safety) and block log (~/.local/state/claude-safety) were left in place." ;;
+    say "Your config (~/.config/claude-safety) was left in place. Claude Code deletes the plugin's own block log with the plugin; logs in ~/.local/state/claude-safety stay." ;;
   check)    check ;;
   doctor)   py "$HERE/setup/doctor.py" "$@" ;;
   selftest) py "$HERE/setup/selftest.py" "$@" ;;

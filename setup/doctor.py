@@ -18,6 +18,8 @@ timeout and its failure setting (onFailure). It flags:
             managed settings, or two inside them, are.
   MISSING   a guard file, its wrapper, or a library a guard or its wrapper reads
             (lib/safety-config.py, lib/unmask.py) is not where the wiring points, or is empty.
+  TIMEOUT   a hook tells guard-run.sh a longer time (--hook-timeout N) than its own timeout, so
+            Claude Code can stop waiting before the wrapper has decided.
 
 Exit 0 when guards are wired and nothing is flagged, 1 otherwise. Standard library only.
 """
@@ -104,6 +106,8 @@ def wirings(hooks, source, layer, home, plugin_root=None):
                     rows.append({"guard": base, "path": t, "wrapper": wrapper, "event": event,
                                  "matcher": group.get("matcher") or "*", "source": source,
                                  "layer": layer, "timeout": h.get("timeout"),
+                                 "told": toks[toks.index("--hook-timeout") + 1]
+                                 if "--hook-timeout" in toks[:-1] else None,
                                  "onFailure": h.get("onFailure")})
     return rows
 
@@ -175,6 +179,13 @@ def check(rows):
     if {r["layer"] for r in rows} == {"session", "managed"}:
         notes.append("guards run from the managed settings and from one other place: that is the "
                      "designed setup (a call needs both copies to allow it)")
+    # A wrapper told it has longer than the hook really waits (a hand copy whose timeout was lowered).
+    for r in rows:
+        told, real = r.get("told"), r.get("timeout")
+        if told is not None and re.match(r"^[1-9][0-9]{0,2}$", told) and isinstance(real, (int, float)) \
+                and int(told) > real:
+            problems.append("TIMEOUT  %s from %s: the hook waits %ss but tells the wrapper %ss; set "
+                            "--hook-timeout to the timeout" % (r["guard"], r["source"], real, told))
     # Missing files.
     done = set()
     for r in rows:

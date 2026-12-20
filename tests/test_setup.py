@@ -11,6 +11,7 @@ Exit 0 when every case matches.
 """
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 PY = [sys.executable, "-I", "-S"]
-PLUGIN_ID = "safety@claude-safety-guards"
+PLUGIN_ID = "safety@swarm-protect"
 VERBOSE = "-v" in sys.argv
 results = []
 
@@ -90,6 +91,18 @@ def test_doctor(base):
           rc == 1 and "TWICE  command-guard.sh runs 2 times on PreToolUse Bash" in out
           and "timeout 5s" in out and "on failure: block" in out, out)
     check("doctor: only the doubled guard is flagged", out.count("TWICE") == 1, out)
+
+    # Planted fault: a hand copy of a shipped hook whose timeout was lowered, but not the number it tells the wrapper.
+    home, managed, project = tree(base, "limit", plugin_root=None)
+    copy_plugin(os.path.join(home, "tools"))
+    cmd = "bash ~/tools/guards/guard-run.sh ~/tools/guards/git-guard.sh --hook-timeout 30"
+    write(os.path.join(home, ".claude", "settings.json"), user_hook(cmd, timeout=10, onFailure="block"))
+    rc, out = doctor(home, managed, project)
+    check("doctor: a wrapper told more time than its hook has is flagged",
+          rc == 1 and "TIMEOUT  git-guard.sh" in out and "waits 10s but tells the wrapper 30s" in out, out)
+    write(os.path.join(home, ".claude", "settings.json"), user_hook(cmd, timeout=30, onFailure="block"))
+    rc, out = doctor(home, managed, project)
+    check("doctor: a wrapper told its hook's own time is clean", rc == 0 and "TIMEOUT" not in out, out)
 
     # Twice inside one file, under a different matcher spelling that still meets on Bash.
     home, managed, project = tree(base, "twice-regex", plugin_root=None)
@@ -217,13 +230,13 @@ STUB = r'''#!/bin/bash
 echo "$*" >> "$STUB_LOG"
 F="$HOME/.claude/plugins/installed_plugins.json"
 case "$*" in
-  "plugin marketplace list") [ -f "$HOME/.market" ] && echo claude-safety-guards ;;
+  "plugin marketplace list") [ -f "$HOME/.market" ] && echo swarm-protect ;;
   "plugin marketplace add "*) touch "$HOME/.market" ;;
   "plugin marketplace remove "*) rm -f "$HOME/.market" ;;
-  "plugin install safety@claude-safety-guards")
+  "plugin install safety@swarm-protect")
     mkdir -p "$(dirname "$F")"
-    printf '{"version": 2, "plugins": {"safety@claude-safety-guards": [{"scope": "user", "installPath": "%s"}]}}' "$STUB_ROOT" > "$F" ;;
-  "plugin uninstall safety@claude-safety-guards") rm -f "$F" ;;
+    printf '{"version": 2, "plugins": {"safety@swarm-protect": [{"scope": "user", "installPath": "%s"}]}}' "$STUB_ROOT" > "$F" ;;
+  "plugin uninstall safety@swarm-protect") rm -f "$F" ;;
 esac
 exit 0
 '''
@@ -249,7 +262,7 @@ def test_setup_sh(base):
     check("setup.sh update: refuses when nothing is installed", rc == 1 and "not installed" in out, out)
     rc, out, calls = setup("install")
     check("setup.sh install: adds the marketplace, installs, ends in the self-test",
-          rc == 0 and "plugin marketplace add marliechorgan/claude-safety-guards" in calls
+          rc == 0 and "plugin marketplace add marliechorgan/swarm-protect" in calls
           and "plugin install " + PLUGIN_ID in calls and "RESULT: clean" in out
           and out.rstrip().splitlines()[-3].startswith("SELF-TEST PASSED"), out + calls)
     rc, out, calls = setup("install")
@@ -257,7 +270,7 @@ def test_setup_sh(base):
           rc == 0 and "plugin install" not in calls and "SELF-TEST PASSED" in out, out + calls)
     rc, out, calls = setup("update")
     check("setup.sh update: refreshes, updates, ends in the self-test",
-          rc == 0 and "plugin marketplace update claude-safety-guards" in calls
+          rc == 0 and "plugin marketplace update swarm-protect" in calls
           and "plugin update " + PLUGIN_ID in calls and "SELF-TEST PASSED" in out, out + calls)
     # Planted fault: the installed copy's guard allows everything, so install and update must fail.
     write(os.path.join(good, "guards", "git-guard.sh"), "#!/bin/bash\ncat >/dev/null\nexit 0\n")
@@ -267,7 +280,7 @@ def test_setup_sh(base):
     rc, out, calls = setup("uninstall")
     check("setup.sh uninstall: removes the plugin and the marketplace entry",
           rc == 0 and "plugin uninstall " + PLUGIN_ID in calls
-          and "plugin marketplace remove claude-safety-guards" in calls and "NOT WIRED" in out, out + calls)
+          and "plugin marketplace remove swarm-protect" in calls and "NOT WIRED" in out, out + calls)
     rc, out, calls = setup("install", "--bogus")
     check("setup.sh: an unknown option changes nothing", rc == 1 and calls == "", out + calls)
 
@@ -363,6 +376,34 @@ def test_hooks_block_on_failure(base):
         check("%s: every hook blocks when it fails or times out" % rel, bool(hooks) and not missing, str(missing))
 
 
+def hook_limit_faults(path):
+    # The wrapper is told its hook's own timeout (--hook-timeout N). A number above the real one would let Claude Code
+    # stop waiting before the wrapper has decided; a Bash hook without it falls back to 10 s and refuses on a busy machine.
+    with open(path) as fh:
+        d = json.load(fh)
+    bad = []
+    for event, groups in d["hooks"].items():
+        for group in groups:
+            for h in group["hooks"]:
+                toks = h["args"] if "args" in h else shlex.split(h["command"])
+                told = toks[toks.index("--hook-timeout") + 1] if "--hook-timeout" in toks else None
+                if told != (str(h["timeout"]) if "Bash" in group["matcher"] else None):
+                    bad.append("%s %s: timeout %s, told %s" % (event, toks[0][-40:], h["timeout"], told))
+    return bad
+
+
+def test_hooks_tell_the_wrapper_their_timeout(base):
+    for rel in ("hooks/hooks.json", "managed/managed-settings.json"):
+        path = os.path.join(ROOT, rel)
+        faults = hook_limit_faults(path)
+        check("%s: every Bash hook tells the wrapper its real timeout" % rel, not faults, str(faults))
+        with open(path) as fh:
+            text = fh.read()
+        broken = os.path.join(base, "broken-limit.json")
+        write(broken, text.replace('"timeout": 30', '"timeout": 10', 1))
+        check("%s: a hook whose timeout was lowered alone is caught" % rel, len(hook_limit_faults(broken)) == 1)
+
+
 def main():
     base = tempfile.mkdtemp(prefix="safety-setup-tests-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None)
     try:
@@ -372,6 +413,7 @@ def main():
         test_setup_sh(base)
         test_managed_placement(base)
         test_hooks_block_on_failure(base)
+        test_hooks_tell_the_wrapper_their_timeout(base)
     finally:
         shutil.rmtree(base, ignore_errors=True)
     fails = results.count(False)

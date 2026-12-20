@@ -7,50 +7,50 @@
           {
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["command-guard.sh"],
-            "timeout": 10,
+            "args": ["command-guard.sh", "--hook-timeout", "30"],
+            "timeout": 30,
           "onFailure": "block"
           },
           {
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["config-guard.sh"],
-            "timeout": 10,
+            "args": ["config-guard.sh", "--hook-timeout", "30"],
+            "timeout": 30,
           "onFailure": "block"
           },
           {
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["egress-guard.sh"],
-            "timeout": 10,
+            "args": ["egress-guard.sh", "--hook-timeout", "30"],
+            "timeout": 30,
           "onFailure": "block"
           },
           {
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["git-guard.sh"],
-            "timeout": 10,
+            "args": ["git-guard.sh", "--hook-timeout", "30"],
+            "timeout": 30,
           "onFailure": "block"
           },
           {
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["listen-bind-guard.sh"],
-            "timeout": 10,
+            "args": ["listen-bind-guard.sh", "--hook-timeout", "30"],
+            "timeout": 30,
           "onFailure": "block"
           },
           {
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["icloud-walk-guard.sh"],
-            "timeout": 10,
+            "args": ["icloud-walk-guard.sh", "--hook-timeout", "30"],
+            "timeout": 30,
           "onFailure": "block"
           },
           {
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["credential-guard.sh"],
-            "timeout": 10,
+            "args": ["credential-guard.sh", "--hook-timeout", "30"],
+            "timeout": 30,
           "onFailure": "block"
           }
         ]
@@ -62,7 +62,7 @@
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
             "args": ["config-guard.sh"],
-            "timeout": 10,
+            "timeout": 30,
           "onFailure": "block"
           }
         ]
@@ -74,7 +74,7 @@
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
             "args": ["egress-guard.sh"],
-            "timeout": 10,
+            "timeout": 30,
           "onFailure": "block"
           }
         ]

@@ -174,7 +174,7 @@ Nothing in a test case is ever run: the guards read each command as text. Tested
 guards/      the hooks that block dangerous actions, plus the wrapper that runs them
 hooks/       the wiring that tells Claude Code when to run each guard
 lib/         the settings reader (safety-config.py) and unmask.py, which re-spells a disguised command plainly
-tests/       2,245 test cases across the guards, and tests for the wrapper, its second look, unmask.py and these pages
+tests/       2,330 test cases across the guards, and tests for the wrapper, its second look, unmask.py and these pages
 setup.sh     install, update, uninstall, doctor, self-test and first-run replay in one command
 setup/       the doctor and the self-test
 test-kit/    tools to attack your own guards and replay real commands (disguises.py: the disguise stages)

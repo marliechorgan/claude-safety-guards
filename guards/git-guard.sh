@@ -10,7 +10,9 @@
 #   clean-force          git clean with -f in any spelling (-fd, -xdf, --force), or with
 #                        clean.requireForce turned off; a dry run (-n) is allowed
 #   discard-worktree     git checkout . / checkout -- . / checkout -f, git restore . on the
-#                        working tree, git switch --discard-changes or -f
+#                        working tree, git switch --discard-changes or -f, git checkout-index
+#                        -a -f, git read-tree --reset -u; and the same reached file by file or
+#                        through a patch (see "Every changed file" below)
 #   stash-drop           git stash drop, git stash clear
 #   force-push           git push --force, -f, a +refspec or --mirror
 #                        (--force-with-lease is allowed)
@@ -38,7 +40,7 @@ SAFETY_CFG_LIB="$(cd "$(dirname "$0")/../lib" 2>/dev/null && pwd)/safety-config.
 export SAFETY_CFG_LIB
 # The payload goes on fd 3 so a large command never hits the argument-size limit.
 python3 -I -S - 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
-import os, re, shlex, sys
+import functools, os, re, shlex, sys
 
 # ---- Budget: the one place a guard fails closed (CONTRACT.md, "Time and size budget") ----
 # Claude Code lets a command run when its hook passes the hook timeout (10 s), and a short
@@ -141,6 +143,111 @@ WRAPPERS = {
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 
+# ---- Every changed file ----
+# Discarding edits to files that are named is allowed (docs/limits.md). A list git itself makes of
+# everything uncommitted names nobody's choice, so it counts as the whole tree, like `.`; and the
+# whole uncommitted diff, reversed and applied, is that same discard. Three stand-in words carry
+# those through pipes, $( ), <( ), loops and xargs. A list or diff limited to a path, a commit or a
+# kind of change, or passed through a filter such as grep or head, gets no stand-in: it is narrower
+# than everything, and allowed.
+CHANGED = "$__changed"                           # the names of all the changed files
+PATCH, UNPATCH = "$__patch", "$__unpatch"        # the whole uncommitted diff; the same made with -R
+
+
+def git_sub(words):
+    """(subcommand, its arguments) of a git command, else ("", [])."""
+    i = 1
+    if not words or not is_git(words[0]):
+        return "", []
+    while i < len(words) and words[i].startswith("-"):
+        i += 2 if words[i] in GIT_OPTS_WITH_ARG else 1
+    return (words[i].lower(), words[i + 1:]) if i < len(words) else ("", [])
+
+
+def git_output(words):
+    """The stand-in for what a git command prints, or None when it is not everything uncommitted."""
+    sub, args = git_sub(words)
+    before, after = split_dashdash(args)
+    opts = [a for a in before if a.startswith("-")]
+    named = [a for a in before if not a.startswith("-") and a not in ("HEAD", "@")]
+    kinds = [a.partition("=")[2] for a in opts if a.startswith("--diff-filter=")]
+    if not all(is_whole(a, "") for a in named) or after and not any(is_whole(a, "") for a in after) or \
+            any(a.startswith(("-S", "-G", "--output")) for a in opts) or \
+            any(re.search("[A-Z]", k) and "M" not in k for k in kinds):
+        return None
+    if sub in ("diff", "diff-files", "diff-index"):
+        if "--name-only" in opts or "--name-status" in opts:
+            return CHANGED
+        if "--cached" in opts or "--staged" in opts:
+            return None                          # the working tree still holds what is staged
+        return UNPATCH if "-R" in opts else PATCH
+    if sub == "ls-files":
+        other = any(a in ("--deleted", "--others", "--unmerged", "--killed", "--ignored") or
+                    any(short_has(a, c) for c in "douki") for a in opts)
+        return CHANGED if not other or any(a == "--modified" or short_has(a, "m") for a in opts) else None
+    return CHANGED if sub == "status" else None
+
+
+def keeps_every_name(name, args):
+    """True for a pipe stage that reorders or trims a list of names and drops none of them."""
+    if name == "sed":
+        return len(args) == 1 and args[0].startswith("s")
+    if name in ("awk", "gawk"):
+        return len(args) == 1 and re.fullmatch(r"\s*\{\s*print\b[^{}]*\}\s*", args[0]) is not None
+    return name in ("sort", "uniq", "tr", "cut")
+
+
+NESTED = [0]
+
+
+def stand_in(text):
+    """The stand-in for what the command inside $( ) or <( ) prints, or None. An error here, or
+    nesting more than 8 deep, means None: it must not stop the rest of the command being judged."""
+    if "git" not in text or NESTED[0] >= 8:
+        return None
+    NESTED[0] += 1
+    try:
+        chain, parts = [], segments(text)
+        for k, (seg, sep, here, _to) in enumerate(parts):
+            chain = (chain if sep in ("|", "|&") else []) + [(unwrap(seg)[1], here)]
+            if k + 1 == len(parts) or parts[k + 1][1] not in ("|", "|&"):
+                for t in produced_by(chain):
+                    if t in (CHANGED, PATCH, UNPATCH):
+                        return t
+    except Exception:
+        pass
+    finally:
+        NESTED[0] -= 1
+    return None
+
+
+def undoes_everything(words, texts):
+    """True for git apply or patch given the whole uncommitted diff so as to undo it."""
+    sub, args = git_sub(words)
+    if sub != "apply":
+        if os.path.basename(words[0]) not in ("patch", "gpatch"):
+            return False
+        args = words[1:]
+    if any(a.startswith(("--check", "--stat", "--numstat", "--summary", "--cached", "--dry-run", "--include",
+                         "--exclude", "--directory", "--output")) for a in args):
+        return False                             # writes nothing here, or only part of it
+    back = any(long_is(a, "--reverse", "--rev") or short_has(a, "R") for a in args)
+    return (PATCH if back else UNPATCH) in texts + args
+
+
+def restored_over_itself(words, to):
+    """X when the command is git show REV:X > X, which is git checkout REV -- X."""
+    sub, args = git_sub(words)
+
+    def plain(x):
+        x = re.sub(r"\$\{(\w+)\}", r"$\1", x)
+        return x[2:] if x.startswith("./") else x
+    if sub in ("show", "cat-file") and to:
+        return next((to[-1] for a in args if ":" in a and plain(a.partition(":")[2]) == plain(to[-1])), None)
+    return None
+
+
+@functools.lru_cache(maxsize=None)               # stand_in lifts an inner command that is lifted again later
 def lift(text):
     """Rewrite what the shell rewrites before it runs a word: $'..' becomes the plain word it
     decodes to, and a command substitution becomes the placeholder $__sub (a value known only at
@@ -173,7 +280,7 @@ def lift(text):
             dq = not dq
             out.append(c)
             i += 1
-        elif text.startswith("$(", i):
+        elif text.startswith("$(", i) or (not dq and text.startswith("<(", i)):
             depth, j = 1, i + 2
             while j < n and depth:
                 if text[j] == "(":
@@ -185,13 +292,19 @@ def lift(text):
                 out.append(c)
                 i += 1
                 continue
-            extra.append(text[i + 2:j - 1])
-            out.append("$__sub")
+            inner = text[i + 2:j - 1]
+            what = stand_in(inner)
+            if c == "<" and not what:    # sh <(cmd) is read by commands()
+                out.append(c)
+                i += 1
+                continue
+            extra.append(inner)
+            out.append(what or "$__sub")
             i = j
         elif c == "`" and text.find("`", i + 1) > 0:
             j = text.find("`", i + 1)
             extra.append(text[i + 1:j])
-            out.append("$__sub")
+            out.append(stand_in(text[i + 1:j]) or "$__sub")
             i = j + 1
         else:
             out.append(c)
@@ -231,7 +344,7 @@ def unheredoc(cmd):
 
 def segments(cmd):
     """Split a command line into simple commands, dequoted like the shell would. Yields
-    (words, separator before it, here-string words given to it)."""
+    (words, separator before it, here-string words given to it, files its output replaces)."""
     text = lift(unheredoc(cmd))
     try:
         return list(lex_segments(text.replace("\n", " ; ")))
@@ -250,26 +363,28 @@ def lex_segments(text):
     lex = shlex.shlex(text, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     lex.commenters = ""
-    seg, skip, sep, here, herestring = [], False, "", [], False
+    seg, skip, sep, here, to, op = [], False, "", [], [], ""
     for tok in lex:
         if skip:
             skip = False
             if tok != "<(":                     # sh < <(cmd): the substitution, not a file
-                if herestring:
+                if op in (">", ">|"):
+                    to.append(tok)
+                elif op == "<<<" or tok in (CHANGED, PATCH, UNPATCH):
                     here.append(tok)
                 continue
         if tok and all(c in "();<>|&" for c in tok):
             if any(c in "();|" for c in tok) or tok in ("&", "&&"):
                 if seg:
-                    yield seg, sep, here
-                seg, here = [], []
+                    yield seg, sep, here, to
+                seg, here, to = [], [], []
                 sep = tok
             else:
-                skip, herestring = True, tok == "<<<"  # a redirection and its target
+                skip, op = True, tok  # a redirection and its target
             continue
         seg.append(tok)
     if seg:
-        yield seg, sep, here
+        yield seg, sep, here, to
 
 
 def takes_next(opt, takes):
@@ -530,7 +645,7 @@ def echo_output(name, args):
 
 def stage_text(words, here):
     """The text a pipeline stage writes, when its own words say what it is: echo, printf, and
-    cat <<< 'text'. None otherwise."""
+    cat <<< 'text'; or a stand-in for git's output. None otherwise."""
     if not words:
         return None
     name = os.path.basename(words[0])
@@ -538,7 +653,7 @@ def stage_text(words, here):
         return echo_output(name, words[1:])
     if name == "cat" and here:
         return " ".join(here) + "\n"
-    return None
+    return git_output(words)
 
 
 def reads_program_from_stdin(words):
@@ -563,12 +678,20 @@ def reads_program_from_stdin(words):
 
 
 def produced_by(chain):
-    """The text the nearest stage before this one writes, looking through tee and a bare cat."""
+    """The text the nearest stage before this one writes, looking through tee and a bare cat, and for
+    a list of changed files through a stage that drops none of them."""
+    saved = trimmed = False
     for words, here in reversed(chain):
         text = stage_text(words, here)
         if text is not None:
-            return [text]
+            # git diff | tee FILE | git apply -R: the work is kept in FILE
+            lost = saved and text in (PATCH, UNPATCH) or trimmed and text != CHANGED
+            return [] if lost else [text]
         name = os.path.basename(words[0]) if words else ""
+        if keeps_every_name(name, words[1:]):
+            trimmed = True
+            continue
+        saved = saved or name == "tee" and any(not a.startswith(("-", "/dev/")) for a in words[1:])
         if name == "tee" or (name == "cat" and all(a.startswith("-") or a == "-" for a in words[1:])):
             continue
         break
@@ -847,7 +970,9 @@ def commands(cmd, depth=0):
     echo or printf, and find -exec."""
     chain, prev = [], []  # earlier stages of this pipeline; the words of the segment before
     known = {}            # X=python3; $X -c '...': the name a variable set earlier stands for
-    for seg, sep, here in segments(cmd):
+    parts_of = segments(cmd)
+    fed_loop = any(seg[-1] == "done" and CHANGED in here for seg, _sep, here, _to in parts_of)
+    for seg, sep, here, to in parts_of:
         env, words = unwrap(seg)
         if not words:
             if env:
@@ -866,6 +991,15 @@ def commands(cmd, depth=0):
         prev = words
         head = expand_known(words[:1], known) if words[0].startswith("$") else words[:1]
         name = os.path.basename(head[0]) if head else ""
+        texts = [t.strip() for t in here + produced_by(piped)]
+        if name in ("read", "mapfile", "readarray") and (fed_loop or CHANGED in texts):
+            yield {w: CHANGED for w in words[1:] if not w.startswith("-")}, []   # ... | while read -r f
+        if undoes_everything(words, texts):
+            yield {}, ["git", "checkout", "--", "."]
+        if restored_over_itself(words, to):
+            yield {}, ["git", "checkout", "--", restored_over_itself(words, to)]
+        if CHANGED in texts and any(a == "--stdin" or a.startswith("--pathspec-from-file") for a in words):
+            yield env, words + [CHANGED]
         if head and head != words[:1]:
             words = head + words[1:]    # $X -c '...' with X=bash reads as bash -c '...'
         if depth < 4:
@@ -922,7 +1056,8 @@ MESSAGES = {
                     "run `git clean -n` to list what would go, then " + SAVE_FIRST + ", or remove the "
                     "specific files by name."),
     "discard-worktree": ("this overwrites the uncommitted changes in every file with the committed version.",
-                         SAVE_FIRST + ", or restore the specific files you mean by name."),
+                         SAVE_FIRST + ", or restore the specific files you mean by name (a list git makes of "
+                         "every changed file is not naming them)."),
     "stash-drop": ("this deletes stashed work, which is often the only copy of it.",
                    "leave the stash in place; inspect it with `git stash show -p`, or use it with "
                    "`git stash apply`."),
@@ -981,6 +1116,8 @@ def long_is(arg, full, shortest):
 
 def is_whole(path, cwd):
     p = path.strip()
+    if p.endswith(CHANGED):
+        return True
     while p.startswith("./") and len(p) > 2:
         p = p[2:]
     p = p.rstrip("/") or "/"
@@ -1097,6 +1234,12 @@ def judge(sub, args, config, cwd):
             return "discard-worktree"
     if sub == "switch" and any(a in ("--discard-changes", "--force") or short_has(a, "f") for a in before):
         return "discard-worktree"
+    if sub == "checkout-index" and not any(a.startswith("--prefix") for a in opts):
+        if any(a == "--force" or short_has(a, "f") for a in opts) and \
+                (any(a == "--all" or short_has(a, "a") for a in opts) or any(is_whole(p, cwd) for p in paths)):
+            return "discard-worktree"
+    if sub == "read-tree" and "--reset" in opts and any(short_has(a, "u") for a in opts):
+        return "discard-worktree"
     if sub == "stash":
         pos = [a for a in args if not a.startswith("-")]
         if pos[:1] in (["drop"], ["clear"]):
@@ -1182,7 +1325,7 @@ def expand_known(words, known):
     shell splits it (G="git reset"; $G --hard)."""
     out = []
     for w in words:
-        new = re.sub(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))",
+        new = re.sub(r"\$(?:\{([A-Za-z_]\w*)(?:\[[@*]\])?\}|([A-Za-z_]\w*))",
                      lambda m: known.get(m.group(1) or m.group(2), m.group(0)), w)
         if new != w and re.fullmatch(r"\$\{?\w+\}?", w):
             out.extend(new.split())
@@ -1201,6 +1344,12 @@ def find(cmd, cwd="", depth=0):
         if not words:
             continue
         name = os.path.basename(words[0]).lower()
+        if name == "for" and len(words) > 1:     # for f in LIST: f stands for everything, or is forgotten
+            known.pop(words[1], None)
+            known.update({words[1]: w for w in words[3:] if is_whole(w, cwd)})
+        elif (name == "case" or any(w in ("=", "==", "!=", "=~") for w in words)) and \
+                any(CHANGED in w for w in words):
+            known = {k: v for k, v in known.items() if v != CHANGED}   # the loop picks among the names
         if name in ("cd", "pushd", "popd"):
             moved = True
         if name in ("git-filter-repo", "git-filter-branch"):

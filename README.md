@@ -72,7 +72,7 @@ The guards are attacked every night by a program that invents new disguises for 
 
 <img src="docs/img/nightly.svg" width="100%" alt="A nightly loop writes new attacks, proves each one does real damage in a sealed container, runs them at the guards, and fixes what got past. Over five scored nights 15 of 705 got past these guards, and 312 of 705 got past a plain list of banned commands.">
 
-The guards pass their own 2,245 test cases, which proves little. These results count for more, and each says who wrote the test:
+The guards pass their own 2,352 test cases, which proves little. These results count for more, and each says who wrote the test:
 
 | Test, and who wrote it | These guards | A plain list of banned command names |
 |---|---|---|

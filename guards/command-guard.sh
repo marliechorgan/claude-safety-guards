@@ -649,15 +649,27 @@ def compute(data):
 
     def split_with_connectors(text):
         # Split on newline ; | & && || at the top quoting level; substitutions stay whole.
+        # A backslash at the end of a line joins it to the next one, so both characters go (at the
+        # very end of the text too, where the last line break was trimmed). In a comment it joins
+        # nothing, because the comment ends at the line break. Inside $( ), ( ) and backticks they
+        # are kept: that text is split again when it is scanned itself.
         segments, current = [], []
-        single = double = escaped = backtick = False
+        single = double = escaped = backtick = comment = False
         paren = 0
         i = 0
         while i < len(text):
             ch = text[i]
             if escaped:
                 current.append(ch); escaped = False; i += 1; continue
-            if ch == "\\" and not single:
+            if ch == "\n":
+                comment = False
+            elif ch == "#" and not (single or double or backtick or paren) and \
+                    (not current or current[-1].isspace()):
+                comment = True
+            if ch == "\\" and text[i + 1:i + 2] in ("\n", "") and not (single or backtick or paren):
+                i += 1 if comment else 2       # in a comment the backslash is text, and goes
+                continue
+            elif ch == "\\" and not single:
                 current.append(ch); escaped = True
             elif ch == "'" and not double and not backtick:
                 single = not single; current.append(ch)
@@ -1494,11 +1506,14 @@ def compute(data):
                 if hit:
                     return ("PROTECTED", "emptying a file inside a protected path (%s)" % hit[0])
         if is_inplace_edit(base, args):
+            verb = base + (" -i" if base == "sed" else " -pi")
             for t in inplace_operands(base, args):
                 hit = guarded_write_target(t)
+                if hit and control_hit_forms(t):     # say so: the Edit tool is refused there too
+                    return ("CONTROL_FILE", "`%s` rewriting a control file in place (%s)" % (verb, control_hit_forms(t)))
                 if hit:
                     return ("PROTECTED", "`%s` rewriting a file inside a protected path in place (%s)"
-                            % (base + (" -i" if base == "sed" else " -pi"), hit[0]))
+                            % (verb, hit[0]))
         for r in existing_files(zero_write_targets(segment, base, args)):
             if inside_allowed(r):
                 continue
@@ -2363,7 +2378,9 @@ def compute(data):
             prev = s
             s = sub_outside(LIT_WRAPPED, lambda m: m.group(1), s)
             s = sub_outside(LIT_METHOD_JOIN, lambda m: "'" + join_literals("'%s' , %s" % (m.group(2), m.group(3))) + "'", s)
-            s = sub_outside(LIT_JOIN, lambda m: "'" + join_literals(m.group(1)) + "'", s)
+            # lines.join('') joins a list: only a join of real path pieces folds
+            s = sub_outside(LIT_JOIN, lambda m: "'" + join_literals(m.group(1)) + "'"
+                            if join_literals(m.group(1)) else m.group(0), s)
             s = sub_outside(LIT_CONCAT, lambda m: m.group(1) + m.group(2) + (
                 ("" if m.group(2).endswith("/") or m.group(5).startswith("/") else "/")
                 if m.group(3) == "/" else "") + m.group(5) + m.group(1), s)
@@ -2531,7 +2548,8 @@ def compute(data):
     # Calls that put content into an open file or a stream; with none of them in the program, a
     # file opened for writing is left empty.
     WRITES_CONTENT = re.compile(r"\.write\s*\(|\.writelines\s*\(|\bprint\b|\bprintf\b|\bsay\b|\bsyswrite\b|"
-                                r"\bputs\b|\bfputs\b|\bfwrite\b|<<|\.dump\s*\(|\bdump\s*\(|\.pipe\s*\(|"
+                                r"\bputs\b|\bfputs\b|\bfwrite\b|<<|dump\s*\(|\.pipe\s*\(|\bwriter\s*\(|"
+                                r"\bDictWriter\s*\(|\b(?:stdout|stream|file)\s*=|"
                                 r"\bshutil\.copy|\.end\s*\(\s*\S|\bcopyfileobj\b")
     EMPTY_LIT = re.compile(r"""\s*b?(?:''|""|``)\s*$""")
 
@@ -2553,10 +2571,34 @@ def compute(data):
         m = re.fullmatch(r"""[bru]{0,2}(?:'([^'\\\n]*)'|"([^"\\\n]*)"|`([^`\\\n$]*)`)""", a.strip(), re.I)
         return next((g for g in m.groups() if g is not None), None) if m else None
 
+    # p = Path('~/x'); f = '~/x': a name the program gives one literal path, once. fold_script has
+    # already turned Path('~/x') into '~/x'.
+    NAMED_PATH = re.compile(r"(?<![\w.$@])([$@]?[A-Za-z_]\w*)(?:\s*:\s*[\w.]+)?\s*=(?![=>])\s*(?:pathlib\s*\.\s*)?(%s)"
+                            r"(?:\s*\.\s*(?:expanduser|resolve|absolute)\(\s*\))*[ \t]*(?=[;\n]|$)" % LIT)
+
+    NAME_SET = re.compile(r"(?<![\w.$@])([$@]?[A-Za-z_]\w*)(?:\s*:\s*[\w.]+)?\s*(?:[-+*/|.]?=(?![=>])|\bin\b)")
+    NAME_USED = re.compile(r"(?<![\w.$@])[$@]?[A-Za-z_]\w*(?!\w|\s*=[^=>])")
+    # Names bound another way: parameters (def f(p), lambda p:), with ... as p, except ... as p.
+    NAME_BOUND = re.compile(r"\b(?:def\s+\w+\s*\(([^)]*)\)|lambda([^:]*):|as\s+(\w+))")
+
+    def fill_named_paths(s):
+        # Put the literal in place of the name, so open(f, 'w') reads as open('~/x', 'w').
+        if len(s) > 20000:                  # fold_script's own limit
+            return s
+        times_set = NAME_SET.findall(s)
+        for m in NAME_BOUND.finditer(s):
+            times_set += re.findall(r"\w+", "".join(x for x in m.groups() if x)) * 2
+        held = {name: lit for name, lit in NAMED_PATH.findall(s) if times_set.count(name) == 1}
+        return sub_outside(NAME_USED, lambda m: held.get(m.group(0), m.group(0)), s) if held else s
+
     def library_write_calls(text):
         # (path literal, mode, content arg or None) for each write-style call with a literal path.
         # mode is "w" (truncate), "a" (append or update in place), "r" (read) or "?" (unknown).
         s = fold_script(text)
+        for _ in range(3):                  # b = '~/x'; p = b + '/a.txt' takes two rounds
+            prev, s = s, fold_script(fill_named_paths(s))
+            if s == prev:
+                break
         s = re.sub(r"\bopen\s+((?:my\s+)?[$\w]+\s*,[^;\n]*)", r"open(\1)", s)   # perl: open F, '>', $p;
         out = []
         for marker, arg, at in marker_calls(s, list(LIB_WRITE_MARKERS)):
@@ -3139,8 +3181,9 @@ def compute(data):
 REMEDY = {
     "OUTSIDE_ROOTS": (
         "DO THIS INSTEAD: delete only inside the allowed roots (the session's working "
-        "directory, $TMPDIR, and any delete_allowed_roots in the safety config), or name the "
-        "exact files without -r/-f. Tool caches such as node_modules, .venv and __pycache__ "
+        "directory, $TMPDIR, and any delete_allowed_roots in the safety config), or run "
+        "one `rm` for each file, by its full name, with no -r, -f or wildcard (several files in "
+        "one `rm` count as a batch). Tool caches such as node_modules, .venv and __pycache__ "
         "may be deleted wherever they are. A path held in a variable the guard cannot pin to "
         "one literal value (a loop variable, $(cat file) or $(ls ...), a name rebound by read, "
         "for, += or eval, or one also written as NAME=... elsewhere in the command) counts as "
@@ -3151,8 +3194,9 @@ REMEDY = {
     "PROTECTED": (
         "DO THIS INSTEAD: leave this path in place. Protected paths (protected_paths and "
         "control_files in the safety config) are never deleted, moved away, emptied or "
-        "locked by an agent, whichever directory the command runs from. If a file inside "
-        "needs new content, write the content; if it really must go, ask the person to do it."),
+        "locked by an agent, whichever directory the command runs from. To change text in a "
+        "file inside, use the Edit tool, not sed -i or perl -i, which can leave the file empty; "
+        "if a file really must go, ask the person to do it."),
     "CONTROL_FILE": (
         "DO THIS INSTEAD: control files decide which guards run, so no command overwrites, "
         "empties, moves or locks them. Propose the change to the person and let them make it."),

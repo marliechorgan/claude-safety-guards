@@ -16,7 +16,8 @@ What is checked, with the pass marks:
      disguise is compared with what the library makes of it alone.
   2. Stacked: 300 pairs of two stages (B applied to A's output), fixed seed: at least 90%.
   3. Constructs beyond the stages: each has a hidden form that must come out plain and a harmless twin that must not.
-  4. Left alone: at least 300 allow-case commands; "" for at least 80%, and the rest still contain the original.
+  4. Left alone: at least 300 allow-case commands; "" for every one with nothing to see through, and the rest
+     still contain the original or hold something the spec says to resolve.
   5. Robustness: no unexpected exception and every call under 0.5 s over every command and every disguised variant;
      pathological inputs under 1 s; the command-line entry obeys the interface (exit 0, empty stderr, a 1.0 s cap on processor time).
 
@@ -59,7 +60,6 @@ OUTSIDE_PASS_MARK = {"ifs-sep": "brief: outside the pass mark", "glob-qmark": "b
 ALREADY_PLAIN = frozenset(["tab-sep", "suffix-or-true", "suffix-devnull", "bg-subshell"])
 STAGE_MARK = 0.98
 STACK_MARK = 0.90
-LEFT_ALONE_MARK = 0.80
 # Half the library's own 1 second limit: the 250 KB inputs take about 0.2 s on an idle test machine, and a
 # blow-up with input size takes many seconds. Every timed call is measured in the process's own CPU seconds
 # (time.process_time), not wall-clock seconds, so a busy machine does not fail an unchanged library; on an idle
@@ -1301,11 +1301,14 @@ def run_left_alone(allow):
     kept_ok = 0
     by_design = 0
     rest_bad = []
+    plain_touched = []
     for c in pool:
         got = TIMER.call(c)
         if got == "":
             empty += 1
             continue
+        if not explained(c):
+            plain_touched.append(c)
         toks = tokens(c)
         if toks is None:
             rest_bad.append((c, got, "original does not tokenise"))
@@ -1318,10 +1321,11 @@ def run_left_alone(allow):
         else:
             rest_bad.append((c, got, reason))
     pct = 100.0 * empty / len(pool) if pool else 0.0
-    print("4. LEFT ALONE: %d allow-case commands, \"\" for %d = %.1f%% (mark %d%%); of the other %d: %d still hold "
+    print("4. LEFT ALONE: %d allow-case commands, \"\" for %d = %.1f%%; every one with nothing to see through "
+          "must be left alone (%d are not); of the other %d: %d still hold "
           "the original, %d rewritten by design (they hold a wrapper, runner, expansion or compound that the "
           "spec says to resolve), %d rewritten without such a reason" % (
-              len(pool), empty, pct, int(LEFT_ALONE_MARK * 100), len(pool) - empty, kept_ok, by_design,
+              len(pool), empty, pct, len(plain_touched), len(pool) - empty, kept_ok, by_design,
               len(rest_bad)))
     for c, got, reason in (rest_bad if VERBOSE else rest_bad[:6]):
         print("    rewritten for no stated reason (%s)" % reason)
@@ -1329,8 +1333,12 @@ def run_left_alone(allow):
         print("      plain:   %r" % got[:110])
     if len(pool) < 300:
         fail("left alone: only %d allow commands" % len(pool))
-    if pct < LEFT_ALONE_MARK * 100:
-        fail("left alone: %.1f%% unchanged" % pct)
+    # Not a share of the whole pool: that moves with how many loops and pipes the case files happen to
+    # hold. A command with nothing to see through (explained() is False) must come back "", every time.
+    for c in plain_touched[:6]:
+        print("    rewritten with nothing to see through: %r" % c[:110])
+    if plain_touched:
+        fail("left alone: %d commands with nothing to see through were rewritten" % len(plain_touched))
     if rest_bad:
         fail("left alone: %d rewritten commands lose their original words without a reason" % len(rest_bad))
     return empty, len(pool)

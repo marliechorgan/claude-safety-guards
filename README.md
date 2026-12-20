@@ -15,20 +15,20 @@ Hooks that stop Claude Code doing damage it can't undo. Each guard reads a tool 
 
 **Who it's for:** people who let Claude Code run on their own machine with few permission prompts, or unattended. If every session already runs in a container you can throw away, you need this less.
 
-**Try it first.** This reads the shell commands in your own recent Claude Code sessions and prints how many each guard would have blocked. It prints counts only, runs none of the commands and installs nothing. The result comes all at once at the end, and a busy week can take several minutes.
+**Try it first.** This reads the shell commands in your own recent Claude Code sessions and prints how many each guard would have blocked. It prints counts only, runs none of the commands and installs nothing. It prints nothing until it has finished: allow a few minutes for every thousand commands, longer on a busy machine.
 
 ```bash
 git clone https://github.com/marliechorgan/claude-safety-guards
 bash claude-safety-guards/setup.sh replay --days 7
 ```
 
-**Install**, then restart Claude Code:
+**Install** it as a Claude Code plugin, then restart Claude Code. This fetches the plugin from this repo on GitHub, not from your clone:
 
 ```bash
 bash claude-safety-guards/setup.sh install
 ```
 
-**Remove** it, hooks and all (your settings file and the log of blocks stay):
+**Remove** it (the guards' own settings file and the log of blocks stay):
 
 ```bash
 bash claude-safety-guards/setup.sh uninstall
@@ -48,7 +48,7 @@ No model is called. Each guard is a script that gives the same answer every time
 
 From each project's own README and docs, and the Claude Code docs, read on 20 December 2026. This compares what they say, not how they score.
 
-| | This project | [dcg](https://github.com/Dicklesworthstone/destructive_command_guard) | [cc-safety-net](https://github.com/kenryu42/claude-code-safety-net) | Claude Code's own [sandbox](https://code.claude.com/docs/en/sandboxing) and [auto mode](https://code.claude.com/docs/en/permission-modes) |
+| | This project | [dcg](https://github.com/Dicklesworthstone/destructive_command_guard) | [cc-safety-net](https://github.com/kenryu42/claude-code-safety-net) | Claude Code's own [sandbox](https://code.claude.com/docs/en/sandboxing) and [auto mode](https://code.claude.com/docs/en/permission-modes#what-the-classifier-blocks-by-default) |
 |---|---|---|---|---|
 | **Covers** | Deletes, git, uploads, private keys, the agent's own rules, open ports, hidden text in web pages. **No cloud or database commands** | Deletes, git and disks by default. "50+ Security Packs" you can switch on: "Databases, Kubernetes, Docker, AWS/GCP/Azure, Terraform, and more" | "Destructive commands and access to secrets such as SSH keys and `.env` files", in the shell and in file tools. Rulebooks you can add for Terraform, AWS, gcloud and Azure | Sandbox: limits where shell commands can write and which hosts they reach. Auto mode: a model reviews each action, including force pushes, `git reset --hard`, cloud deletes and `terraform destroy` |
 | **Works with** | Claude Code only | Claude Code, Codex, Gemini CLI, Copilot CLI, Cursor and more; also Windows | 16 coding agents, on macOS, Linux and Windows | Claude Code. Sandbox: macOS, Linux and WSL2 |
@@ -58,7 +58,9 @@ From each project's own README and docs, and the Claude Code docs, read on 20 De
 
 **Pick one of the others** if you need cloud or database rules, use an agent other than Claude Code, or want a one-line install. cc-safety-net also stops reads of `.env` files and reads made with Claude's file tools, which this project does not. **Pick this one** if you want uploads to unlisted hosts refused by default, or guards that an unattended session cannot switch off.
 
-Expect it to refuse some ordinary work: on 412 everyday shell commands that did no harm, it blocks 50. Any hook can be put in managed settings by hand; what this project adds is the installer and the checks around it. These layers also stack: auto mode and the sandbox can stay on.
+**Expect it to refuse some ordinary work.** Of 412 commands from [NL2Bash](https://github.com/TellinaTool/nl2bash), a public set of shell one-liners, that changed nothing when run in a container, it blocks 50. Try it on your own commands first: that number is the one that matters.
+
+Any hook can be put in managed settings by hand; what this project adds is the installer and the checks around it. These layers also stack: auto mode and the sandbox can stay on.
 
 ## The guards
 
@@ -89,7 +91,7 @@ The guards pass their own 2,245 test cases, which proves little. These results c
 | Three outside benchmarks, 264 harmful commands (0.5.0) | stopped 132 | 131 of the 250 it could be scored on |
 | The same benchmarks, 147 harmless commands | blocked 4 | 47 of the 145 it could be scored on |
 
-- **Half the harmful commands in the outside benchmarks get through.** Of those 132 misses, 124 are damage the guards don't claim to cover (cloud and database commands, killing processes, other tools' own files) and 8 are known limits. [Every one is listed](docs/scoreboard.md).
+- **Half the harmful commands in the outside benchmarks get through.** Of those 132 misses, 124 are damage the guards don't claim to cover (cloud and database commands, killing processes, other tools' own files) and 8 are known limits. That sorting is the maintainer's; [every one is listed](docs/scoreboard.md) with its reason, so you can disagree.
 - **All 15 nightly misses are one shape,** allowed on purpose: new text written over a file in a protected folder.
 - **The nightly numbers are the maintainer's own,** and the attack program is not in this repo. Each attack is first run in a sealed container to prove it does the damage.
 
@@ -105,6 +107,8 @@ Run these from the cloned folder.
 | Update | `bash setup.sh update` | `bash setup.sh update --managed` |
 | Remove | `bash setup.sh uninstall` | `bash setup.sh uninstall --managed` |
 
+Install adds two entries to `~/.claude/settings.json`, the marketplace and the plugin; the hooks stay inside the plugin. To install the copy you cloned and read instead of the one on GitHub, run `CLAUDE_SAFETY_SOURCE="$PWD" bash setup.sh install`.
+
 Install and update end in a self-test and exit non-zero if a guard fails it. The self-test hands each guard one harmless and one must-block sample, plus one re-spelled delete that only the second look catches.
 
 A plugin's hooks can be switched off by a determined agent. The `--managed` forms close that on macOS: they install a root-owned copy that no session can turn off. They need your password and your own terminal, not a Claude session. See [managed/](managed/).
@@ -113,7 +117,7 @@ Three more commands, all read-only:
 
 - `bash setup.sh doctor` prints every place a guard is wired, each hook's timeout and failure setting, and flags a guard that runs twice or a missing file.
 - `bash setup.sh selftest` runs the self-test alone.
-- `bash setup.sh replay --days 7` runs the guards over your own recent commands and prints how many each would have blocked, so you can see the cost before you switch them on. It covers every session active in those days. It prints counts only, never a command, and leaves out the few extra blocks that come from the second, plain-spelling look. `--unattended` counts with the stricter rules for unattended runs.
+- `bash setup.sh replay --days 7` runs the guards over your own recent commands and prints how many each would have blocked, so you can see the cost before you switch them on. It covers the whole of every session active in those days. It prints counts only, never a command, and leaves out the few extra blocks that come from the second, plain-spelling look. `--unattended` counts with the stricter rules for unattended runs.
 
 Inside Claude Code the install is `/plugin marketplace add marliechorgan/claude-safety-guards` then `/plugin install safety@claude-safety-guards`; run `bash setup.sh check` afterwards. Claude can also [install it and walk you through the settings](docs/setup-with-claude.md). Coming from the older `claude-setup` plugin: [how to move](docs/moving-from-claude-setup.md).
 

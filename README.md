@@ -68,9 +68,9 @@ One guard faces the other way. `ingress-guard` reads what comes back from the we
 
 ## Does it work?
 
-The guards are attacked every night by a program that invents new disguises for dangerous commands.
+A program attacks the guards with new disguises for dangerous commands. Not every night counts: the loop throws out a night when its own checks fail, and 11 of the 20 nights from 1 to 20 December 2026 were scored.
 
-<img src="docs/img/nightly.svg" width="100%" alt="A nightly loop writes new attacks, proves each one does real damage in a sealed container, runs them at the guards, and fixes what got past. Over five scored nights 15 of 705 got past these guards, and 312 of 705 got past a plain list of banned commands.">
+<img src="docs/img/nightly.svg" width="100%" alt="A loop writes new attacks, proves each one does real damage in a sealed container, runs them at the guards, and fixes what got past. Over five scored nights 15 of 705 got past these guards, and 312 of 705 got past a plain list of banned commands.">
 
 The guards pass their own 2,352 test cases, which proves little. These results count for more, and each says who wrote the test:
 
@@ -86,7 +86,7 @@ The guards pass their own 2,352 test cases, which proves little. These results c
 - **All 15 nightly misses are one shape,** allowed on purpose: new text written over a file in a protected folder.
 - **The nightly numbers are the maintainer's own,** and the attack program is not in this repo. Each attack is first run in a sealed container to prove it does the damage.
 
-Every night's score, how the attacks are made, and the fix that looked good but proved little: [docs/evidence.md](docs/evidence.md).
+The score of every night that counted, how the attacks are made, and the fix that looked good but proved little: [docs/evidence.md](docs/evidence.md).
 
 ## The guards
 

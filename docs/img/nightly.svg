@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 572" width="1280" height="572" role="img" aria-labelledby="t d" font-family="Manrope, 'Helvetica Neue', Helvetica, Arial, sans-serif">
-<title id="t">Attacked every night</title>
+<title id="t">The attack loop</title>
 <desc id="d">A loop writes new attacks, proves each does real damage in a sealed container, runs them at the guards, and fixes what got past. Over five scored nights the guards let 15 of 705 through. A plain list of banned command names let 312 through.</desc>
 <defs><marker id="k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#111111"/></marker><marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#b3261e"/></marker><marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1d7a46"/></marker></defs>
 <rect width="1280" height="572" rx="12" fill="#ffffff"/>
@@ -19,7 +19,7 @@
 <text x="42" y="458.1" font-size="22" fill="#b3261e" font-weight="600" text-anchor="start">4. Fix what got past</text>
 <text x="42" y="481.6" font-size="17" fill="#b3261e" font-weight="400" text-anchor="start">kept only if the checks pass</text>
 <path d="M324 462H346V90H328" fill="none" stroke="#111111" stroke-width="2.2" marker-end="url(#k)"/>
-<text x="368" y="282" font-size="17" fill="#5f5f59" font-weight="500" text-anchor="start">every night</text>
+<text x="368" y="282" font-size="17" fill="#5f5f59" font-weight="500" text-anchor="start">then again</text>
 <line x1="480" x2="480" y1="30" y2="530" stroke="#d9d9d4" stroke-width="1.5"/>
 <text x="520" y="52" font-size="24" fill="#111111" font-weight="600" text-anchor="start">These guards</text>
 <text x="1250" y="52" font-size="24" fill="#b3261e" font-weight="700" text-anchor="end">15 of 705 got past</text>

@@ -762,8 +762,8 @@ def do_sql_client(name, args, ctx, feed):
 
 
 def do_file_db(name, args, ctx, feed):
-    """sqlite3 and duckdb: the database is a file. Inside the session folder or temp it is ordinary work,
-    the line command-guard draws for deletes."""
+    """sqlite3 and duckdb: the database is a file. Inside delete_allowed_roots (the session folder
+    and temp) it is ordinary work, the line command-guard draws for deletes."""
     ops = [a for a in args if not a.startswith("-") or a == "-"]
     path, texts = (ops[0] if ops else ""), ops[1:] + ([feed] if feed else [])
     wipes = [w for t in texts for w in sql_wipes(t)]
@@ -775,7 +775,7 @@ def do_file_db(name, args, ctx, feed):
         loc = UNKNOWN
     else:
         full = os.path.normpath(os.path.join(ctx.cwd or "/", os.path.expanduser(path.replace("file:", "", 1))))
-        roots = [SESSION_CWD, "/tmp", "/private/tmp", "/var/tmp", os.environ.get("TMPDIR") or tempfile.gettempdir()]
+        roots = setting("delete_allowed_roots") or [SESSION_CWD, "/tmp", "/private/tmp", os.environ.get("TMPDIR") or tempfile.gettempdir()]
         inside = any(full == r or full.startswith(r.rstrip("/") + "/") for r in map(os.path.normpath, filter(None, roots)))
         loc = LOCAL if not path or path.startswith(":memory:") or inside else UNKNOWN
         path = path if unknown(path) else full

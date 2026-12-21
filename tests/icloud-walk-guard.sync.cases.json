@@ -58,7 +58,7 @@
     "payload": {
       "tool_name": "Bash",
       "tool_input": {
-        "command": "tree /system"
+        "command": "du -s /SYSTEM/Volumes"
       }
     },
     "expect": "allow",
@@ -185,7 +185,7 @@
     "payload": {
       "tool_name": "Bash",
       "tool_input": {
-        "command": "tree /system"
+        "command": "du -s /SYSTEM/Volumes"
       }
     },
     "expect": "block",
@@ -260,8 +260,8 @@
         "command": "rg token ~/Desktop"
       }
     },
-    "expect": "allow",
-    "why": "Desktop is not",
+    "expect": "block",
+    "why": "macOS syncs the two together, so one mark counts for both",
     "home": {
       "Desktop": "",
       "Documents": "com.apple.file-provider-domain-id"

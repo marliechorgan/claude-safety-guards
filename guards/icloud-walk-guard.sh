@@ -26,9 +26,10 @@
 # folder) is evicted and fetched as one item, and these tools go into packages like any folder. So a
 # names-only walk is blocked as well. Sources: Apple's TN3150 and the File Provider documentation.
 #
-# The guard acts only where something is synced: a default folder counts when it, or a folder it lies
-# in, carries the mark macOS puts on a synced folder (SYNC_MARKS), when it leads into
-# ~/Library/Mobile Documents, or when it is that folder and exists. If the mark cannot be read, the folder counts.
+# The guard acts only where something is synced. macOS syncs ~/Desktop and ~/Documents together, so all
+# the default folders count as soon as either of those two, or a folder it lies in, carries the mark
+# macOS puts on a synced folder (SYNC_MARKS) or leads into ~/Library/Mobile Documents, and also when
+# the mark cannot be read. With neither synced, only ~/Library/Mobile Documents counts, if it exists.
 #
 # The synced folders come from icloud_paths in the safety config (default ~/Desktop, ~/Documents and
 # ~/Library/Mobile Documents), resolved from $HOME. A list that differs from the default is taken as
@@ -1235,10 +1236,11 @@ def find_hit(cmd, cwd=""):
         return hit
     # A walk reaches a default folder. Look now, not before, whether those folders are synced, so a
     # command that walks nowhere near them costs nothing more.
-    live = [a for a in areas if synced(a, home)]
-    if len(live) == len(areas):
+    # Desktop and Documents are one switch in macOS: either one synced, and nothing is let off.
+    desktop, documents, drive = areas
+    if synced(desktop, home) or synced(documents, home):
         return hit
-    return walk_hit(cmd, cwd, home, live) if live else None
+    return walk_hit(cmd, cwd, home, [drive]) if synced(drive, home) else None
 
 
 def walk_hit(cmd, cwd, home, areas):

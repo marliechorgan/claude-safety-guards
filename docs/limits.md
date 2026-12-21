@@ -43,7 +43,7 @@ Removing empty folders is the exception, because no file can go with them: `rmdi
 
 ## Searches where nothing is synced
 
-`icloud-walk-guard` steps aside for a folder that does not carry the mark macOS puts on a synced one ([how it decides](guards.md#more-on-icloud-walk-guard)). It will not notice a folder synced by a tool that sets no such mark; list that folder in `icloud_paths` and it is always guarded. The mark was checked on one Mac with sync on (macOS 27.3), not on every macOS version.
+`icloud-walk-guard` steps aside for `~/Desktop` and `~/Documents` when neither carries the mark macOS puts on a synced folder ([how it decides](guards.md#more-on-icloud-walk-guard)). It will not notice a folder synced by a tool that sets no such mark; list that folder in `icloud_paths` and it is always guarded. The mark was checked on one Mac with sync on (macOS 27.3), not on every macOS version.
 
 ## Writing over a file in a protected folder
 

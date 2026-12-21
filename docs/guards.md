@@ -62,9 +62,9 @@ Runs each guard, keeps a log of what it blocked, and refuses to proceed if a gua
 
 macOS only; on any other system `icloud-walk-guard` allows everything. On a Mac it acts only where something is synced:
 
-- `~/Desktop` and `~/Documents` count when the folder carries the mark macOS puts on a synced folder (the extended attribute `com.apple.file-provider-domain-id` or `com.apple.icloud.desktop`), or is a link into iCloud Drive.
-- `~/Library/Mobile Documents` (iCloud Drive itself) counts whenever it exists.
-- If the mark cannot be read, the folder counts. The guard looks only at the folder's own attributes, and only when a command would walk into it.
+- With Desktop and Documents sync on, every rule below applies in full. The guard knows it from the mark macOS puts on a synced folder (the extended attribute `com.apple.file-provider-domain-id` or `com.apple.icloud.desktop`). macOS syncs the two together, so a mark on either `~/Desktop` or `~/Documents` is enough, and so is one of them being a link into iCloud Drive, or a mark that cannot be read.
+- With sync off, only `~/Library/Mobile Documents` (iCloud Drive itself) is guarded, if it exists.
+- The guard looks only at the folder's own attributes, and only when a command would walk into it.
 - A list of your own in `icloud_paths` is taken as given, with no check.
 
 So on a Mac that uses iCloud Drive, `find ~` and `find /` are still refused. With Desktop and Documents sync off, `rg token ~/Documents` is allowed.

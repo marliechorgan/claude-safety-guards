@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.6.2
+
+In short:
+
+- **A busy computer no longer gets ordinary commands refused so often.** On an overloaded machine 0.6.1 could run out of time and refuse harmless commands. A command that really cannot be checked in time is still refused.
+- **Four problems found in real use are fixed.** Throwing away every uncommitted change file by file is now refused, like `git checkout .`. A delete split over two lines is read correctly. Emptying a protected file through a variable is refused. Messages no longer suggest a step the guard then refuses.
+- **Each check is logged, on your own machine only.** One line per check says what was decided and how long it took, never the command. The older log of refusals still keeps a shortened copy with secrets removed.
+- **The plugin steps aside when the managed copy (macOS) is running the same checks,** so each command is checked once instead of twice.
+- **New name: Swarm Protect,** formerly `claude-safety-guards`. An install under the old name keeps working.
+
+If you use the managed copy, run `managed/install.sh` again after updating. Restart Claude Code after updating the plugin.
+
+In detail:
+
 - One copy runs. With the managed copy installed, every shell command ran each guard twice: once from the root-owned copy and once from the plugin. On one busy Mac that took about 4.6 s of processor time per command against about 2.7 s for the managed copy alone. Now the plugin copy stands down for a call when the managed copy will judge it the same way: the same guard, wrapper and library files, root-owned; a root-owned settings file that wires them for this event and tool, older than the session; the same settings file, home and temp folder. Anything it cannot check runs the guard. A plugin update or a settings change makes the files differ, so both run again until `managed/install.sh` is re-run. Each stand-down is logged as `stood-down`.
 - `setup.sh doctor` reports a guard as wired twice only when it is the same guard: the same file or the same content. A guard of your own that shares a file name with one of these (your own `egress-guard.sh`, say) is no longer flagged.
 - `git-guard`: discarding every uncommitted change file by file, or by undoing the whole diff, is refused like `git checkout .`. Files you name stay allowed; a list git makes of every changed file (`git diff --name-only` or `--numstat`, `git ls-files -m`, `git ls-tree -r --name-only`, `git status`) counts as everything, and so does the top folder from `git rev-parse --show-toplevel`, through `$(…)`, `xargs`, loops and variables, unless something narrows it. Also `git diff | git apply -R` and its spellings, `git checkout-index -a -f` and `git read-tree --reset -u`. The full rule, and what it does not see, is in `docs/limits.md` ("Discarding edits to one file").

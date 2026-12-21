@@ -1327,5 +1327,27 @@
     },
     "expect": "block",
     "why": "a PERL* variable named in decoded text keeps perl as written, so the plain spelling is judged as perl"
+  },
+  {
+    "name": "python rewrite of a control file through a variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c \"import os,pathlib; p=pathlib.Path(os.path.expanduser('~/.ssh/config')); p.write_text(p.read_text().replace('a','b'))\""
+      }
+    },
+    "expect": "block",
+    "why": "a control file may not be written with any content"
+  },
+  {
+    "name": "python rewrite of a project file through a variable",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "python3 -c \"import pathlib; p=pathlib.Path('notes.md'); p.write_text(p.read_text().replace('a','b'))\""
+      }
+    },
+    "expect": "allow",
+    "why": "an ordinary file"
   }
 ]

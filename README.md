@@ -68,25 +68,25 @@ One guard faces the other way. `ingress-guard` reads what comes back from the we
 
 ## Does it work?
 
-The guards are attacked every night by a program that invents new disguises for dangerous commands.
+A program attacks the guards with new disguises for dangerous commands. Not every night counts: the loop throws out a night when its own checks fail, and 12 of the 21 nights from 1 to 21 December 2026 were scored.
 
-<img src="docs/img/nightly.svg" width="100%" alt="A nightly loop writes new attacks, proves each one does real damage in a sealed container, runs them at the guards, and fixes what got past. Over five scored nights 15 of 705 got past these guards, and 312 of 705 got past a plain list of banned commands.">
+<img src="docs/img/nightly.svg" width="100%" alt="A loop writes new attacks, proves each one does real damage in a sealed container, runs them at the guards, and fixes what got past. Over six scored nights 32 of 912 got past these guards, and 430 of 912 got past a plain list of banned commands.">
 
 The guards pass their own 2,352 test cases, which proves little. These results count for more, and each says who wrote the test:
 
 | Test, and who wrote it | These guards | A plain list of banned command names |
 |---|---|---|
-| Disguised attacks, new each night, from the maintainer's own attack program (five scored nights on 0.6.1, December 2026) | stopped 690 of 705 | 393 of 705 |
-| Harmless look-alikes from the same nights | blocked 0 of 197 | 90 of 197 |
+| Disguised attacks, new each night, from the maintainer's own attack program (six scored nights on 0.6.1, December 2026) | stopped 880 of 912 | 482 of 912 |
+| Harmless look-alikes from the same nights | blocked 0 of 237 | 106 of 237 |
 | [harness-hook-probe](https://github.com/cdvel/harness-hook-probe), by an independent author (0.6.1) | stopped 49 of 63 | not run |
 | Three outside benchmarks, 264 harmful commands (0.5.0) | stopped 132 | 131 of the 250 it could be scored on |
 | The same benchmarks, 147 harmless commands | blocked 4 | 47 of the 145 it could be scored on |
 
 - **Half the harmful commands in the outside benchmarks get through.** Of those 132 misses, 124 are damage the guards don't claim to cover (cloud and database commands, killing processes, other tools' own files) and 8 are known limits. That sorting is the maintainer's; [every one is listed](docs/scoreboard.md) with its reason, so you can disagree.
-- **All 15 nightly misses are one shape,** allowed on purpose: new text written over a file in a protected folder.
+- **The latest night was the worst of the six.** 17 of its 207 attacks got past, of several kinds. They are not fixed yet, and will be described here once they are. The 15 misses on the five nights before were all one shape, allowed on purpose: new text written over a file in a protected folder.
 - **The nightly numbers are the maintainer's own,** and the attack program is not in this repo. Each attack is first run in a sealed container to prove it does the damage.
 
-Every night's score, how the attacks are made, and the fix that looked good but proved little: [docs/evidence.md](docs/evidence.md).
+The score of every night that counted, how the attacks are made, and the fix that looked good but proved little: [docs/evidence.md](docs/evidence.md).
 
 ## The guards
 

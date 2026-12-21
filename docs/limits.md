@@ -136,7 +136,7 @@ It refuses some harmless work:
 
 - `docker compose down -v` in a project whose database you meant to reset. Leave out `-v`, or give a test project a name that says so (`-p shop-test`).
 - `kubectl delete deployment web`, `kubectl delete -f` and `helm uninstall` with no cluster named, even when the current one is on your machine. Add `--context kind-NAME`.
-- A local address set in front of the command (`DATABASE_URL=postgres://localhost/shop npx prisma migrate reset`): the second look drops a variable set that way, so the address is lost. Write `export DATABASE_URL=...;` first, or use the tool's own option.
+- A local address set in front of the command (`DATABASE_URL=postgres://localhost/shop npx prisma migrate reset`): the second look drops a variable set that way, so the address is lost. Write `export DATABASE_URL=...;` first, or use the tool's own option. `AWS_PROFILE=sandbox aws ...` loses an allowed profile in the same way: use `--profile sandbox`.
 
 ## Publishing tools
 

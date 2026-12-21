@@ -116,10 +116,10 @@ A framework with named environments that starts in development (Rails, Laravel, 
 $ redis-cli FLUSHALL
 
 BLOCKED by remote-data-guard [DATABASE-WIPE]: `FLUSHALL`, which empties the store, through `redis-cli` on a server the command does not name. That cannot be undone from here.
-DO THIS INSTEAD: if this is a database on this machine, say so in the command: `-h 127.0.0.1`. If it is not, show the person what it holds, and ask them to run this command themselves, or to agree to it. If this target is one agents may delete, the person can add it to remote_delete_allowed in their settings (docs/guards.md).
+DO THIS INSTEAD: if this is a database on this machine, say so in the command: `-h 127.0.0.1`. If it is not, show the person what it holds, and ask them to run this command themselves. If they explicitly agree to this one command, rerun it as: CLAUDE_GUARD_OVERRIDE='<reason>' <the same command>. If this target is one agents may delete, they can add it to remote_delete_allowed in their settings.
 ```
 
-**Why it blocks and does not ask.** A hook can also put the question to the person. In a session with permission prompts Claude Code already asks before a command like these. In a session without them (auto mode, bypassed permissions) a question stops the work until somebody comes back, where a refusal lets the agent go on with the rest and say what it needs. `guard-run` also records a guard's question as an allowed call, so it would be missing from the log. A person who agrees can have the command run with the `CLAUDE_GUARD_OVERRIDE` prefix, which is logged and is refused in unattended runs.
+**Why it blocks and does not ask.** A hook can also put the question to the person. In a session with permission prompts, Claude Code already asks before a command like these unless one of your allow rules covers it. In a session without them (auto mode, bypassed permissions) a question stops the work until somebody comes back, where a refusal lets the agent go on with the rest and say what it needs. `guard-run` also records a guard's question as an allowed call, so it would be missing from the log. A person who agrees can have the command run with the `CLAUDE_GUARD_OVERRIDE` prefix, which is logged and is refused in unattended runs. Claude writes that prefix, so it is a speed bump here too, not a lock.
 
 **Letting an agent clear up after itself.** Add targets to `remote_delete_allowed` in your settings:
 

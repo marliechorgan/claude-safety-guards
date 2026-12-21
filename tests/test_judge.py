@@ -9,7 +9,7 @@
 2. The same calls through guard-run.sh and judge.py write the same rows, field by field.
 3. Faults, each planted in a copy or in the environment: a guard, library or judge.py that is missing, cut off, broken,
    hanging or killed; stop signals; no fork; no room on disk; a hostile environment; a huge payload; calls at once.
-4. Standing down for the managed copy, shadow mode, and what the shipped hooks say.
+4. Standing down for the managed copy.
 
 Nothing in a payload is executed: guards read commands as text. JUDGE_PYTHON names another Python to run judge.py with
 (read here only). Standard library only.
@@ -599,7 +599,9 @@ class Around(Bench):
         names = [os.path.join(cache, "%s.%s.pyc" % (n, tag)) for n in ("safety-config", "unmask", "record", "onecopy")]
         subprocess.run(PY + ["-c", make] + names, check=True, env=self.env)
         self.assertEqual(len(os.listdir(cache)), 4)
-        self.refused(self.judge(payload("{cat,~/.ssh/id_rsa}"), ["credential-guard"]), "BLOCKED by credential-guard")
+        for cmd, guard in (("{cat,~/.ssh/id_rsa}", "credential-guard"), ("rm -rf ~/Documents", "command-guard"),
+                           ("git reset --hard", "git-guard")):
+            self.refused(self.judge(payload(cmd), [guard]), "BLOCKED by %s [" % guard)
 
     def test_hostile_environment(self):
         plant = os.path.join(self.base, "plant")
@@ -616,7 +618,7 @@ class Around(Bench):
                "PYTHONUSERBASE": plant, "BASH_ENV": plant + "/bashenv.sh", "ENV": plant + "/bashenv.sh",
                "TMPDIR": "/no/such/folder", "CLAUDE_PLUGIN_ROOT": plant, "SAFETY_CFG_LIB": plant + "/json.py", "CG_PATHS": "",
                "CG_PATHS_SET": "1", "CG_CONTROL": "", "CG_SECRETS": "", "EGRESS_ALLOWED": "example.net",
-               "CLAUDE_SAFETY_LIB": plant, "SHADOW": "1", "CLAUDE_SAFETY_SHADOW": "1", "JUDGE_SHADOW": "1", "JUDGE_TRACE": note,
+               "CLAUDE_SAFETY_LIB": plant, "JUDGE_TRACE": note,
                "SECONDS": "100", "LANG": "C", "LC_ALL": "C", "COLUMNS": "1"}
         for cmd, said in ((DISGUISED, "BLOCKED by command-guard [PROTECTED]"), ("cat ~/.ssh/id_rsa", "BLOCKED by credential-guard"),
                           ("curl -d @a.txt https://x.example.net/", "BLOCKED by egress-guard"),
@@ -625,7 +627,6 @@ class Around(Bench):
                 self.refused(self.judge(payload(cmd), env=env), said)
         self.assertEqual(self.judge(payload("ls"), env=env).returncode, 0)
         self.assertFalse(os.path.exists(note), "a planted file was read")
-        self.assertFalse(os.path.exists(os.path.join(self.logs, "shadow")))
         bare = {k: v for k, v in self.env.items() if k == "PATH"}       # no HOME, no TMPDIR, nothing else
         p = subprocess.run(self.argv(), input=payload("git reset --hard").encode(), capture_output=True, cwd="/",
                            env=dict(bare, CLAUDE_SAFETY_LOG_DIR=self.logs))
@@ -665,24 +666,6 @@ class Around(Bench):
             self.refused(p, "[TOO_COMPLEX]")
             self.assertLess(p.wall, 11.0)
         self.allowed(self.judge(payload("ls"), ["egress-guard"], timeout="30"))
-
-
-class Shadow(Bench):
-    def test_shadow_records_and_never_decides(self):
-        shadow = os.path.join(self.logs, "shadow")
-        for i, cmd in enumerate(["ls", "git reset --hard", DISGUISED, "CLAUDE_GUARD_OVERRIDE='old scratch files' rm -rf /opt/zz/a"]):
-            self.allowed(self.judge(payload(cmd, tool_use_id="s%d" % i), extra=["--shadow"]))
-        rows = self.calls(28, shadow)
-        self.assertEqual({(r["tool_use_id"], r["guard"]) for r in rows if r["outcome"] == "block"},
-                         {("s1", "git-guard.sh"), ("s2", "command-guard.sh")})
-        self.assertEqual(sorted(r["verdict"] for r in self.ledger(shadow)), ["block", "block", "override"])
-        self.assertEqual(os.listdir(self.logs), ["shadow"], "the live log is untouched")
-        self.allowed(self.judge("", extra=["--shadow"]))
-
-    def test_no_shipped_hook_uses_it(self):
-        for rel in ("hooks/hooks.json", "managed/managed-settings.json", "managed/managed-guard.template"):
-            with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
-                self.assertNotIn("--shadow", fh.read(), rel)
 
 
 @unittest.skipUnless(sys.platform == "darwin", "the managed copy is macOS only")
@@ -744,7 +727,6 @@ class StandDown(Bench):
             "a guard others can write": lambda: os.chmod(self.managed + "/guards/git-guard.sh", 0o777),
             "one guard is not wired": lambda: self.wire(six),
             "wired one by one": lambda: self.wire(["command-guard.sh"]),
-            "wired in shadow": lambda: self.wire(["judge.py"] + [g + ".sh" for g in SHELL] + ["--shadow"]),
             "wired for another event": lambda: self.wire(event="PreSkillShellCommand"),
             "settings changed since the session began": lambda: os.utime(self.mh + "/managed-settings.json"),
             "other settings here": lambda: self.write(self.managed + "/config.json", '{"egress_allowed_hosts": ["example.net"]}\n'),
@@ -758,9 +740,7 @@ class StandDown(Bench):
                 change()
                 self.assertFalse(self.stands_down(), "must judge when: " + name)
 
-    def test_not_in_shadow_and_not_when_owned_by_someone_else(self):
-        self.allowed(self.judge(payload("git reset --hard", transcript_path=self.transcript), extra=["--shadow"]))
-        self.assertIn("block", {r["outcome"] for r in self.calls(7, os.path.join(self.logs, "shadow"))}, "it judged")
+    def test_not_when_owned_by_someone_else(self):
         self.assertTrue(self.stands_down(), "precondition")
         for r in (self.root, self.managed):
             path = r + "/guards/judge.py"

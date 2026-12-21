@@ -57,8 +57,6 @@ def wired_names(hook, launcher, runner):
     if hook.get("type") != "command" or hook.get("command") != launcher:
         return []
     args = hook.get("args") or []
-    if "--shadow" in args:                                      # it only records: nobody would be judging the call
-        return []
     if runner == "guard-run.sh":
         return args[:1]
     return args[1:] if args[:1] == [runner] else []

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """judge.py: judge one tool call with several guards from one program, and record what each decided.
 
-    python3 -I -S guards/judge.py command-guard.sh config-guard.sh ... --hook-timeout 30 [--shadow] < payload
+    python3 -I -S guards/judge.py command-guard.sh config-guard.sh ... --hook-timeout 30 < payload
 
 guard-run.sh runs one guard and starts one bash and three or more Pythons to do it. This reads the call once, runs the
 plain-spelling library once, and runs each guard's own Python, unchanged and taken from its .sh file when the call is
@@ -12,10 +12,6 @@ guard blocks, else an ask, else exit 0. Where this program or a guard cannot do 
 reason, the guard's name and the way back: a guard or library that is missing, cut off, broken or of a shape this does not
 know, no time left, a payload that never came, a stop signal, an error here. It never exits with any other code, so a
 refusal does not depend on the hook's "onFailure" setting.
-
---shadow, only as a word in the hook's own command: judge and record under <log folder>/shadow, print nothing, exit 0.
-It is for trying this program beside the hooks that decide. No variable or setting turns it on, no shipped hook has it,
-and setup.sh doctor reports a hook that does.
 
 Children are reached through pipes, so no temp folder is needed and a full disk changes nothing. The Python in the
 guards is compiled for each call and never kept: a stored copy would be one more file an agent could change.
@@ -55,6 +51,9 @@ import tempfile
 import time
 
 START = time.monotonic_ns()
+# Three guards import the settings reader. Python would keep a compiled copy beside it, and next time run that copy
+# instead: a file an agent could plant. So the children neither write one nor look where one could be.
+sys.dont_write_bytecode, sys.pycache_prefix = True, "/dev/null/none"
 GUARDS_USE = ast, fnmatch, functools, shlex     # not used here: one import before the forks is cheaper than one in every child
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.normpath(os.path.join(HERE, "..", "lib"))
@@ -375,13 +374,13 @@ class Look:
 
 # --- one call ------------------------------------------------------------------------------------------------------------
 class Call:
-    def __init__(self, names, seconds, shadow=False):
+    def __init__(self, names, seconds):
         self.looks = [Look(n) for n in names]
         # Decided one second before the limit guard-run.sh works to: the hook's timeout less 5 s (less 1 s when it is short).
         self.end = seconds - (5 if seconds >= 20 else 1) - 1
         self.data, self.raw, self.kids, self.rows = None, b"", [], []
         self.library = self.plain = None
-        self.stood_down, self.shadow = False, shadow
+        self.stood_down = False
 
     def left(self):
         return self.end - (time.monotonic_ns() - START) / 1e9
@@ -406,7 +405,7 @@ class Call:
         os.environ["SAFETY_CFG_LIB"] = os.path.join(LIB, "safety-config.py")
         with contextlib.suppress(OSError):
             os.chdir("/")
-        if not self.shadow and self.managed_copy_judges_it():
+        if self.managed_copy_judges_it():
             self.stood_down = True
             return
         self.start_all()
@@ -660,10 +659,7 @@ def emit(fd, data):
 
 
 def main(argv):
-    names, seconds, shadow = [], 10, "--shadow" in argv
-    argv = [a for a in argv if a != "--shadow"]
-    if shadow:                                  # rows, and a guard's own override rows, go to a folder of their own
-        os.environ["CLAUDE_SAFETY_LOG_DIR"] = os.path.join(log_folder(), "shadow")
+    names, seconds = [], 10
     if "--hook-timeout" in argv:
         at = argv.index("--hook-timeout")
         told = argv[at + 1] if at + 1 < len(argv) else ""
@@ -674,7 +670,7 @@ def main(argv):
         name = name[:-3] if name.endswith(".sh") else name
         if name not in names:
             names.append(name)
-    call = Call(names, seconds, shadow)
+    call = Call(names, seconds)
     undecided = ("absent", 2)                   # what is recorded for a guard with no verdict of its own
     try:
         if not names:
@@ -699,8 +695,6 @@ def main(argv):
                 x.shared = "broke"
                 x.decide("absent", 2, b"", why)
         code, out, err = 2, b"", call.answer()[2] or why
-    if shadow:
-        code, out, err = 0, b"", b""
     for s in STOPS:
         signal.signal(s, signal.SIG_IGN)        # decided: a late signal must not change the answer
     for k in call.kids:

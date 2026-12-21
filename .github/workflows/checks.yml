@@ -19,6 +19,10 @@ jobs:
         run: python3 tests/test_guard_run.py
       - name: One program for all the guards (every case, the same rows, every failure)
         run: python3 tests/test_judge.py
+      - name: Every test of judge.py fails on a planted break (macOS)
+        run: python3 tests/plant_breaks.py
+      - name: The shadow logger reports a planted disagreement
+        run: python3 tests/test_shadow.py
       - name: The wrapper's second look at the plain spelling
         run: python3 tests/test_guard_run_plain.py
       - name: The second look's shortcut skips nothing the library rewrites

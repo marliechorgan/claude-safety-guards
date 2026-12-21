@@ -4,7 +4,8 @@ Swarm Protect: a Claude Code marketplace (`swarm-protect`) holding one plugin, `
 
 ## Checks (run before every commit)
 - `python3 tests/run_cases.py` and `python3 tests/test_guard_run.py`: every guard's cases and the wrapper.
-- `python3 tests/test_guard_run_plain.py`, `python3 tests/test_precheck_sound.py` and `python3 -I -S tests/test_unmask.py`: the wrapper's plain-spelling second pass, its shortcut (it must never skip a command `lib/unmask.py` rewrites: add a new word the library looks through to the shortcut in `guards/guard-run.sh`) and the library itself.
+- `python3 tests/test_judge.py`: `guards/judge.py`, which the shipped hooks run, on every case and on every way it can fail. When a guard's shell part changes, bring `SETTINGS` in `judge.py` in line first, then the hash in the test.
+- `python3 tests/test_guard_run_plain.py`, `python3 tests/test_precheck_sound.py` and `python3 -I -S tests/test_unmask.py`: the wrapper's plain-spelling second pass, its shortcut (it must never skip a command `lib/unmask.py` rewrites: add a new word the library looks through to the shortcut in `guards/guard-run.sh` and in `guards/judge.py`) and the library itself.
 - `python3 tests/test_perl_wrapper.py`: the perl timeout idiom reader is the same text in every Bash guard and in `lib/unmask.py`, its grammar, and Monitor payloads.
 - `python3 tests/test_setup.py`: the doctor, the install self-test, the first-run replay and `setup.sh`.
 - `python3 tests/test_docs.py`: every link in the Markdown pages resolves, the README's test case count is the real one, and every guard is named in the README and `docs/guards.md` and wired in `hooks/hooks.json`. It plants a break for each check in a copy and fails unless each is caught.

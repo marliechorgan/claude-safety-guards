@@ -8,7 +8,8 @@ For people changing the guards or checking them. To report a way round one, see 
 
 ```bash
 python3 tests/run_cases.py              # every guard against its test cases
-python3 tests/test_guard_run.py         # the wrapper
+python3 tests/test_judge.py             # judge.py: every case, the same log rows as guard-run.sh, every way it can fail
+python3 tests/test_guard_run.py         # guard-run.sh, the wrapper for one guard
 python3 tests/test_guard_run_plain.py   # the wrapper's second look at the plain spelling
 python3 tests/test_precheck_sound.py    # its shortcut skips no tested command the library rewrites
 python3 -I -S tests/test_unmask.py      # the library that re-spells a command plainly
@@ -25,9 +26,10 @@ Nothing in a test case is ever run: the guards read each command as text. All of
 ## What's in the repo
 
 ```
-guards/      the hooks that block dangerous actions, plus the wrapper that runs them
+guards/      the hooks that block dangerous actions; judge.py runs several for one call, guard-run.sh runs one
 hooks/       the wiring that tells Claude Code when to run each guard
-lib/         the settings reader (safety-config.py) and unmask.py, which re-spells a disguised command plainly
+lib/         the settings reader (safety-config.py), unmask.py, which re-spells a disguised command plainly, record.py,
+             which writes the log rows, and onecopy.py, which tells when the managed copy judges the same call
 tests/       the test cases for every guard, and tests for the wrapper, its second look, unmask.py and these pages
 setup.sh     install, update, uninstall, doctor, self-test and first-run replay in one command
 setup/       the doctor and the self-test
@@ -35,5 +37,26 @@ test-kit/    tools to attack your own guards and replay real commands (disguises
 managed/     macOS installer that makes the guards impossible for a session to switch off
 docs/        every guard in full, the evidence, the layers, the known limits, the scoreboard and the pictures (docs/img/)
 ```
+
+`test_judge.py` takes `[workers [nth [first]]]` to run the case files in parts (`6 4 2`: every fourth case from the second on, six at a time), or `--faults` for everything but the case files.
+
+## When you change a guard
+
+- `judge.py` runs the Python in the guard's `.sh` file as it is, so a change there needs nothing else.
+- A change to the shell lines above the Python does: `judge.py` does that work itself. `test_judge.py` fails until `SETTINGS` in `judge.py` and the hash in the test are brought in line.
+- A new shell guard needs an entry in `SETTINGS`, and its name in the hooks of `hooks/hooks.json` and `managed/managed-settings.json`.
+
+## Compare two releases
+
+`test-kit/compare-runners.py` runs every case through two copies and lists each guard's answer, reason or log field that differs, in both directions. It exits 1 when something the old copy blocked is allowed by the new one.
+
+```bash
+git worktree add ../old v0.6.1
+python3 test-kit/compare-runners.py run ../old --runner guard-run --out old.jsonl
+python3 test-kit/compare-runners.py run . --runner judge --out new.jsonl
+python3 test-kit/compare-runners.py diff old.jsonl new.jsonl
+```
+
+To try a release on real calls before it decides anything, add a hook of your own beside the installed ones, with `--shadow` at the end of its command and `"async": true`. It writes to the `shadow` folder in the log folder and blocks nothing; its rows match the live ones on `tool_use_id`. Remove it afterwards: `setup.sh doctor` reports it until you do.
 
 How a guard must behave (exit codes, messages, time budget, logging) is in [CONTRACT.md](../CONTRACT.md).

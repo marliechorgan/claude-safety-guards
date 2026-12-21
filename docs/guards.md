@@ -52,11 +52,13 @@ Reading or copying private key files and cloud credential files: `~/.ssh` keys, 
 
 Hidden instructions in fetched content: invisible Unicode, tag characters, bidirectional controls
 
-## guard-run
+## judge and guard-run
 
 **Runs on:** every guard
 
-Runs each guard, keeps a log of what it blocked, and refuses to proceed if a guard file is missing, empty or half-written. When a guard allows a Bash command that may be disguised, it also has the guard judge the command's plain spelling (see [Known limits](limits.md))
+`judge.py` runs all the guards for one call in one program. `guard-run.sh` runs a single guard: `ingress-guard`, and any hook you wire by hand. Both keep a log of what was blocked and refuse to proceed if a guard file is missing, empty or half-written; `judge.py` also refuses, naming the guard, when one crashes or hangs. When a guard allows a Bash command that may be disguised, the guard judges the command's plain spelling too (see [Known limits](limits.md)).
+
+The shell guards judge a command Claude runs with the Bash or Monitor tool and, on Claude Code 2.1.332 or later, a command a skill runs while it loads (the `PreSkillShellCommand` event). An older Claude Code ignores that entry and runs those commands without asking any hook.
 
 ## More on icloud-walk-guard
 

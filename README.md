@@ -101,7 +101,7 @@ Every night's score, how the attacks are made, and the fix that looked good but 
 | `icloud-walk-guard` | macOS only: searches that walk into iCloud-synced folders and download evicted files again | `du -sh ~` |
 | `ingress-guard` | Hidden instructions in fetched content: invisible Unicode, tag characters, bidirectional controls. It strips or flags them and never blocks | a web page with invisible text |
 
-A wrapper, `guard-run`, runs each guard and logs what it blocked. It refuses the call if a guard file is missing or damaged, so a broken guard cannot fail silently.
+One program, `judge.py`, runs all the guards for a call and logs what they blocked. It refuses the call, and says which guard, if one is missing, damaged or crashes, so a broken guard cannot fail silently.
 
 Which tools each guard runs on, every spelling it follows, and what stays allowed: [docs/guards.md](docs/guards.md).
 

@@ -17,10 +17,13 @@ timeout and its failure setting (onFailure). It flags:
             the same tool call. Two different guards that share a file name are not flagged. The
             managed copy beside one other copy is the designed setup and is not flagged; two copies
             outside the managed settings, or two inside them, are.
-  MISSING   a guard file, its wrapper, or a library a guard or its wrapper reads
-            (lib/safety-config.py, lib/unmask.py) is not where the wiring points, or is empty.
-  TIMEOUT   a hook tells guard-run.sh a longer time (--hook-timeout N) than its own timeout, so
-            Claude Code can stop waiting before the wrapper has decided.
+  MISSING   a guard file, its wrapper (judge.py, guard-run.sh), or a library a guard or its wrapper
+            reads (lib/safety-config.py, lib/unmask.py, lib/record.py) is not where the wiring
+            points, or is empty.
+  TIMEOUT   a hook tells judge.py or guard-run.sh a longer time (--hook-timeout N) than its own
+            timeout, so Claude Code can stop waiting before the wrapper has decided.
+  SHADOW    a hook runs judge.py with --shadow, which records and never blocks. It protects
+            nothing, so its guards are not counted as wired.
 
 Exit 0 when guards are wired and nothing is flagged, 1 otherwise. Standard library only.
 """
@@ -37,6 +40,7 @@ ROOT = os.path.dirname(HERE)
 # Tool names a matcher is tried against, to tell whether two wirings meet on the same call.
 PROBE_TOOLS = ["Bash", "Monitor", "Write", "Edit", "MultiEdit", "NotebookEdit", "Read", "WebFetch",
                "WebSearch", "mcp__server__tool"]
+RUNNERS = ("judge.py", "guard-run.sh")   # judge.py runs several guards for one hook, guard-run.sh one
 DEFAULT_TIMEOUT = 600  # Claude Code's default for a command hook, in seconds
 
 
@@ -91,12 +95,21 @@ def wirings(hooks, source, layer, home, plugin_root=None):
                     except ValueError:
                         toks = cmd.split()
                 toks = [home + t[1:] if t.startswith("~/") else t for t in toks]
-                wrapper = next((t for t in toks if os.path.basename(t) in ("guard-run.sh", "managed-guard")), None)
+                wrapper = next((t for t in toks if os.path.basename(t) in RUNNERS + ("managed-guard",)), None)
+                runner = wrapper
+                if wrapper and os.path.basename(wrapper) == "managed-guard":     # it runs a runner kept beside the guards
+                    name = "judge.py" if "judge.py" in toks else "guard-run.sh"
+                    beside = os.path.join(os.path.dirname(wrapper), name)
+                    runner = os.path.join(os.path.dirname(wrapper), "guards", name)
+                    if not os.path.isfile(runner) and os.path.isfile(beside):
+                        runner = beside
                 for t in toks:
                     base = os.path.basename(t)
                     if base not in names:
                         continue
-                    if wrapper and os.path.basename(wrapper) == "managed-guard" and "/" not in t:
+                    if wrapper and os.path.basename(wrapper) == "judge.py":      # it takes names, from its own folder
+                        t = os.path.join(os.path.dirname(wrapper), base)
+                    elif wrapper and os.path.basename(wrapper) == "managed-guard" and "/" not in t:
                         # This package's launcher keeps guards in guards/; another launcher of
                         # the same name may keep them beside itself.
                         d = os.path.dirname(wrapper)
@@ -104,7 +117,8 @@ def wirings(hooks, source, layer, home, plugin_root=None):
                         t = os.path.join(d, "guards", t)
                         if not os.path.isfile(t) and os.path.isfile(flat):
                             t = flat
-                    rows.append({"guard": base, "path": t, "wrapper": wrapper, "event": event,
+                    rows.append({"guard": base, "path": t, "wrapper": wrapper, "runner": runner, "event": event,
+                                 "shadow": "--shadow" in toks,
                                  "matcher": group.get("matcher") or "*", "source": source,
                                  "layer": layer, "timeout": h.get("timeout"),
                                  "told": toks[toks.index("--hook-timeout") + 1]
@@ -172,6 +186,10 @@ def identity(path):
 
 def check(rows):
     problems, notes = [], []
+    for source, event in sorted({(r["source"], r["event"]) for r in rows if r["shadow"]}):
+        problems.append("SHADOW  a hook on %s from %s only records what the guards say and blocks nothing; remove --shadow "
+                        "from it, or the hook, when the trial is over" % (event, source))
+    rows[:] = [r for r in rows if not r["shadow"]]
     # Twice: two wirings of one guard (the same file, or the same content), in one layer, that meet on the same event
     # and tool. A guard of the user's own that shares a name with one of these is a different guard.
     ids = {}
@@ -213,8 +231,12 @@ def check(rows):
             continue
         if not os.access(r["path"], os.X_OK):
             problems.append("MISSING  %s is not executable, so its wrapper refuses every call" % r["path"])
-        if r["wrapper"] and not os.path.isfile(r["wrapper"]):
-            problems.append("MISSING  wrapper %s (wired from %s)" % (r["wrapper"], r["source"]))
+        for w in dict.fromkeys(w for w in (r["wrapper"], r["runner"]) if w and w not in done):
+            done.add(w)
+            if not os.path.isfile(w):
+                problems.append("MISSING  wrapper %s (wired from %s)" % (w, r["source"]))
+            elif os.path.getsize(w) == 0:
+                problems.append("MISSING  wrapper %s is empty, so it lets every call through (wired from %s)" % (w, r["source"]))
         try:
             with open(r["path"], encoding="utf-8", errors="replace") as fh:
                 needs_lib = "safety-config.py" in fh.read()
@@ -225,8 +247,15 @@ def check(rows):
             problems.append("MISSING  library %s, which %s reads; the guard falls back to built-in "
                             "defaults and ignores your config" % (os.path.normpath(lib), r["guard"]))
         # The wrapper beside the guard reads lib/unmask.py for its second look at a re-spelled command.
-        # Without it the second look is off, silently; an empty one refuses every command it would read.
-        runner = os.path.join(os.path.dirname(r["path"]), "guard-run.sh")
+        # Without it guard-run.sh has no second look, silently, and judge.py refuses every command it would
+        # read; an empty one makes both refuse.
+        runner = r["runner"] or os.path.join(os.path.dirname(r["path"]), "guard-run.sh")
+        record = os.path.normpath(os.path.join(os.path.dirname(r["path"]), "..", "lib", "record.py"))
+        if r["runner"] and record not in done and os.path.isfile(runner):
+            done.add(record)
+            with open(runner, encoding="utf-8", errors="replace") as fh:
+                if "record.py" in fh.read() and not os.path.isfile(record):
+                    problems.append("MISSING  library %s, which %s reads; nothing is logged" % (record, runner))
         unmask = os.path.normpath(os.path.join(os.path.dirname(r["path"]), "..", "lib", "unmask.py"))
         if unmask not in done and os.path.isfile(runner):
             done.add(unmask)
@@ -237,7 +266,8 @@ def check(rows):
                 reads_unmask = False
             if reads_unmask and not os.path.isfile(unmask):
                 problems.append("MISSING  library %s, which %s reads; its second look at a re-spelled "
-                                "command is off" % (unmask, runner))
+                                "command is off%s" % (unmask, runner, ", so it refuses every command it would read with it"
+                                                      if os.path.basename(runner) == "judge.py" else ""))
             elif reads_unmask and os.path.getsize(unmask) == 0:
                 problems.append("MISSING  library %s is empty; %s refuses every command it would read "
                                 "with it" % (unmask, runner))

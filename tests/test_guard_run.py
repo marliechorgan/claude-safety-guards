@@ -338,10 +338,24 @@ class CallLogTest(unittest.TestCase):
         p.stderr.close()
         self.assertEqual([r["outcome"] for r in self.calls(want=1)], ["stopped"])
 
+    def test_without_the_row_writer_answers_hold_and_nothing_is_left(self):
+        # lib/record.py gone: no rows, the same answers, and the temp folder is removed by the wrapper itself.
+        root = os.path.join(self.base, "bare")
+        os.makedirs(os.path.join(root, "guards"))
+        bare = shutil.copy(WRAPPER, os.path.join(root, "guards", "guard-run.sh"))
+        for rc in (0, 2):
+            g = self.guard("#!/bin/bash\ncat > /dev/null\necho said >&2\nexit %d\n" % rc)
+            p = subprocess.run([BASH, bare, g], input=ids_payload("ls"), text=True, capture_output=True, env=self.env,
+                               cwd=self.base, timeout=30)
+            self.assertEqual((p.returncode, p.stderr), (rc, "said\n"))
+        self.assertEqual(os.listdir(self.tmp), [])
+        self.assertEqual(self.calls(), [])
+
     def test_managed_copy_names_itself_and_its_release(self):
         root = os.path.join(self.base, "managed")
         os.makedirs(os.path.join(root, "guards"))
         shutil.copy(WRAPPER, os.path.join(root, "guards", "guard-run.sh"))
+        shutil.copytree(os.path.join(os.path.dirname(HERE), "lib"), os.path.join(root, "lib"))
         with open(os.path.join(root, "managed-guard"), "w") as fh:
             fh.write("#!/bin/bash\n")
         with open(os.path.join(root, "VERSION"), "w") as fh:
@@ -391,7 +405,7 @@ class OneCopyTest(unittest.TestCase):
         for top in (self.plugin, self.root):
             self.write(os.path.join(top, "guards", "guard-run.sh"), wrapper, 0o755)
             self.write(os.path.join(top, "guards", "g.sh"), guard, 0o755)
-            for name in ("unmask.py", "safety-config.py"):
+            for name in ("unmask.py", "safety-config.py", "record.py", "onecopy.py"):
                 shutil.copy(os.path.join(lib, name), os.path.join(top, "lib", name))
         self.write(os.path.join(self.root, "managed-guard"), '#!/bin/bash -p\nexec env -i HOME="%s" true\n' % self.home, 0o755)
         self.write(os.path.join(self.root, "config.json"), '{"egress_allowed_hosts": ["example.net"]}\n')

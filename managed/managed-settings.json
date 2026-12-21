@@ -7,51 +7,9 @@
           {
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["command-guard.sh", "--hook-timeout", "30"],
+            "args": ["judge.py", "command-guard.sh", "config-guard.sh", "egress-guard.sh", "git-guard.sh", "listen-bind-guard.sh", "icloud-walk-guard.sh", "credential-guard.sh", "--hook-timeout", "30"],
             "timeout": 30,
-          "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["config-guard.sh", "--hook-timeout", "30"],
-            "timeout": 30,
-          "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["egress-guard.sh", "--hook-timeout", "30"],
-            "timeout": 30,
-          "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["git-guard.sh", "--hook-timeout", "30"],
-            "timeout": 30,
-          "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["listen-bind-guard.sh", "--hook-timeout", "30"],
-            "timeout": 30,
-          "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["icloud-walk-guard.sh", "--hook-timeout", "30"],
-            "timeout": 30,
-          "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["credential-guard.sh", "--hook-timeout", "30"],
-            "timeout": 30,
-          "onFailure": "block"
+            "onFailure": "block"
           }
         ]
       },
@@ -61,9 +19,9 @@
           {
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["config-guard.sh"],
+            "args": ["judge.py", "config-guard.sh", "--hook-timeout", "30"],
             "timeout": 30,
-          "onFailure": "block"
+            "onFailure": "block"
           }
         ]
       },
@@ -73,9 +31,23 @@
           {
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["egress-guard.sh"],
+            "args": ["judge.py", "egress-guard.sh", "--hook-timeout", "30"],
             "timeout": 30,
-          "onFailure": "block"
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PreSkillShellCommand": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
+            "args": ["judge.py", "command-guard.sh", "config-guard.sh", "egress-guard.sh", "git-guard.sh", "listen-bind-guard.sh", "icloud-walk-guard.sh", "credential-guard.sh", "--hook-timeout", "30"],
+            "timeout": 30,
+            "onFailure": "block"
           }
         ]
       }

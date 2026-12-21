@@ -36,9 +36,9 @@ Everything below is `root:wheel` and not writable by you.
 |---|---|
 | `/Library/Application Support/ClaudeCode/managed-settings.json` | This folder's `managed-settings.json`: the guard hooks, in exec form, with the same matchers as the plugin's own `hooks/hooks.json` |
 | or `/Library/Application Support/ClaudeCode/managed-settings.d/50-claude-safety.json` | The same file as a drop-in, when `managed-settings.json` is already another policy (see below) |
-| `/Library/Application Support/ClaudeCode/claude-safety/managed-guard` | Rendered from `managed-guard.template`: runs one guard under `env -i` with an allowlist, `PATH` pinned to the Command Line Tools Python and the system folders, `HOME` baked in, `bash -p` |
-| `/Library/Application Support/ClaudeCode/claude-safety/guards/` | Copies of `guard-run.sh` and each guard the settings file names |
-| `/Library/Application Support/ClaudeCode/claude-safety/lib/` | A copy of every `lib/*.py`: `safety-config.py` and `unmask.py`, which `guard-run.sh` reads for its second look at a command's plain spelling |
+| `/Library/Application Support/ClaudeCode/claude-safety/managed-guard` | Rendered from `managed-guard.template`: runs the guards under `env -i` with an allowlist, `PATH` pinned to the Command Line Tools Python and the system folders, `HOME` baked in, `bash -p` |
+| `/Library/Application Support/ClaudeCode/claude-safety/guards/` | Copies of `judge.py`, `guard-run.sh` and each guard the settings file names |
+| `/Library/Application Support/ClaudeCode/claude-safety/lib/` | A copy of every `lib/*.py`: the settings reader, `unmask.py` for the second look at a command's plain spelling, `record.py` for the log rows and `onecopy.py` |
 | `/Library/Application Support/ClaudeCode/claude-safety/config.json` | The config baked in at install time (`~/.config/claude-safety/config.json` if you have one, else the plugin's `config.example.json`) |
 | `/Library/Application Support/ClaudeCode/claude-safety/VERSION` | The release, which the managed copy's log rows name |
 
@@ -48,10 +48,10 @@ about 2.7 s of processor time per command for the managed copy alone, about 4.6 
 plugin copy stands down for a call only when all of this holds, checked from root-owned files
 (any check it cannot make means the plugin copy runs):
 
-- the managed guard, `guard-run.sh`, `unmask.py` and `safety-config.py` are root-owned, not
-  writable by anyone else, and byte for byte the plugin's;
-- a root-owned managed settings file wires the managed launcher for this guard on this event and
-  tool, changed before the session began, and no managed file sets `disableAllHooks`;
+- every guard the hook runs, the program that runs them (`judge.py` or `guard-run.sh`) and every
+  file in `lib/` are root-owned, not writable by anyone else, and byte for byte the plugin's;
+- a root-owned managed settings file wires the managed launcher for each of these guards, through the
+  same program, on this event and tool, changed before the session began, and no managed file sets `disableAllHooks`;
 - the plugin's settings file (`config.json`) holds the same settings as the managed copy's, and the
   session's `HOME` and `TMPDIR` are the launcher's.
 

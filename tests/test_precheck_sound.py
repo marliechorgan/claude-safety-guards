@@ -13,8 +13,9 @@ returns something other than "". This test checks the property over:
     and a quoted command word (`"rm" -rf x`).
 
 The library is imported by path from lib/unmask.py; `_may_hide` is cut out of guards/guard-run.sh and
-run over every payload in one bash process (/bin/bash, 3.2 on macOS). Nothing is executed: both read
-commands as text. Standard library only.
+run over every payload in one bash process (/bin/bash, 3.2 on macOS). guards/judge.py has the same rule in
+Python, `may_hide`, cut out the same way: a command counts as sent to the library only when both say so, so
+every property here holds for both. Nothing is executed: both read commands as text. Standard library only.
 """
 import glob
 import importlib.util
@@ -123,6 +124,17 @@ def scope_shapes():
     return out
 
 
+def judge_may_hide():
+    with open(os.path.join(ROOT, "guards", "judge.py"), encoding="utf-8") as fh:
+        src = fh.read()
+    space = {}
+    exec("import re\n" + src[src.index("PLAIN = re.compile("):src.index("# --- children ---")], space)
+    return space["may_hide"]
+
+
+JUDGE = judge_may_hide()
+
+
 def may_hide_bulk(commands):
     """One bash process: the wrapper's own `_may_hide` over every command, as compact and as spaced JSON."""
     with open(WRAPPER, encoding="utf-8") as fh:
@@ -150,7 +162,12 @@ def may_hide_bulk(commands):
         os.rmdir(d)
     if len(got) != 2 * len(commands):
         raise RuntimeError("bash answered %d times for %d payloads: %s" % (len(got), 2 * len(commands), r.stderr[:300]))
-    return [(got[2 * i] == "H", got[2 * i + 1] == "H") for i in range(len(commands))]
+    both = []
+    for i, c in enumerate(commands):
+        mine = JUDGE(c, len(json.dumps({"tool_name": "Bash", "tool_input": {"command": c}, "cwd": "/tmp/work"},
+                                       separators=(",", ":")).encode()))
+        both.append((got[2 * i] == "H" and mine, got[2 * i + 1] == "H" and mine))
+    return both
 
 
 def may_hide_payloads(payloads):
@@ -303,6 +320,28 @@ class PrecheckSoundTest(unittest.TestCase):
             ", ".join(sorted(lists)), len(words), len(cmds), len(rewritten), missed or "none"))
         self.assertGreater(len(rewritten), 50)
         self.assertEqual(missed, [], "words the library looks through that the shortcut does not send to it")
+
+    def test_judge_py_sends_whatever_the_wrapper_sends(self):
+        # judge.py may ask about more (it reads the command itself, so a letter outside ASCII or a ^ is asked about too),
+        # never about less; and it skips the ordinary commands the wrapper skips.
+        with open(WRAPPER, encoding="utf-8") as fh:
+            wrapper = fh.read()
+        words = "(sudo|doas|env|"
+        theirs = wrapper[wrapper.index(words):]
+        theirs = theirs[:theirs.index("($|")]
+        with open(os.path.join(ROOT, "guards", "judge.py"), encoding="utf-8") as fh:
+            mine = fh.read().replace('"\n    r"', "")
+        self.assertIn(theirs, mine, "the two word lists differ")
+        cmds = case_commands() + [c for cs in scope_shapes().values() for c in cs]
+        cmds += [chr(i).join(("ls", "x")) for i in range(1, 0x180)] + ["a" + chr(i) for i in range(1, 0x180)]
+        pls = [json.dumps({"tool_name": "Bash", "tool_input": {"command": c}}, ensure_ascii=False) for c in cmds]
+        ok = [i for i, p in enumerate(pls) if "\n" not in p]
+        sent = may_hide_payloads([pls[i] for i in ok])
+        missed = [cmds[i] for i, s in zip(ok, sent) if s and not JUDGE(cmds[i], len(pls[i].encode()))]
+        self.assertEqual(missed, [])
+        self.assertGreater(sum(sent), 500)
+        for c in ("ls -la", "git status", "npm install && npm test", "cd $HOME/proj && make", "git commit --author=me -m tidy"):
+            self.assertFalse(JUDGE(c, 200), c)
 
     def test_the_property_can_fail(self):
         # A check never shown a failing case proves nothing: plain words behind a wrapper are rewritten

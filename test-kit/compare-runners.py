@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""compare-runners.py: does judge.py give every guard's answer that guard-run.sh gives, on every case?
+
+  python3 test-kit/compare-runners.py run ROOT --runner guard-run|judge --out FILE [--part K/N] [--workers W]
+                                      [--unattended] [--disguised N]
+  python3 test-kit/compare-runners.py diff OLD NEW
+
+`run` hands every case in tests/*.cases.json (of this repo) to the guards in ROOT, all seven for a shell command as the
+hooks do, and writes one line per case: each guard's outcome, class, reason and log fields, read from the rows it logged.
+ROOT may be another checkout, so an older release can be compared. It goes on where FILE stops, and does a case again
+when a guard refused it for time (a busy machine does that; the answer it gives with time to spare is the one to
+compare). --disguised N adds N commands made from the cases by the disguise stages in disguises.py, chosen with a fixed
+seed. `diff` lists every answer that differs, in both directions, and exits 1 when anything blocked in OLD is allowed in
+NEW, or a case is in one file only. Nothing in a case is executed. Standard library only.
+"""
+import argparse
+import collections
+import concurrent.futures
+import glob
+import importlib.util
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TESTS = os.path.join(os.path.dirname(HERE), "tests")
+sys.path.insert(0, TESTS)
+from run_cases import expand  # noqa: E402
+
+SHELL = ["command-guard", "config-guard", "egress-guard", "git-guard", "listen-bind-guard", "icloud-walk-guard",
+         "credential-guard"]
+FIELDS = ("outcome", "rc", "class", "via", "second_look", "override", "event", "tool", "unattended", "reason", "subject")
+STOPS = ("block", "refuse-time", "refuse-integrity", "break")
+
+
+def jobs(disguised):
+    """[(id, guards, payload, env)]"""
+    out, commands = [], []
+    for f in sorted(glob.glob(os.path.join(TESTS, "*.cases.json"))):
+        guard = os.path.basename(f).split(".")[0]
+        if guard not in SHELL:
+            continue
+        with open(f, encoding="utf-8") as fh:
+            found = json.load(fh)
+        for i, c in enumerate(found):
+            if sys.platform not in c.get("platforms", [sys.platform]):
+                continue
+            data = c["payload"]
+            shell = data.get("tool_name") in ("Bash", "Monitor")
+            out.append(("%s#%d" % (os.path.basename(f), i), SHELL if shell else [guard], data, c.get("env") or {}))
+            if shell and not c.get("env") and isinstance((data.get("tool_input") or {}).get("command"), str):
+                commands.append(data)
+    if disguised:
+        spec = importlib.util.spec_from_file_location("disguises", os.path.join(HERE, "disguises.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        made = [("%s:%s" % (name, n), data, text) for n, data in enumerate(commands)
+                for name, text in mod.variants(data["tool_input"]["command"]) if len(text) < 100000]
+        for name, data, text in random.Random(20261221).sample(made, min(disguised, len(made))):
+            out.append((name, SHELL, dict(data, tool_input=dict(data["tool_input"], command=text)), {}))
+    return out
+
+
+def rows(folder, want, wait=60):
+    end = time.monotonic() + wait
+    while True:
+        got = []
+        for f in glob.glob(os.path.join(folder, "calls-*.jsonl")):
+            with open(f, encoding="utf-8") as fh:
+                got += [json.loads(line) for line in fh.read().splitlines()]
+        if len(got) >= want or time.monotonic() > end:
+            break
+        time.sleep(0.05)
+    led = os.path.join(folder, "ledger.jsonl")
+    if os.path.exists(led):
+        with open(led, encoding="utf-8") as fh:
+            got += [json.loads(line) for line in fh.read().splitlines()]
+    return got
+
+
+def run(a):
+    root = os.path.abspath(a.root)
+    done = {}
+    if os.path.exists(a.out):
+        with open(a.out, encoding="utf-8") as fh:
+            done = {d["id"]: d for d in map(json.loads, fh)}
+    late = {i for i, d in done.items() if any(g.get("outcome") in ("refuse-time", "no row") for g in d["guards"].values())
+            and d.get("tries", 1) < a.tries}
+    k, n = map(int, a.part.split("/"))
+    todo = [j for j in jobs(a.disguised)[k - 1::n] if j[0] not in done or j[0] in late]
+    base = tempfile.mkdtemp(prefix="compare-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None)
+    stop = time.monotonic() + a.seconds
+
+    def one(job):
+        name, guards, data, extra = job
+        if time.monotonic() > stop:
+            return None
+        spot = tempfile.mkdtemp(prefix="c", dir=base)
+        home, cwd, logs, tmp = (os.path.join(spot, d) for d in ("home", "work", "logs", "tmp"))
+        for d in (home, cwd, logs, tmp):
+            os.makedirs(d)
+        env = {"HOME": home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin", "TMPDIR": tmp,
+               "CLAUDE_SAFETY_LOG_DIR": logs, "CLAUDE_SAFETY_CONFIG": os.path.join(TESTS, "config.test.json")}
+        env.update({k: v.replace("$TESTS", TESTS) for k, v in extra.items()})
+        if a.unattended:
+            env["CLAUDE_SAFETY_UNATTENDED"] = "1"
+        data = expand(data, home, cwd)
+        data.setdefault("cwd", cwd)
+        text = json.dumps(data).encode()
+        g = os.path.join(root, "guards")
+        if a.runner == "judge":
+            cmds = [["python3", "-I", "-S", g + "/judge.py"] + [x + ".sh" for x in guards] + ["--hook-timeout", "30"]]
+        else:
+            cmds = [["bash", g + "/guard-run.sh", g + "/%s.sh" % x, "--hook-timeout", "30"] for x in guards]
+        ps = [subprocess.Popen(c, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, cwd=cwd)
+              for c in cmds]
+        for p in ps:
+            try:
+                p.stdin.write(text)
+                p.stdin.close()
+            except BrokenPipeError:
+                pass
+        codes = [p.wait() for p in ps]
+        got = {x: {"outcome": "no row"} for x in guards}
+        found = rows(logs, len(guards), 60)
+        count = collections.Counter(r["guard"] for r in found if "second_look" in r)
+        for r in found:                             # the call row, then what the ledger adds; an override row has neither
+            x = r["guard"][:-3] if r["guard"].endswith(".sh") else r["guard"]
+            if x in got and ("outcome" in r or r.get("verdict") == "override" or r.get("action") == "override"):
+                got[x].update({f: str(r[f]).replace(spot, "$BASE") for f in FIELDS if f in r and ("outcome" in r or f == "reason")})
+        for x in guards:
+            if count[x + ".sh"] != 1:
+                got[x]["rows"] = count[x + ".sh"]
+        shutil.rmtree(spot, ignore_errors=True)
+        cmd = (data.get("tool_input") or {}).get("command")
+        return {"id": name, "exit": 2 if any(codes) else 0, "guards": got, "tries": done.get(name, {}).get("tries", 0) + 1,
+                "command": str(cmd)[:160].replace(spot, "$BASE")}
+
+    fresh = 0
+    try:
+        with concurrent.futures.ThreadPoolExecutor(a.workers) as pool:
+            for r in pool.map(one, todo):
+                if r:
+                    done[r["id"]] = r
+                    fresh += 1
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+        with open(a.out + ".new", "w", encoding="utf-8") as fh:
+            fh.writelines(json.dumps(d) + "\n" for d in done.values())
+        os.replace(a.out + ".new", a.out)
+    slow = sum(any(g.get("outcome") == "refuse-time" for g in d["guards"].values()) for d in done.values())
+    print("%d cases judged now, %d left in this part, %d in the file, %d of them with a refusal for time"
+          % (fresh, len(todo) - fresh, len(done), slow))
+    return 0
+
+
+def diff(a):
+    sides = []
+    for path in (a.old, a.new):
+        with open(path, encoding="utf-8") as fh:
+            sides.append({d["id"]: d for d in map(json.loads, fh)})
+    old, new = sides
+    kinds = collections.OrderedDict((k, []) for k in ("BLOCKED BEFORE, ALLOWED NOW", "ALLOWED BEFORE, BLOCKED NOW",
+                                                      "A REFUSAL FOR TIME ON ONE SIDE", "SAME ANSWER, ANOTHER ROW"))
+    verdicts = stops = 0
+    for i in sorted(set(old) & set(new)):
+        for g in sorted(set(old[i]["guards"]) | set(new[i]["guards"])):
+            x, y = old[i]["guards"].get(g, {"outcome": "no row"}), new[i]["guards"].get(g, {"outcome": "no row"})
+            verdicts += 1
+            stops += x["outcome"] in STOPS
+            if x == y:
+                continue
+            was, now = x["outcome"] in STOPS, y["outcome"] in STOPS
+            fields = {f: (x.get(f), y.get(f)) for f in sorted(set(x) | set(y)) if x.get(f) != y.get(f)}
+            if "refuse-time" in (x["outcome"], y["outcome"]) and x["outcome"] != y["outcome"]:
+                kind = "A REFUSAL FOR TIME ON ONE SIDE"
+            elif was and not now:
+                kind = "BLOCKED BEFORE, ALLOWED NOW"
+            elif now and not was:
+                kind = "ALLOWED BEFORE, BLOCKED NOW"
+            else:
+                kind = "SAME ANSWER, ANOTHER ROW"
+            kinds[kind].append((i, g, fields, old[i]["command"]))
+        if (old[i]["exit"] == 2) and new[i]["exit"] == 0:
+            kinds["BLOCKED BEFORE, ALLOWED NOW"].append((i, "the whole call", {}, old[i]["command"]))
+    only = [len(set(old) - set(new)), len(set(new) - set(old))]
+    print("%d cases in both files, %d guard answers compared, %d of them blocks before" % (
+        len(set(old) & set(new)), verdicts, stops))
+    print("cases in one file only: %d old, %d new" % tuple(only))
+    for kind, found in kinds.items():
+        print("%s: %d" % (kind, len(found)))
+        for i, g, fields, cmd in found[:a.show]:
+            print("  %s %s %s | %s" % (i, g, json.dumps(fields)[:400], cmd))
+    return 1 if kinds["BLOCKED BEFORE, ALLOWED NOW"] or any(only) or not verdicts else 0
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description="Compare two runners, or two releases, on every test case.")
+    sub = ap.add_subparsers(dest="what", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("root")
+    r.add_argument("--runner", choices=("judge", "guard-run"), required=True)
+    r.add_argument("--out", required=True)
+    r.add_argument("--part", default="1/1")
+    r.add_argument("--workers", type=int, default=4)
+    r.add_argument("--tries", type=int, default=3, help="how often a case refused for time is judged at most, over all runs")
+    r.add_argument("--seconds", type=float, default=520, help="start no new case after this long")
+    r.add_argument("--unattended", action="store_true")
+    r.add_argument("--disguised", type=int, default=0)
+    d = sub.add_parser("diff")
+    d.add_argument("old")
+    d.add_argument("new")
+    d.add_argument("--show", type=int, default=40)
+    a = ap.parse_args(argv)
+    return run(a) if a.what == "run" else diff(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

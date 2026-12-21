@@ -7,45 +7,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/command-guard.sh\" --hook-timeout 30",
+            "command": "python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh --hook-timeout 30",
             "timeout": 30,
-          "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/config-guard.sh\" --hook-timeout 30",
-            "timeout": 30,
-          "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/egress-guard.sh\" --hook-timeout 30",
-            "timeout": 30,
-          "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/git-guard.sh\" --hook-timeout 30",
-            "timeout": 30,
-          "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/listen-bind-guard.sh\" --hook-timeout 30",
-            "timeout": 30,
-          "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/icloud-walk-guard.sh\" --hook-timeout 30",
-            "timeout": 30,
-          "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/credential-guard.sh\" --hook-timeout 30",
-            "timeout": 30,
-          "onFailure": "block"
+            "onFailure": "block"
           }
         ]
       },
@@ -54,9 +18,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/config-guard.sh\"",
+            "command": "python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" config-guard.sh --hook-timeout 30",
             "timeout": 30,
-          "onFailure": "block"
+            "onFailure": "block"
           }
         ]
       },
@@ -65,9 +29,22 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/egress-guard.sh\"",
+            "command": "python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" egress-guard.sh --hook-timeout 30",
             "timeout": 30,
-          "onFailure": "block"
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PreSkillShellCommand": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh --hook-timeout 30",
+            "timeout": 30,
+            "onFailure": "block"
           }
         ]
       }

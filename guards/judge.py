@@ -1,119 +1,157 @@
 #!/usr/bin/env python3
-"""judge.py: judge one tool call with several guards from one program.
+"""judge.py: judge one tool call with several guards from one program, and record what each decided.
 
-    python3 -I -S guards/judge.py command-guard config-guard ... < payload
+    python3 -I -S guards/judge.py command-guard.sh config-guard.sh ... --hook-timeout 30 [--shadow] < payload
 
-PROTOTYPE, not wired in hooks/hooks.json. guard-run.sh starts one bash and three or more Pythons for every guard; this
-reads the call once, runs the plain-spelling library once, and runs each guard's own Python, unchanged and taken from
-its .sh file, in a forked child. The guards' rules stay in one place, and one guard cannot disturb another.
+guard-run.sh runs one guard and starts one bash and three or more Pythons to do it. This reads the call once, runs the
+plain-spelling library once, and runs each guard's own Python, unchanged and taken from its .sh file when the call is
+judged, in a forked child. The guards' rules stay in one place, and one guard cannot disturb another.
 
-Same answers as the wrapper: exit 2 blocks, an "ask" on stdout asks, a guard that is missing, cut off or out of time
-refuses. Anything this cannot do itself (a guard whose shell part it does not know) also refuses.
-Not here yet: the logs, and standing down for the managed copy.
+Same answers and same log rows as guard-run.sh for each guard, and the call gets the strictest of them: exit 2 if any
+guard blocks, else an ask, else exit 0. Where this program or a guard cannot do its job the call is refused, with the
+reason, the guard's name and the way back: a guard or library that is missing, cut off, broken or of a shape this does not
+know, no time left, a payload that never came, a stop signal, an error here. It never exits with any other code, so a
+refusal does not depend on the hook's "onFailure" setting.
+
+--shadow, only as a word in the hook's own command: judge and record under <log folder>/shadow, print nothing, exit 0.
+It is for trying this program beside the hooks that decide. No variable or setting turns it on, no shipped hook has it,
+and setup.sh doctor reports a hook that does.
+
+Children are reached through pipes, so no temp folder is needed and a full disk changes nothing. The Python in the
+guards is compiled for each call and never kept: a stored copy would be one more file an agent could change.
+CONTRACT.md, "One program for several guards", has the rules.
 """
+import atexit
+import os
+import sys
+
+
+def _fell_off_the_end():
+    # A copy of this file cut off between two lines would define a few functions and exit 0, which allows. The whole
+    # file always leaves through os._exit on its last lines.
+    try:
+        os.write(2, b"BLOCKED by judge [judge-incomplete]: the safety plugin's file 'judge.py' is cut off, so this tool call "
+                    b"is refused rather than waved through unchecked.\n"
+                    b"DO THIS INSTEAD: ask the user to reinstall the safety plugin.\n")
+    finally:
+        os._exit(2)
+
+
+atexit.register(_fell_off_the_end)
+
+import ast
 import contextlib
-import importlib.util
+import fcntl
+import fnmatch
+import functools
 import io
 import json
-import os
+import re
+import resource
 import select
-import shutil
+import shlex
 import signal
-import sys
 import tempfile
 import time
 
+START = time.monotonic_ns()
+GUARDS_USE = ast, fnmatch, functools, shlex     # not used here: one import before the forks is cheaper than one in every child
 HERE = os.path.dirname(os.path.abspath(__file__))
-LIB = os.path.join(HERE, "..", "lib")
-LIMIT = 25.0                    # seconds for everything; the hook itself has 30
-OPEN = "<<'PY'\n"
+LIB = os.path.normpath(os.path.join(HERE, "..", "lib"))
+MANAGED_HOME = "/Library/Application Support/ClaudeCode"
+MANAGED_OWNER = 0
+MANAGED_PY = "/Library/Developer/CommandLineTools/usr/bin/python3"
 # What each guard's shell part works out before its Python starts: variable -> (setting, wants the call's folder).
+# tests/test_judge.py fails when a guard's shell part changes, so this table is looked at again.
 SETTINGS = {
     "command-guard": {}, "git-guard": {}, "icloud-walk-guard": {}, "listen-bind-guard": {},
     "config-guard": {"CG_CONTROL": ("control_files", True), "CG_SECRETS": ("secret_patterns", True)},
     "credential-guard": {"CG_PATHS": ("credential_paths", True)},
     "egress-guard": {"EGRESS_ALLOWED": ("egress_allowed_hosts", False)},
 }
-LIB_BROKEN = 4                  # the plain-spelling library is missing or cut off: nothing can be checked for disguises
-START = time.monotonic()
+WORKED = {"credential-guard": "CG_PATHS_SET"}       # set to 1 when the setting could be read, 0 when not
+LAUNCH = re.compile(r"""^((?:[A-Z_]+="\$[A-Z_]+" )*)python3 -I -S - 3< <\(printf '%s' "\$HOOK_INPUT"\) <<'PY'\n""", re.M)
+STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+INSTEAD = "DO THIS INSTEAD: "
+BACK = (INSTEAD + "try the call once more. If plain commands are refused too, stop and tell the user: the guards' files need "
+        "repair, and every call they judge is refused until then. In their own terminal, `claude plugin uninstall "
+        "safety@swarm-protect` and then `claude plugin install safety@swarm-protect` puts the files back, `claude plugin disable "
+        "safety@swarm-protect` works without them meanwhile, and for a managed copy managed/install.sh does both "
+        "(--uninstall removes it).\n")
+SPLIT = (INSTEAD + "split it into smaller commands (put long data in a file first and refer to the file), or ask the "
+         "person to run it themselves.\n")
+
+# --- the shortcut: a command made only of plain words never starts the library -------------------------------------------
+# The same rule as _may_hide in guard-run.sh, read from the parsed command. It may only err toward "maybe".
+# tests/test_precheck_sound.py runs both over the same commands.
+PLAIN = re.compile(r"[A-Za-z0-9 ^%+,./:=@_~$&-]*")
+SHAPES = re.compile(
+    r"\$([^A-Za-z_]|$)|\$IFS|(^|[ &])[A-Za-z_][A-Za-z0-9_]*[+]?=|(^|[^&<>|])&([^&>]|$)|&&\s*$"
+    r"|(^|[^A-Za-z0-9_.-])(sudo|doas|env|command|builtin|exec|nohup|nice|ionice|timeout|gtimeout|time|stdbuf|setsid|busybox|sh"
+    r"|bash|zsh|dash|ksh|eval|coproc|trap|awk|gawk|mawk|nawk|sed|xargs|[Pp][Ee][Rr][Ll][0-9.]*)($|[^A-Za-z0-9_.-])")
 
 
-def left():
-    return LIMIT - (time.monotonic() - START)
+def may_hide(command, payload_size):
+    return payload_size > 4096 or not PLAIN.fullmatch(command) or bool(SHAPES.search(command))
 
 
-def refusal(guard, why):
-    return ("BLOCKED by %s [TOO_COMPLEX]: %s, so it cannot be checked within the hook's time limit and is refused rather "
-            "than let through unchecked.\nDO THIS INSTEAD: split it into smaller commands (put long data in a file first "
-            "and refer to the file), or ask the person to run it themselves.\n" % (guard, why))
+# --- children ----------------------------------------------------------------------------------------------------------
+class Stopped(BaseException):
+    """Claude Code (or anyone) sent a stop signal."""
 
 
-def absent(guard):
-    return ("BLOCKED by judge [guard-absent]: the guard '%s' is missing, empty or truncated, so this tool call is refused "
-            "rather than waved through unchecked.\nDO THIS INSTEAD: ask the user to reinstall the safety plugin.\n" % guard)
+def on_stop(signum, _frame):
+    raise Stopped(signum)
 
 
-def source(guard):
-    """The Python inside guards/<guard>.sh, or None when the file is not whole."""
-    try:
-        with open(os.path.join(HERE, guard + ".sh"), encoding="utf-8") as fh:
-            text = fh.read()
-    except (OSError, ValueError):
-        return None
-    at = text.rfind("python3 -I -S - 3< <(printf '%s' \"$HOOK_INPUT\") " + OPEN)
-    if guard not in SETTINGS or at < 0 or not text.endswith("\nPY\n"):
-        return None
-    begin = text.index(OPEN, at) + len(OPEN)
-    return "\n" * text.count("\n", 0, begin) + text[begin:-3]      # tracebacks keep the .sh file's line numbers
-
-
-def load_settings():
-    spec = importlib.util.spec_from_file_location("safety_config", os.path.join(LIB, "safety-config.py"))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def setting(mod, key, cwd):
-    """What `safety-config.py get KEY [CWD]` prints, and whether it worked."""
-    out = io.StringIO()
-    try:
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            rc = mod.main(["get", key] + ([cwd] if cwd is not None else []))
-    except Exception:
-        rc = 1
-    return out.getvalue().rstrip("\n"), rc == 0
+OURS = set()                    # this process's ends of the children's pipes: a new child must not keep them open
 
 
 class Child:
-    """One forked child running fn(), its output in files under work."""
+    """A forked child running fn(), with `payload` on descriptor 3 and its output collected here."""
 
-    def __init__(self, work, name, payload, env, fn):
-        self.name = name
-        self.paths = [os.path.join(work, name + s) for s in (".out", ".err")]
-        self.done = self.rc = None
-        r, w = os.pipe()                        # closes when the child ends, so the parent can wait on it with a limit
-        self.pid = os.fork()
-        if self.pid:
-            os.close(w)
-            self.fd = r
-            return
+    def __init__(self, payload, env, fn):
+        self.rc = self.ended = None             # exit code (128 + n for signal n) and when it was known
+        self.text = [b"", b""]                  # stdout, stderr
+        self.todo = memoryview(payload)
+        pipes = [os.pipe() for _ in range(4)]   # payload in; stdout, stderr and "still alive" out
+        signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+        try:
+            self.pid = os.fork()
+            if not self.pid:
+                self._child(pipes, env, fn)
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
+        (r, self.feed), (self.out, a), (self.err, b), (self.alive, c) = pipes
+        for fd in (r, a, b, c):
+            os.close(fd)
+        OURS.update((self.feed, self.out, self.err, self.alive))
+        for fd in (self.feed, self.out, self.err):
+            os.set_blocking(fd, False)
+        self._write()
+
+    def _child(self, pipes, env, fn):
         code = 1
         try:
-            os.setpgid(0, 0)
-            fds = [os.open(os.devnull, os.O_RDONLY)]
-            fds += [os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600) for p in self.paths]
-            fds.append(os.open(payload, os.O_RDONLY))
-            fds = [os.dup(f) if f < 4 else f for f in fds]      # clear of 0 to 3 before they are replaced
-            w = os.dup(w) if w < 4 else w
-            for n, f in enumerate(fds):
-                os.dup2(f, n)
-            os.set_inheritable(w, False)
+            for s in STOPS:
+                signal.signal(s, signal.SIG_DFL)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
+            with contextlib.suppress(OSError):
+                os.setpgid(0, 0)                # so that stopping it also stops what it started
+            for fd in OURS:
+                os.close(fd)
+            (r, w), (o, a), (e, b), (l, c) = pipes
+            keep = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 10) for fd in (os.open(os.devnull, os.O_RDWR), a, b, r, c)]
+            for fd in (r, w, o, a, e, b, l, c):
+                os.close(fd)
+            for n, fd in enumerate(keep[:4]):   # keep[4] stays open until the child, and all it forked, have ended
+                os.dup2(fd, n)
+                os.close(fd)
             os.environ.update(env)
             code = fn()
         except SystemExit as e:
             code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
-            if e.code is not None and not isinstance(e.code, int):
+            if code == 1 and not isinstance(e.code, int):
                 sys.stderr.write("%s\n" % (e.code,))
         except BaseException:
             import traceback
@@ -125,83 +163,181 @@ class Child:
                 sys.stderr.flush()
             os._exit(code & 0xFF)
 
-    def wait(self, seconds):
-        """The exit code, or None when it had to be stopped."""
-        if self.done:
-            return self.rc
-        ready = select.select([self.fd], [], [], max(0.0, seconds))[0]
-        if not ready:
-            self.stop()
-            return None
-        self._reap()
-        return self.rc
+    def fds(self):
+        """What to wait for: {descriptor: event}."""
+        want = {self.out: select.POLLIN, self.err: select.POLLIN, self.alive: select.POLLIN, self.feed: select.POLLOUT}
+        want.pop(None, None)
+        return want if self.rc is None else {}
 
-    def _reap(self):
-        os.close(self.fd)
-        status = os.waitpid(self.pid, 0)[1]
-        self.rc = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
-        self.done = True
+    def _close(self, name):
+        fd = getattr(self, name)
+        if fd is not None:
+            os.close(fd)
+            OURS.discard(fd)
+            setattr(self, name, None)
+
+    def _write(self):
+        try:
+            while self.todo:
+                self.todo = self.todo[os.write(self.feed, self.todo[:65536]):]
+        except BlockingIOError:
+            return
+        except OSError:                         # it stopped reading, or has gone
+            pass
+        self._close("feed")
+
+    def _read(self, name, n):
+        while getattr(self, name) is not None:
+            try:
+                data = os.read(getattr(self, name), 65536)
+            except BlockingIOError:
+                return
+            if not data:
+                self._close(name)
+            self.text[n] += data
+
+    def ready(self, fd):
+        if fd == self.feed:
+            self._write()
+        elif fd == self.out:
+            self._read("out", 0)
+        elif fd == self.err:
+            self._read("err", 1)
+        elif fd == self.alive:
+            self._read("out", 0)
+            self._read("err", 1)
+            status = os.waitpid(self.pid, 0)[1]
+            self.rc = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
+            self.ended = time.monotonic_ns()
+            for name in ("alive", "out", "err", "feed"):
+                self._close(name)
 
     def stop(self):
-        if not self.done:
-            with contextlib.suppress(OSError):
-                os.killpg(self.pid, signal.SIGKILL)
-            with contextlib.suppress(OSError):
-                os.kill(self.pid, signal.SIGKILL)
-            self._reap()
-            self.rc = None
-
-    def text(self, n):
-        try:
-            with open(self.paths[n], encoding="utf-8", errors="replace") as fh:
-                return fh.read()
-        except OSError:
-            return ""
+        """Kill it, without waiting for it to be gone."""
+        if self.rc is None:
+            for kill in (os.killpg, os.kill):
+                with contextlib.suppress(OSError):
+                    kill(self.pid, signal.SIGKILL)
 
 
-def run_guard(code):
+# --- the guards and the library, as they are on disk ---------------------------------------------------------------------
+def load(name):
+    """A file of lib/ run as a module. Not imported: an import would also read a compiled copy left beside it."""
+    path = os.path.join(LIB, name)
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    space = {"__name__": name[:-3], "__file__": path, "__builtins__": __builtins__}
+    exec(compile(text, path, "exec"), space)
+    return space
+
+
+def source(name):
+    """The Python inside guards/<name>.sh, or None when the file is not whole or its shell part is not one this knows."""
+    path = os.path.join(HERE, name + ".sh")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except (OSError, ValueError):
+        return None
+    found = list(LAUNCH.finditer(text))
+    if name not in SETTINGS or not found or not os.access(path, os.X_OK):
+        return None
+    begin = found[-1].end()
+    if text.find("\nPY\n", begin) != len(text) - 4:
+        return None
+    given = re.findall(r"([A-Z_]+)=", found[-1].group(1))
+    if sorted(given) != sorted(list(SETTINGS[name]) + ([WORKED[name]] if name in WORKED else [])):
+        return None
+    return "\n" * text.count("\n", 0, begin) + text[begin:-3]      # tracebacks keep the .sh file's line numbers
+
+
+CPU_SECONDS = 5                 # the guards' own budget, counted here as work instead of waiting
+
+
+def count_work_not_waiting(clock):
+    """Hold a guard to 5 s of processor time instead of 5 s on the clock, which on a busy machine passes while it waits
+    for its turn. Every process the guard forks to judge in inherits the limit, and one that reaches it is ended by the
+    system even inside one long C call; the guard reports that as a refusal, as it does its own timer. The guard's timer
+    is not switched off, only moved to `clock`, when this program refuses anyway. A budget lowered in the environment
+    keeps the guard's own clock, so the environment can still only make it stricter."""
+    if os.environ.get("CLAUDE_SAFETY_BUDGET_SECONDS"):
+        return
+    try:
+        resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS + 1))
+    except (ValueError, OSError):               # a lower limit is already set for this process: keep the guard's clock too
+        return
+    set_timer = signal.setitimer
+    signal.setitimer = lambda which, seconds, interval=0.0: set_timer(
+        which, max(seconds, clock) if which == signal.ITIMER_REAL and seconds > 0 else seconds, interval)
+
+
+def run_guard(code, name, clock):
+    count_work_not_waiting(clock)
     sys.argv = ["-"]
+    if isinstance(code, str):                   # it did not compile: let that happen here, as the guard's own failure
+        code = compile(code, name + ".sh", "exec", dont_inherit=True)
     exec(code, {"__name__": "__main__", "__builtins__": __builtins__})
     return 0
 
 
-def run_library(path):
-    ns = {"__name__": "unmask", "__builtins__": __builtins__, "__file__": path}
+def library_text():
+    """lib/unmask.py, or None when it is missing or does not end on its last line."""
     try:
         with open(os.path.join(LIB, "unmask.py"), encoding="utf-8") as fh:
             text = fh.read()
-        if not text.rstrip().endswith("# guard-end"):
-            return LIB_BROKEN
-        exec(compile(text, "unmask.py", "exec"), ns)
+    except (OSError, ValueError):
+        return None
+    return text if text.rstrip("\n").endswith("\n# guard-end") else None
+
+
+def run_library(text):
+    space = {"__name__": "unmask", "__file__": os.path.join(LIB, "unmask.py"), "__builtins__": __builtins__}
+    exec(compile(text, "unmask.py", "exec", dont_inherit=True), space)
+    return space["main"](["unmask.py", "--payload", 3])       # open() takes the descriptor as it takes a path
+
+
+def setting(cfg, key, cwd):
+    """What `safety-config.py get KEY [CWD]` prints, and whether it worked."""
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            rc = cfg["main"](["get", key] + ([cwd] if cwd is not None else []))
     except Exception:
-        return LIB_BROKEN
-    return ns["main"](["unmask.py", "--payload", path])
+        rc = 1
+    return out.getvalue().rstrip("\n"), rc == 0
+
+
+# --- reading a guard's answer --------------------------------------------------------------------------------------------
+def parse(raw):
+    try:
+        return json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        return None
 
 
 def decision(out):
-    try:
-        d = json.loads(out or "{}")
-    except ValueError:
-        return "none"
+    """deny, ask or none: the structured decision a guard printed, and its reason."""
+    d = parse(out) if out else None
     if not isinstance(d, dict):
-        return "none"
+        return "none", ""
     hso = d.get("hookSpecificOutput")
-    pd = hso.get("permissionDecision") if isinstance(hso, dict) else None
+    hso = hso if isinstance(hso, dict) else {}
+    pd = hso.get("permissionDecision")
     if pd == "deny" or d.get("decision") == "block":
-        return "deny"
-    return "ask" if pd == "ask" else "none"
+        return "deny", str(hso.get("permissionDecisionReason") or d.get("reason") or "refused")
+    return ("ask" if pd == "ask" else "none"), ""
 
 
 def verdict(rc, out):
     if rc == 2:
         return "block"
-    if rc != 0:
-        return "break"                          # Claude Code lets the call run: the guard protected nothing
-    return {"deny": "block", "ask": "ask"}.get(decision(out), "allow")
+    if rc != 0 or (out.strip() and not isinstance(parse(out), dict)):
+        return "break"                          # an allow is exit 0 with nothing said, or one JSON object
+    return {"deny": "block", "ask": "ask"}.get(decision(out)[0], "allow")
 
 
 def plain_ok(a, b):
-    """The library's payload differs from the call only in its command."""
+    """The library's payload differs from the call only in its command, which is a different, non-empty string."""
     try:
         ta, tb = a["tool_input"], b["tool_input"]
         ca, cb = ta["command"], tb["command"]
@@ -212,141 +348,379 @@ def plain_ok(a, b):
         return False
 
 
-def main(guards):
-    raw = sys.stdin.buffer.read()
-    if not raw or not guards:
-        sys.stderr.write("BLOCKED by judge [no-payload]: no tool call to judge, so this call is refused rather than waved "
-                         "through unchecked.\nDO THIS INSTEAD: ask the user to restart Claude Code.\n")
-        return 2
-    os.environ.setdefault("CLAUDE_PROJECT_DIR", os.environ.get("PWD") or os.getcwd())
-    os.environ["PYTHONNOUSERSITE"] = "1"
-    os.environ["SAFETY_CFG_LIB"] = os.path.normpath(os.path.join(LIB, "safety-config.py"))
-    os.chdir("/")
-    work = tempfile.mkdtemp(prefix="judge.")
-    kids = []
-    try:
-        return judge(guards, raw, work, kids)
-    finally:
-        for k in kids:
-            k.stop()
-        shutil.rmtree(work, ignore_errors=True)
+class Look:
+    """One guard on this call: what is running for it and what it decided."""
+
+    def __init__(self, name):
+        self.name = name
+        self.verdict = None                     # allow, block, ask, break, absent; None while undecided
+        self.rc, self.out, self.err = 0, b"", b""
+        self.judged = self.via = self.as_ = self.shared = ""
+        self.second_look = "skipped"
+        self.marks = [START, None, None, None, None]
+        self.kid = self.env = self.code = None
+
+    def decide(self, verdict, rc, out, err, second_look=None):
+        self.verdict, self.rc, self.out, self.err = verdict, rc, out, err
+        self.second_look = second_look or self.second_look
+
+    def refuse(self, why, advice=SPLIT):
+        """Out of time. `why` is the same for every guard it stops, so it is shown once, with their names."""
+        self.shared = why
+        self.via = "plain" if self.marks[1] else ""
+        self.decide("block", 2, b"", (
+            "BLOCKED by %s [TOO_COMPLEX]: %s, so it cannot be checked within the hook's time limit and is refused rather than "
+            "let through unchecked.\n%s" % (self.name, why, advice)).encode(), "refused" if self.via else None)
 
 
-def judge(guards, raw, work, kids):
-    first = os.path.join(work, "in")
-    with open(first, "wb") as fh:
-        fh.write(raw)
-    try:
-        data = json.loads(raw.decode("utf-8", "replace"))
-    except ValueError:
-        data = None
-    cwd = data.get("cwd") if isinstance(data, dict) else ""
-    cwd = cwd.rstrip("\n") if isinstance(cwd, str) and cwd.rstrip("\n") else "/"
-    mod = load_settings()
-    envs, codes, res = {}, {}, {}
+# --- one call ------------------------------------------------------------------------------------------------------------
+class Call:
+    def __init__(self, names, seconds, shadow=False):
+        self.looks = [Look(n) for n in names]
+        # Decided one second before the limit guard-run.sh works to: the hook's timeout less 5 s (less 1 s when it is short).
+        self.end = seconds - (5 if seconds >= 20 else 1) - 1
+        self.data, self.raw, self.kids, self.rows = None, b"", [], []
+        self.library = self.plain = None
+        self.stood_down, self.shadow = False, shadow
 
-    def start(g, payload, tag, extra):
-        k = Child(work, g + tag, payload, dict(envs[g], **extra), lambda: run_guard(codes[g]))
-        kids.append(k)
+    def left(self):
+        return self.end - (time.monotonic_ns() - START) / 1e9
+
+    def start(self, payload, env, fn):
+        k = Child(payload, env, fn)
+        self.kids.append(k)
         return k
 
-    shell = isinstance(data, dict) and data.get("tool_name") in ("Bash", "Monitor")
-    lib = None
-    if shell and data.get("hook_event_name") != "PostToolUse":
-        lib = Child(work, "library", first, {}, lambda: run_library(first))
-        kids.append(lib)
-    running = {}
-    for g in guards:
-        text = source(g)
-        if text is None:
-            res[g] = ("block", "", absent(g))
-            continue
-        envs[g] = {}
-        for var, (key, wants) in SETTINGS[g].items():
-            envs[g][var], ok = setting(mod, key, cwd if wants else None)
-            if g == "credential-guard":
-                envs[g]["CG_PATHS_SET"] = "1" if ok else "0"
-        if g == "credential-guard" and envs[g]["CG_PATHS_SET"] == "1" and not envs[g]["CG_PATHS"]:
-            res[g] = ("allow", "", "")          # switched off in the settings
-            continue
-        codes[g] = compile(text, g + ".sh", "exec")
-        running[g] = start(g, first, "", {})
-    for g, k in running.items():
-        rc = k.wait(left())
-        res[g] = ("block", "", refusal(g, "judging it did not finish in the time available")) if rc is None else \
-            (verdict(rc, k.text(0)), k.text(0), k.text(1))
+    def judge(self):
+        self.raw = sys.stdin.buffer.read()
+        if not self.raw.strip():
+            for x in self.looks:
+                x.shared = "no payload"
+                x.decide("absent", 2, b"", (
+                    "BLOCKED by judge [no-payload]: the guards received no tool call to judge, so this call is refused rather "
+                    "than waved through unchecked.\n" + INSTEAD + "ask the user to restart Claude Code.\n").encode())
+            return
+        self.data = parse(self.raw)
+        os.environ.setdefault("CLAUDE_PROJECT_DIR", os.environ.get("PWD") or os.getcwd())
+        os.environ["PYTHONNOUSERSITE"] = "1"
+        os.environ["SAFETY_CFG_LIB"] = os.path.join(LIB, "safety-config.py")
+        with contextlib.suppress(OSError):
+            os.chdir("/")
+        if not self.shadow and self.managed_copy_judges_it():
+            self.stood_down = True
+            return
+        self.start_all()
+        while self.advance():
+            if self.left() <= 0:
+                self.out_of_time()
+                return
+            self.pump(self.left())
 
-    again = [g for g in running if res[g][0] == "allow"]
-    if lib is not None and again:
-        rc = lib.wait(left() - 1)
-        why = None
-        if rc is None:
-            why = "working out what it would run did not finish in the time available"
-        elif rc > 128:
-            why = "working out what it would run was stopped before it finished"
-        elif rc == 3:
-            why = "working out what it would run took more work than the check allows"
-        if rc == LIB_BROKEN:
-            for g in again:
-                res[g] = ("block", "", "")
-            res[again[0]] = ("block", "", (
-                "BLOCKED by judge [library-incomplete]: the safety plugin's library 'unmask.py' is missing or cut off, so "
-                "this command cannot be checked for disguises and is refused rather than waved through.\n"
-                "DO THIS INSTEAD: ask the user to reinstall the safety plugin (reinstalling restores the file).\n"))
-        elif why:
-            for g in again:
-                res[g] = ("block", "", refusal(g, why))
-        elif rc == 0 and lib.text(0):
-            second = os.path.join(work, "in2")
-            with open(second, "w", encoding="utf-8") as fh:
-                fh.write(lib.text(0))
+    def pump(self, seconds):
+        """Wait at most that long for something from the children, and take in what has come."""
+        waiting = {fd: (k, ev) for k in self.kids for fd, ev in k.fds().items()}
+        poll = select.poll()
+        for fd, (_, ev) in waiting.items():
+            poll.register(fd, ev)
+        for fd, _ in poll.poll(max(0, seconds * 1000)):
+            if fd in waiting[fd][0].fds():              # an earlier one in this list may have closed it
+                waiting[fd][0].ready(fd)
+
+    def managed_copy_judges_it(self):
+        if not (os.path.isdir(os.path.join(MANAGED_HOME, "claude-safety")) and os.access(MANAGED_PY, os.X_OK)):
+            return False
+        try:
+            same = load("onecopy.py")["runs_same"]
+        except Exception:
+            return False
+        return same(MANAGED_HOME, MANAGED_OWNER, os.path.join(HERE, os.path.basename(__file__)),
+                    [os.path.join(HERE, x.name + ".sh") for x in self.looks], self.data, os.environ)
+
+    def start_all(self):
+        data = self.data if isinstance(self.data, dict) else {}
+        ti = data.get("tool_input")
+        command = ti.get("command") if isinstance(ti, dict) else None
+        if data.get("tool_name") in ("Bash", "Monitor") and isinstance(command, str) and command \
+                and "tool_response" not in data and data.get("hook_event_name") != "PostToolUse" \
+                and may_hide(command, len(self.raw)):
+            for x in self.looks:
+                x.second_look = "not-needed"
+            text = library_text()
+            self.library = self.start(self.raw, {}, lambda: run_library(text)) if text else False
+        # A guard reads its payload through bash's $(cat), which drops NUL bytes and the newlines at the end.
+        self.payload = self.raw.replace(b"\0", b"").rstrip(b"\n")
+        cwd = data.get("cwd")
+        cwd = cwd.rstrip("\n") if isinstance(cwd, str) else ""
+        self.cfg = load("safety-config.py")
+        try:
+            tempfile.gettempdir()                       # writes a file to find out, and is remembered for the guards
+        except OSError:
+            tempfile.tempdir = "/tmp"                   # no room to write one: two guards would break on asking
+        self.cfg["main"], self.cfg["config_file"]       # a cut-off copy without them is an error here, so a refusal
+        for x in self.looks:
+            text = source(x.name)
+            if text is None:
+                x.shared = "absent"
+                x.decide("absent", 2, b"", (
+                    "BLOCKED by judge [guard-absent]: the guard '%s' is missing, not executable, empty, truncated or not one "
+                    "this program knows, so this tool call is refused rather than waved through unchecked.\n%s"
+                    % (x.name, BACK)).encode())
+                continue
+            x.env = {}
+            for var, (key, wants_cwd) in SETTINGS[x.name].items():
+                x.env[var], worked = setting(self.cfg, key, (cwd or "/") if wants_cwd else None)
+                if x.name in WORKED:
+                    x.env[WORKED[x.name]] = "1" if worked else "0"
+            if x.env.get("CG_PATHS_SET") == "1" and not x.env["CG_PATHS"]:
+                x.marks[1] = time.monotonic_ns()        # credential-guard switched off in the settings: it allows
+                if self.library is None:
+                    x.decide("allow", 0, b"", b"")
+                continue
             try:
-                plain = json.loads(lib.text(0))
-            except ValueError:
-                plain = None
-            if plain_ok(data, plain):
-                nolog = os.path.join(work, "nolog")
-                quiet = {"CLAUDE_SAFETY_LOG_DIR": nolog, "CLAUDE_PLUGIN_DATA": nolog}
-                os.makedirs(nolog, exist_ok=True)
-                cfg = mod.config_file()         # found through CLAUDE_PLUGIN_DATA, which the second run hides
-                if cfg:
-                    quiet["CLAUDE_SAFETY_CONFIG"] = cfg
-                more = {g: start(g, second, "-plain", quiet) for g in again}
-                for g, k in more.items():
-                    rc = k.wait(left() - 0.5)
-                    if rc is None:
-                        res[g] = ("block", "", refusal(g, "judging what it would run did not finish in the time available"))
-                        continue
-                    v = verdict(rc, k.text(0))
-                    if v in ("block", "ask"):
-                        res[g] = (v, k.text(0), "Judged as (disguise removed): %s\n" % plain["tool_input"]["command"][:300]
-                                  + k.text(1))
+                x.code = compile(text, x.name + ".sh", "exec", dont_inherit=True)
+            except Exception:
+                x.code = text
+            x.kid = self.start(self.payload, x.env, lambda: run_guard(x.code, x.name, self.left() + 1))
+            self.pump(0)                                # note the time of one that has already finished
 
-    if os.environ.get("JUDGE_TRACE"):
-        with open(os.environ["JUDGE_TRACE"], "w") as fh:
-            json.dump({g: [res[g][0], res[g][2]] for g in guards}, fh)
-    blocks = [g for g in guards if res[g][0] == "block"]
-    if blocks:
-        sys.stderr.write("".join(res[g][2] or res[g][1] for g in blocks))
-        return 2
-    asks = [res[g][1] for g in guards if res[g][0] == "ask"]
-    if asks:
-        sys.stdout.write(asks[0])
-        return 0
-    sys.stderr.write("".join(res[g][2] for g in guards))
-    return 0
+    def advance(self):
+        """Take in what has finished and start what can start. False when every guard has decided."""
+        for x in self.looks:
+            if x.kid and x.kid.rc is not None:
+                if x.marks[1] is None:
+                    self.first_done(x)
+                else:
+                    self.second_done(x)
+            if x.verdict is None and x.kid is None:
+                self.second_look(x)
+        return any(x.verdict is None for x in self.looks)
+
+    def first_done(self, x):
+        k, x.kid = x.kid, None
+        x.marks[1] = k.ended
+        x.rc, x.out, x.err = k.rc, k.text[0], k.text[1]
+        v = verdict(k.rc, k.text[0])
+        if v != "allow" or self.library is None:
+            x.verdict = v
+
+    def second_look(self, x):
+        """The first run allowed a command that may be disguised: judge its plain spelling too, once the library has it.
+        It can add a block and never removes one."""
+        lib = self.library
+        if lib is False:
+            x.marks[2] = time.monotonic_ns()
+            x.via, x.as_, x.shared = "plain", "judge.py", "library"
+            x.decide("block", 2, b"", (
+                "BLOCKED by judge [library-incomplete]: the safety plugin's library 'unmask.py' is missing, empty or cut off, so "
+                "this command cannot be checked for disguises and is refused rather than waved through.\n" + BACK).encode(),
+                "refused")
+            return
+        if lib.rc is None:
+            return
+        x.marks[2] = time.monotonic_ns()
+        if lib.rc > 128:
+            x.refuse("working out what it would run was stopped before it finished")
+        elif lib.rc == 3:
+            x.refuse("working out what it would run took more work than the check allows")
+        elif lib.rc != 0:                       # the library itself broke: the first result stands, the break is on record
+            self.note_break(x, lib.rc, lib.text[1], "the plain-spelling library broke: exit %d; " % lib.rc)
+            x.decide("allow", 0, x.out, x.err, "broke")
+        else:
+            if self.plain is None:
+                plain = parse(lib.text[0]) if lib.text[0] else None
+                self.plain = plain if plain_ok(self.data, plain) else False
+            if not self.plain:
+                x.decide("allow", 0, x.out, x.err, "nothing")
+                return
+            if x.code is None:                  # switched off: it allows this spelling too
+                x.decide("allow", 0, b"", b"", "judged")
+                return
+            if self.left() < 1:
+                x.refuse("judging what it would run needs more time than is left")
+                return
+            x.kid = self.start(lib.text[0].rstrip(b"\n"), dict(x.env, **self.second_env()),
+                               lambda: run_guard(x.code, x.name, self.left() + 1))
+
+    def second_env(self):
+        # No rows of its own: a guard's override row is written once, by the first run. Nothing can be made under /dev/null.
+        env = dict(NO_ROWS)
+        cfg = self.cfg["config_file"]()         # may have been found through CLAUDE_PLUGIN_DATA
+        if cfg:
+            env["CLAUDE_SAFETY_CONFIG"] = cfg
+        return env
+
+    def second_done(self, x):
+        k, x.kid = x.kid, None
+        x.marks[3] = k.ended
+        v = verdict(k.rc, k.text[0])
+        if v in ("block", "ask"):
+            x.via, x.judged = "plain", self.plain["tool_input"]["command"]
+            x.decide(v, k.rc, k.text[0], k.text[1], "judged")
+        elif v == "break":
+            self.note_break(x, k.rc, k.text[1], "the plain-spelling run broke: ")
+            x.decide("allow", 0, x.out, x.err, "broke")
+        else:
+            x.decide("allow", 0, x.out, x.err, "judged")
+
+    def out_of_time(self):
+        for x in self.looks:
+            if x.verdict is None:
+                if x.marks[1] is None:
+                    x.refuse("judging it did not finish in the time available", BACK)
+                elif x.kid is None:
+                    x.refuse("working out what it would run did not finish in the time available")
+                else:
+                    x.refuse("judging what it would run did not finish in the time available")
+
+    # --- what the call gets, and the log rows ----------------------------------------------------------------------------
+    def answer(self):
+        """(exit code, stdout, stderr)"""
+        blocks = [x for x in self.looks if x.verdict in ("block", "absent", "break")]
+        if blocks:
+            shown, text = set(), b""
+            for x in blocks:
+                if x.shared:
+                    if x.shared in shown:
+                        continue
+                    shown.add(x.shared)
+                    others = [y.name for y in blocks if y.shared == x.shared and y is not x]
+                    if others:
+                        text += ("The refusal below is also for: %s.\n" % ", ".join(others)).encode()
+                text += self.opening(x) + self.reason(x)
+            return 2, b"", text
+        said = [x for x in self.looks if x.verdict == "ask"] or [x for x in self.looks if x.out]
+        return 0, said[0].out if said else b"", b"".join(self.opening(x) + x.err for x in self.looks)
+
+    def reason(self, x):
+        if x.verdict == "break":
+            said = [s for s in x.err.decode("utf-8", "replace").splitlines() if s.strip()]
+            return ("BLOCKED by judge [guard-broke]: the guard '%s' stopped before it could judge this call (exit %d%s), so the "
+                    "call is refused rather than waved through unchecked. The other guards did judge it.\n%s"
+                    % (x.name, x.rc, ": " + said[-1].strip()[:200] if said else "", BACK)).encode("utf-8", "replace")
+        return x.err if x.rc == 2 else (decision(x.out)[1] + "\n").encode("utf-8", "replace")     # a JSON deny
+
+    def opening(self, x):
+        if not x.judged:
+            return b""
+        try:
+            return load("record.py")["judged_line"](x.judged).encode("utf-8", "replace")
+        except Exception:                       # the block stands without its first line
+            return b""
+
+    def row(self, x, **more):
+        return dict({"guard": os.path.join(HERE, x.name + ".sh"), "runner": os.path.join(HERE, "judge.py"),
+                     "data": self.data if isinstance(self.data, dict) else {}, "second_look": x.second_look,
+                     "marks": x.marks[:4] + [time.monotonic_ns()], "logdir": log_folder()}, **more)
+
+    def note_break(self, x, rc, err, prefix):
+        self.rows.append(self.row(x, verdict="break", rc=rc, err=err.decode("utf-8", "replace"), prefix=prefix))
+
+    def final_rows(self, undecided):
+        for x in self.looks:
+            v = "stood-down" if self.stood_down else x.verdict or undecided[0]
+            rc = 0 if self.stood_down else x.rc if x.verdict else undecided[1]
+            hint = "allow" if v == "block" and x.rc == 0 else v      # a JSON deny: record.py reads its reason from stdout
+            self.rows.append(self.row(x, verdict=hint, rc=rc, out=x.out.decode("utf-8", "replace"),
+                                      err=x.err.decode("utf-8", "replace"), via=x.via, final=True, **{"as": x.as_}))
+
+
+def log_folder():
+    chosen = os.environ.get("CLAUDE_SAFETY_LOG_DIR") or os.environ.get("CLAUDE_PLUGIN_DATA")
+    return chosen or os.path.join(os.path.expanduser("~"), ".local", "state", "claude-safety")
+
+
+NO_ROWS = {"CLAUDE_SAFETY_LOG_DIR": "/dev/null/none", "CLAUDE_PLUGIN_DATA": "/dev/null/none"}
+
+
+def write_rows(rows, seconds):
+    """A detached process writes the rows, so they never hold up the call: an allowed call does not wait at all, any other
+    waits at most `seconds` so that its reason is on disk when Claude reads it."""
+    r, w = os.pipe()
+    if os.fork():
+        os.close(w)
+        if seconds > 0:
+            select.select([r], [], [], seconds)
+        return
+    try:
+        os.setsid()
+        null = os.open(os.devnull, os.O_RDWR)
+        for n in range(3):
+            os.dup2(null, n)
+        record = load("record.py")["record"]
+        for row in rows:
+            with contextlib.suppress(Exception):
+                record(row)
+    finally:
+        os._exit(0)
+
+
+def emit(fd, data):
+    while data:
+        data = data[os.write(fd, data):]
+
+
+def main(argv):
+    names, seconds, shadow = [], 10, "--shadow" in argv
+    argv = [a for a in argv if a != "--shadow"]
+    if shadow:                                  # rows, and a guard's own override rows, go to a folder of their own
+        os.environ["CLAUDE_SAFETY_LOG_DIR"] = os.path.join(log_folder(), "shadow")
+    if "--hook-timeout" in argv:
+        at = argv.index("--hook-timeout")
+        told = argv[at + 1] if at + 1 < len(argv) else ""
+        seconds = int(told) if re.fullmatch("[1-9][0-9]{0,2}", told) else 10
+        argv = argv[:at] + argv[at + 2:]
+    for a in argv:
+        name = os.path.basename(a)
+        name = name[:-3] if name.endswith(".sh") else name
+        if name not in names:
+            names.append(name)
+    call = Call(names, seconds, shadow)
+    undecided = ("absent", 2)                   # what is recorded for a guard with no verdict of its own
+    try:
+        if not names:
+            raise ValueError("no guard named")
+        for s in STOPS:
+            signal.signal(s, on_stop)
+        call.judge()
+        code, out, err = call.answer()
+    except Stopped as e:
+        # A block already reached stands, whatever was still running.
+        undecided = ("stopped", 128 + e.args[0])
+        code, out, err = 2, b"", (
+            "BLOCKED by judge [stopped]: the check was ended by signal %d before it finished, so this call is refused.\n"
+            % e.args[0] + INSTEAD + "try the call once more.\n").encode()
+        if any(x.verdict == "block" for x in call.looks):
+            err = call.answer()[2]
+    except BaseException as e:                  # this program itself failed: what it had not judged is refused
+        why = ("BLOCKED by judge [judge-broke]: %s, so this call is refused rather than waved through unchecked.\n"
+               % type(e).__name__ + BACK).encode()
+        for x in call.looks:
+            if x.verdict is None:
+                x.shared = "broke"
+                x.decide("absent", 2, b"", why)
+        code, out, err = 2, b"", call.answer()[2] or why
+    if shadow:
+        code, out, err = 0, b"", b""
+    for s in STOPS:
+        signal.signal(s, signal.SIG_IGN)        # decided: a late signal must not change the answer
+    for k in call.kids:
+        k.stop()
+    try:
+        emit(1, out)
+        emit(2, err)
+    except OSError:
+        code = code or (2 if out else 0)        # an ask nobody received is a refusal
+    with contextlib.suppress(Exception):
+        call.final_rows(undecided)
+        quiet = code == 0 and not out and len(call.rows) == len(call.looks)     # allowed, with no break to report
+        write_rows(call.rows, 0 if quiet else min(3, max(0.2, call.left() + 0.5)))
+    return code
 
 
 if __name__ == "__main__":
+    CODE = 2
     try:
         CODE = main(sys.argv[1:])
-        sys.stdout.flush()
-        sys.stderr.flush()
-    except BaseException as exc:                # this program itself failed: nothing was judged, so refuse
-        with contextlib.suppress(Exception):
-            sys.stderr.write("BLOCKED by judge [broke]: %s, so this call is refused rather than waved through unchecked.\n"
-                             "DO THIS INSTEAD: ask the user to reinstall the safety plugin.\n" % type(exc).__name__)
-            sys.stderr.flush()
-        CODE = 2
-    os._exit(CODE)
+    finally:
+        os._exit(CODE)
 # guard-end

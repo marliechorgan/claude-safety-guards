@@ -40,6 +40,7 @@ DROPDIR="$TARGET/managed-settings.d"
 DROPIN="$DROPDIR/50-claude-safety.json"
 LOGDIR="$HOME/.local/state/claude-safety/managed"
 PYDIR="/Library/Developer/CommandLineTools/usr/bin"
+RUNNERS="judge.py guard-run.sh"        # what the settings start; each runs the guards it is given
 SUDO=/usr/bin/sudo
 MARKER=".claude-safety-plugin"
 # The config baked into the managed copy: your own if present, else the plugin's example.
@@ -54,12 +55,28 @@ ask() { local a; read -r -p "$1 [y/N] " a || return 1; [ "$a" = y ] || [ "$a" = 
 [ "$(uname -s)" = Darwin ] || die "managed settings are a macOS feature; this installer is macOS-only"
 no_session() { [ -z "${CLAUDECODE:-}" ] || die "this is a Claude session. Run it from your own terminal."; }
 
+# BEGIN build (tests/test_setup.py loads this block on its own, with a made-up target folder)
 # The guard names, taken from the settings file this package installs (one source of truth).
 guards() {
   /usr/bin/python3 -c 'import json, sys
 d = json.load(open(sys.argv[1]))
-print("\n".join(sorted({h["args"][0] for e in d["hooks"].values() for g in e for h in g["hooks"]})))' \
+print("\n".join(sorted({a for e in d["hooks"].values() for g in e for h in g["hooks"] for a in h["args"] if a.endswith("-guard.sh")})))' \
     "$HERE/managed-settings.json"
+}
+
+# skill_event: true when the Claude Code on this Mac knows the PreSkillShellCommand event (2.1.332 or later). An older one
+# ignores the entry but shows a settings warning at the start of every session, so the entry is left out for it.
+skill_event() {
+  local c v
+  for c in "${CLAUDE_BIN:-}" "$HOME/.local/bin/claude" /opt/homebrew/bin/claude /usr/local/bin/claude; do
+    [ -n "$c" ] && [ -x "$c" ] || continue
+    v="$("$c" --version 2>/dev/null)" || return 1
+    printf '%s' "$v" | /usr/bin/python3 -c 'import re, sys
+m = re.match(r"(\d+)\.(\d+)\.(\d+)", sys.stdin.read())
+sys.exit(0 if m and tuple(map(int, m.groups())) >= (2, 1, 332) else 1)'
+    return
+  done
+  return 1
 }
 
 # build OUT ROOT_DIR LOG_DIR: assemble a hooks dir and settings file in OUT, with the launcher
@@ -69,8 +86,10 @@ print("\n".join(sorted({h["args"][0] for e in d["hooks"].values() for g in e for
 build() {
   local out="$1" rd="$2" ld="$3" g missing=""
   mkdir -p "$out/hooks/guards" "$out/hooks/lib"
-  [ -f "$PLUGIN/guards/guard-run.sh" ] || die "missing $PLUGIN/guards/guard-run.sh (the wrapper)"
-  cp "$PLUGIN/guards/guard-run.sh" "$out/hooks/guards/guard-run.sh"
+  for g in $RUNNERS; do
+    [ -f "$PLUGIN/guards/$g" ] || die "missing $PLUGIN/guards/$g (it runs the guards)"
+    cp "$PLUGIN/guards/$g" "$out/hooks/guards/$g"
+  done
   cp "$PLUGIN"/lib/*.py "$out/hooks/lib/" 2>/dev/null || die "missing $PLUGIN/lib (safety-config.py)"
   for g in $(guards); do
     if [ -f "$PLUGIN/guards/$g" ]; then
@@ -89,9 +108,20 @@ build() {
   chmod 755 "$out/hooks/managed-guard"
   printf '%s\n' "installed by the claude-safety plugin; install.sh only replaces or removes a folder holding this file" > "$out/hooks/$MARKER"
   ! grep -q '@[A-Z_]*@' "$out/hooks/managed-guard" || die "managed-guard has an unrendered placeholder"
-  cp "$HERE/managed-settings.json" "$out/managed-settings.json"; chmod 644 "$out/managed-settings.json"
+  if skill_event; then
+    cp "$HERE/managed-settings.json" "$out/managed-settings.json"
+  else
+    /usr/bin/python3 -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+del d["hooks"]["PreSkillShellCommand"]
+print(json.dumps(d, indent=2))' "$HERE/managed-settings.json" > "$out/managed-settings.json" || die "could not write the settings"
+    say "  NOTE: no Claude Code 2.1.332 or later found, so commands a skill runs while it loads are left to the plugin's own hook; run install.sh again after updating Claude Code"
+  fi
+  chmod 644 "$out/managed-settings.json"
   [ -z "$missing" ] || say "  NOTE: not yet in the plugin, skipped (named in the policy, will apply once present):$missing"
 }
+
+# END build
 
 # smoke ROOT_DIR: every present guard answers 0 or 2 through the launcher without a Python error,
 # and the command guard still blocks a delete of a protected path with a hostile environment and a
@@ -123,6 +153,15 @@ smoke() {
     [ "$rc" = 2 ] || { say "  FAIL with a hostile environment the block did not hold (rc=$rc)"; bad=1; }
     (cd "$fake" && printf '%s' "$p" | "$rd/managed-guard" command-guard.sh >/dev/null 2>&1) && rc=0 || rc=$?
     [ "$rc" = 2 ] || { say "  FAIL from a cwd holding json.py the block did not hold (rc=$rc)"; bad=1; }
+    # The same three through judge.py, which is what the settings run.
+    printf '%s' "$p" | "$rd/managed-guard" judge.py command-guard.sh >/dev/null 2>&1 && rc=0 || rc=$?
+    [ "$rc" = 2 ] || { say "  FAIL judge.py did not block rm -rf a protected path (rc=$rc)"; bad=1; }
+    (cd "$fake" && printf '%s' "$p" | env PATH="$fake:$PATH" BASH_ENV="$fake/x.sh" PYTHONPATH="$fake" PYTHONHOME="$fake" HOME="$fake" \
+      "$rd/managed-guard" judge.py command-guard.sh >/dev/null 2>&1) && rc=0 || rc=$?
+    [ "$rc" = 2 ] || { say "  FAIL with a hostile environment and cwd judge.py's block did not hold (rc=$rc)"; bad=1; }
+    printf '%s' '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"/"}' \
+      | "$rd/managed-guard" judge.py command-guard.sh >/dev/null 2>&1 && rc=0 || rc=$?
+    [ "$rc" = 0 ] || { say "  FAIL judge.py did not allow ls (rc=$rc)"; bad=1; }
   fi
   rm -rf "$fake"
   [ "$bad" != 0 ] || selftest "$rd" || bad=1
@@ -223,14 +262,14 @@ verify() {
     say "  NOTE: $DROPDIR exists; its files merge with this policy"
   fi
   # 2. The installed guard copies match the plugin (a guard changed since install = re-run install).
-  for g in guard-run.sh $(guards); do
+  for g in $RUNNERS $(guards); do
     [ -f "$PLUGIN/guards/$g" ] || continue
     cmp -s "$PLUGIN/guards/$g" "$HOOKS/guards/$g" || { say "  DRIFT: $g differs from the plugin (re-run install.sh)"; bad=1; }
   done
   # 3. The launcher and the settings file match this package.
   tmp="$(mktemp -d)"; build "$tmp" "$HOOKS" "$LOGDIR" >/dev/null
   cmp -s "$tmp/hooks/managed-guard" "$HOOKS/managed-guard" || { say "  DRIFT: managed-guard differs from the template"; bad=1; }
-  cmp -s "$HERE/managed-settings.json" "$settings" || { say "  DRIFT: ${settings#"$TARGET"/} differs from this package's managed-settings.json"; bad=1; }
+  cmp -s "$tmp/managed-settings.json" "$settings" || { say "  DRIFT: ${settings#"$TARGET"/} differs from this package's managed-settings.json"; bad=1; }
   rm -rf "$tmp"
   # 4. The interpreter the launcher pins, and the chain end to end.
   [ -x "$PYDIR/python3" ] || { say "  BAD: $PYDIR/python3 is missing (xcode-select --install)"; bad=1; }
@@ -251,8 +290,8 @@ dry_run() {
     say "  BLOCKED: $DROPIN exists and is not this package's, so there is nowhere to put the settings"; rc=1
   fi
   say "  claude-safety/managed-guard     the environment-rebuilding launcher"
-  say "  claude-safety/guards/           guard-run.sh and: $(guards | tr '\n' ' ')"
-  say "  claude-safety/lib/              safety-config.py"
+  say "  claude-safety/guards/           $RUNNERS and: $(guards | tr '\n' ' ')"
+  say "  claude-safety/lib/              $(cd "$PLUGIN/lib" && echo *.py)"
   say "  claude-safety/config.json       from $CFG_SRC"
   build "$tmp" "$tmp/hooks" "$tmp/logs"; mkdir -p "$tmp/logs"
   say "  system Python: $([ -x "$PYDIR/python3" ] && "$PYDIR/python3" --version 2>&1 | cut -d' ' -f2 || echo 'MISSING (xcode-select --install)')"

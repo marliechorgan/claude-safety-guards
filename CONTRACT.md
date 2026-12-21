@@ -8,7 +8,7 @@ Every guard in this plugin follows this contract, so the wrapper, the tests and 
 - **Allow:** exit 0, print nothing.
 - **Block:** exit 2, and print to stderr one message that starts `BLOCKED by <guard-name>` followed by the class in brackets, what was refused and why, then a line starting `DO THIS INSTEAD:` with a safe alternative. Claude reads this message, so write it for Claude.
 - **Uncertain about a command:** fail open (exit 0). A guard that blocks everything it cannot parse gets switched off. The wrapper, not the guard, fails closed when the guard itself is missing or damaged. The exceptions are the time and size budget below and the two refusals of the plain-spelling second pass.
-- Any other exit code is a **break**. The wrapper records it. Every shipped hook sets `"onFailure": "block"`, so on Claude Code 2.1.295 or later a break, a guard that cannot start and a hook that times out all block the call. Without that setting (an older Claude Code, or a hook wired by hand without it) Claude Code treats a break as non-blocking, so the guard protected nothing.
+- Any other exit code is a **break**. The wrapper records it. `judge.py` turns a break into a refusal itself. Every shipped hook also sets `"onFailure": "block"`, so on Claude Code 2.1.295 or later a break, a guard that cannot start and a hook that times out all block the call. Without that setting (an older Claude Code, or a hook wired by hand without it) Claude Code treats a break as non-blocking, so the guard protected nothing.
 - Stdlib only: bash 3.2 and python3. Call python as `python3 -I -S` so nothing in the current directory, `PYTHONPATH` or a user site can shadow a module. No network, no writes outside the log directory.
 
 ## Time and size budget
@@ -42,9 +42,26 @@ Every guard in this plugin follows this contract, so the wrapper, the tests and 
 - The second guard run writes no log rows of its own: it runs with its log folder pointed at a throwaway folder, so a guard's override row is written once, by the first run.
 - Nothing in the environment turns the pass off or points it at another library: the wrapper finds `lib/unmask.py` only from its own location.
 
+## One program for several guards
+
+`guards/judge.py` judges one call with every guard named in the hook, in one program. The shipped hooks before a call run it; `guards/guard-run.sh` runs one guard, still serves the hook after a web call, and still works for a hook wired by hand. This section says what `judge.py` does; where it says nothing, it does what the rest of this contract says of the wrapper.
+
+```bash
+python3 -I -S guards/judge.py command-guard.sh git-guard.sh --hook-timeout 30 < payload
+```
+
+- **How a guard is run.** `judge.py` takes the Python out of the guard's `.sh` file when the call is judged, unchanged, and runs it in a forked child with the payload on descriptor 3. It does the shell part's work itself (reading settings into the guard's variables), so it knows the shape of each guard's shell part: a guard whose launch line sets a variable it does not know, that is not executable, not whole, or has anything after its Python is refused as `[guard-absent]`. `tests/test_judge.py` holds a hash of each shell part and fails when one changes. The library is run once and its answer is used for every guard that allowed. Compiled code is never stored or read from a stored copy: that would be one more file an agent could change.
+- **Exit codes.** Only 0 and 2. If any guard blocks: 2, with the message of every guard that blocked. Else, if any asks: 0 and the first ask. Else 0. A guard that breaks (any other exit code, a signal, output that is not one JSON object) is a refusal by name, `BLOCKED by judge [guard-broke]`, with the end of its error and how to repair the install; the other guards still judge and their blocks are shown beside it. So is a missing guard, a missing or cut-off library when the command needs it (`guard-run.sh` skips the second look when the file is missing), a settings reader that does not load, an empty payload, a stop signal, and an error in `judge.py` itself. None of these depends on the hook's `onFailure`. A copy of `judge.py` cut off between two lines refuses too, because the file only ever leaves through its last lines.
+- **What stays with the first answer.** As with `guard-run.sh`, a library that breaks by itself (any exit code but 0 and 3) or a guard that breaks on the plain spelling leaves the first answer standing and writes a `break` row.
+- **Time.** A guard may use 5 seconds of processor time, not 5 seconds on the clock: on a busy machine a guard that waits for its turn is not refused, and one kept working by the command is stopped by the system at the same amount of work as before, even inside one long call. `judge.py` does this by setting a processor-time limit on the child and moving the guard's own timer to its own limit; the guard's file is not changed. The clock limit for everything is the hook's timeout less 6 seconds (less 2 when it is under 20), so 24 seconds as shipped; whatever has not decided by then is refused as `[TOO_COMPLEX]`, by name. A `CLAUDE_SAFETY_BUDGET_SECONDS` in the environment keeps the guards' own clock timer, so it can still only make them stricter.
+- **No files.** Children are reached through pipes. No temp folder is used, so a full disk or a missing `TMPDIR` changes no answer.
+- **Rows.** The same files and fields as below, one row per guard, written by a detached process after the answer is out: an allowed call does not wait for it, and any other waits 3 seconds at most. When `judge.py` itself decides for a missing library the row's `guard` is `judge.py`.
+- **Shadow.** With the word `--shadow` in the hook's command `judge.py` judges and logs to `<log folder>/shadow/`, prints nothing and exits 0. It is for running a new release beside the hooks that decide, on a hook marked `"async": true`. No environment variable or setting turns it on, no shipped hook has it (tested), `setup.sh doctor` reports it as `SHADOW` and does not count its guards as wired, and a managed hook in shadow never makes the plugin copy stand down.
+- **Licence.** `command-guard.sh` is AGPL-3.0-or-later and `judge.py` is MIT. `judge.py` holds none of its code (tested); it reads the installed file and runs it.
+
 ## One copy runs
 
-On macOS the plugin's `guard-run.sh` stands down (exit 0, nothing printed, a `stood-down` row in `calls-*.jsonl`) when the root-owned managed copy will judge the same call the same way. It checks, with the Command Line Tools Python and only root-owned files: the managed guard, wrapper, `unmask.py` and `safety-config.py` are owned by root, not links, not writable by group or others (nor are their folders), and byte for byte this copy's; a root-owned managed settings file wires the managed launcher with this guard's name, for this payload's `hook_event_name` and `tool_name`, and last changed before the session's transcript file was created; no managed file sets `disableAllHooks`; the settings file this copy would read holds the same JSON as the managed `config.json`; and the session's `HOME` and `TMPDIR` are the ones the launcher gives the managed copy. Anything it cannot check, or any error, runs the guard. The environment can only make this copy run (a different `HOME`, `TMPDIR` or settings file); it can make it stand down only where the managed copy would judge the call the same way. The managed copy never stands down.
+On macOS the plugin's `judge.py` and `guard-run.sh` stand down (exit 0, nothing printed, a `stood-down` row per guard in `calls-*.jsonl`) when the root-owned managed copy will judge the same call the same way. The check is `lib/onecopy.py`, used by both. It rests only on root-owned files: every managed guard this hook runs, the same runner (`judge.py` or `guard-run.sh`) and every `lib/*.py` are owned by root, not links, not writable by group or others (nor are their folders), and byte for byte this copy's; a root-owned managed settings file wires the managed launcher with the same runner and each of these guards' names, for this payload's `hook_event_name` and `tool_name`, and last changed before the session's transcript file was created; no managed file sets `disableAllHooks`; the settings file this copy would read holds the same JSON as the managed `config.json`; and the session's `HOME` and `TMPDIR` are the ones the launcher gives the managed copy. Anything it cannot check, or any error, runs the guard. The environment can only make this copy run (a different `HOME`, `TMPDIR` or settings file); it can make it stand down only where the managed copy would judge the call the same way. The managed copy never stands down.
 
 ## Configuration
 
@@ -77,7 +94,7 @@ It reads the first file that exists of `$CLAUDE_SAFETY_CONFIG`, `$CLAUDE_PLUGIN_
 
 ## Logging
 
-The wrapper writes `$CLAUDE_SAFETY_LOG_DIR`, else `$CLAUDE_PLUGIN_DATA`, else `~/.local/state/claude-safety`: a daily `activity-YYYY-MM-DD.tsv` for blocks and breaks (and for an ask the plain-spelling second pass raised), and `ledger.jsonl` with the reason and a redacted subject.
+Both runners write their rows with `lib/record.py`. They go to `$CLAUDE_SAFETY_LOG_DIR`, else `$CLAUDE_PLUGIN_DATA`, else `~/.local/state/claude-safety`: a daily `activity-YYYY-MM-DD.tsv` for blocks and breaks (and for an ask the plain-spelling second pass raised), and `ledger.jsonl` with the reason and a redacted subject.
 
 Every call also gets one row in a daily `calls-YYYY-MM-DD.jsonl`, whatever the verdict, so rates have a total. It never holds the command or any text of it, allowed or not. Fields:
 
@@ -104,9 +121,10 @@ python3 tests/run_cases.py            # all guards
 python3 tests/run_cases.py command-guard
 ```
 
-The wrapper and the library have their own tests. Nothing in a test payload is executed; the guards only read it as text.
+The runners and the library have their own tests. Nothing in a test payload is executed; the guards only read it as text.
 
 ```bash
+python3 tests/test_judge.py             # judge.py: every case, the same rows as guard-run.sh, every way it can fail
 python3 tests/test_guard_run.py         # the wrapper: pass-through, integrity gate, logging, redaction
 python3 tests/test_guard_run_plain.py   # the plain-spelling second pass in the wrapper
 python3 tests/test_precheck_sound.py    # the wrapper's shortcut skips no tested command the library rewrites

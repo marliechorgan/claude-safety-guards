@@ -22,8 +22,8 @@ timeout and its failure setting (onFailure). It flags:
             points, or is empty.
   TIMEOUT   a hook tells judge.py or guard-run.sh a longer time (--hook-timeout N) than its own
             timeout, so Claude Code can stop waiting before the wrapper has decided.
-  SHADOW    a hook runs judge.py with --shadow, which records and never blocks. It protects
-            nothing, so its guards are not counted as wired.
+  SHADOW    a hook runs test-kit/shadow.py, which records and never blocks. It protects nothing, so
+            its guards are not counted as wired.
 
 Exit 0 when guards are wired and nothing is flagged, 1 otherwise. Standard library only.
 """
@@ -118,7 +118,7 @@ def wirings(hooks, source, layer, home, plugin_root=None):
                         if not os.path.isfile(t) and os.path.isfile(flat):
                             t = flat
                     rows.append({"guard": base, "path": t, "wrapper": wrapper, "runner": runner, "event": event,
-                                 "shadow": "--shadow" in toks,
+                                 "shadow": any(os.path.basename(t) == "shadow.py" for t in toks),
                                  "matcher": group.get("matcher") or "*", "source": source,
                                  "layer": layer, "timeout": h.get("timeout"),
                                  "told": toks[toks.index("--hook-timeout") + 1]
@@ -187,8 +187,8 @@ def identity(path):
 def check(rows):
     problems, notes = [], []
     for source, event in sorted({(r["source"], r["event"]) for r in rows if r["shadow"]}):
-        problems.append("SHADOW  a hook on %s from %s only records what the guards say and blocks nothing; remove --shadow "
-                        "from it, or the hook, when the trial is over" % (event, source))
+        problems.append("SHADOW  a hook on %s from %s only records what the guards say and blocks nothing; remove it "
+                        "when the trial is over" % (event, source))
     rows[:] = [r for r in rows if not r["shadow"]]
     # Twice: two wirings of one guard (the same file, or the same content), in one layer, that meet on the same event
     # and tool. A guard of the user's own that shares a name with one of these is a different guard.

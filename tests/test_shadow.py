@@ -115,6 +115,13 @@ class ShadowTest(unittest.TestCase):
             with open(f, encoding="utf-8") as fh:
                 self.assertNotIn("zq81", fh.read(), "an allowed command is not kept")
 
+    def test_nothing_makes_judge_py_only_record(self):
+        # The program that decides has no such mode: neither a word in its command nor anything in the environment.
+        for extra, env in ((["--shadow"], {}), ([], {"SHADOW": "1", "CLAUDE_SAFETY_SHADOW": "1", "JUDGE_SHADOW": "1"})):
+            p = subprocess.run(["python3", "-I", "-S", os.path.join(self.copy, "guards", "judge.py"), "git-guard.sh"] + extra,
+                               input=self.payload("git reset --hard", 1), capture_output=True, env=dict(self.env, **env), timeout=60)
+            self.assertEqual(p.returncode, 2)
+
     def test_no_shipped_hook_runs_it(self):
         for rel in ("hooks/hooks.json", "managed/managed-settings.json", "managed/managed-guard.template"):
             with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:

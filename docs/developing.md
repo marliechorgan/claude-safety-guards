@@ -9,6 +9,8 @@ For people changing the guards or checking them. To report a way round one, see 
 ```bash
 python3 tests/run_cases.py              # every guard against its test cases
 python3 tests/test_judge.py             # judge.py: every case, the same log rows as guard-run.sh, every way it can fail
+python3 tests/plant_breaks.py           # macOS: each planted break in judge.py is caught by its test
+python3 tests/test_shadow.py            # test-kit/shadow.py reports a planted disagreement
 python3 tests/test_guard_run.py         # guard-run.sh, the wrapper for one guard
 python3 tests/test_guard_run_plain.py   # the wrapper's second look at the plain spelling
 python3 tests/test_precheck_sound.py    # its shortcut skips no tested command the library rewrites
@@ -57,6 +59,22 @@ python3 test-kit/compare-runners.py run . --runner judge --out new.jsonl
 python3 test-kit/compare-runners.py diff old.jsonl new.jsonl
 ```
 
-To try a release on real calls before it decides anything, add a hook of your own beside the installed ones, with `--shadow` at the end of its command and `"async": true`. It writes to the `shadow` folder in the log folder and blocks nothing; its rows match the live ones on `tool_use_id`. Remove it afterwards: `setup.sh doctor` reports it until you do.
+## Try a release on real calls
+
+`test-kit/shadow.py` judges real calls with another copy of the plugin and only records. Add this hook to your own settings beside the ones that decide, with the folder of the copy you are trying:
+
+```json
+{"matcher": "Bash|Monitor",
+ "hooks": [{"type": "command", "async": true, "timeout": 60,
+            "command": "python3 -I -S \"$HOME/src/swarm-protect/test-kit/shadow.py\" hook command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh --hook-timeout 30"}]}
+```
+
+Then compare with the log of the guards that decided. It exits 1 when a call they blocked was allowed by the new copy:
+
+```bash
+python3 test-kit/shadow.py report ~/.local/state/claude-safety/ledger.jsonl
+```
+
+It never decides a call and keeps no command text. Live blocks it never saw are counted apart: they are not agreement. Remove the hook afterwards; `setup.sh doctor` reports it until you do.
 
 How a guard must behave (exit codes, messages, time budget, logging) is in [CONTRACT.md](../CONTRACT.md).

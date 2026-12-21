@@ -121,7 +121,7 @@ def test_doctor(base):
     write(settings, user_hook(cmd, timeout=30, onFailure="block"))
     rc, out = doctor(home, managed, project)
     check("doctor: guards run by judge.py are each listed", rc == 0 and "2 hook entries, 2 of" in out, out)
-    write(settings, user_hook(cmd + " --shadow", timeout=30, onFailure="block"))
+    write(settings, user_hook(cmd.replace("guards/judge.py", "test-kit/shadow.py hook"), timeout=60))
     rc, out = doctor(home, managed, project)
     check("doctor: a shadow hook is flagged and its guards are not counted as wired",
           rc == 1 and "SHADOW" in out and "0 hook entries" in out and "NOT WIRED" in out, out)

@@ -95,5 +95,7 @@
     "~/.oci/*",
     "!~/.oci/config.d",
     "!~/.oci/*.pub"
-  ]
+  ],
+  "remote_delete_guard": true,
+  "remote_delete_allowed": []
 }

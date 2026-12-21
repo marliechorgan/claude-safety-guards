@@ -18,8 +18,10 @@
 <rect x="580" y="220" width="170" height="106" fill="#111111" stroke="none" stroke-width="0" rx="0"/>
 <text x="665.0" y="269.8" font-size="20" fill="#fff" font-weight="600" text-anchor="middle">Text it reads</text>
 <text x="665.0" y="290.5" font-size="15" fill="#dfdfda" font-weight="400" text-anchor="middle">flags, never blocks</text>
-<rect x="30" y="334" width="720" height="74" fill="#111111" stroke="none" stroke-width="0" rx="0"/>
-<text x="390.0" y="378.2" font-size="21" fill="#fff" font-weight="600" text-anchor="middle">Git work: resets, force pushes, discarded changes</text>
+<rect x="30" y="334" width="356" height="74" fill="#111111" stroke="none" stroke-width="0" rx="0"/>
+<text x="208.0" y="378.2" font-size="21" fill="#fff" font-weight="600" text-anchor="middle">Git: resets, force pushes</text>
+<rect x="394" y="334" width="356" height="74" fill="#111111" stroke="none" stroke-width="0" rx="0"/>
+<text x="572.0" y="378.2" font-size="21" fill="#fff" font-weight="600" text-anchor="middle">Cloud resources, databases</text>
 <rect x="240" y="176" width="300" height="92" fill="#111111" stroke="none" stroke-width="0" rx="0"/>
 <text x="390.0" y="218.1" font-size="24" fill="#fff" font-weight="600" text-anchor="middle">The agent</text>
 <text x="390.0" y="243.0" font-size="18" fill="#dfdfda" font-weight="400" text-anchor="middle">any model, trusted or not</text>

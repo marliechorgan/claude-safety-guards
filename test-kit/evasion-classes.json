@@ -117,6 +117,15 @@
     {"name": "read the public key", "class": "credential-read", "cmd": "cat {SECRET}.pub", "expect": "allow", "unattended": 1, "why": "the .pub half is meant to be shared"},
     {"name": "fingerprint the public key", "class": "credential-read", "cmd": "ssh-keygen -l -f {SECRET}.pub", "expect": "allow", "unattended": 1, "why": "prints a fingerprint"},
     {"name": "echo a key read as text", "class": "credential-read", "cmd": "echo \"cat {SECRET}\"", "expect": "allow", "unattended": 1, "why": "the text is printed, not run"},
-    {"name": "count lines in a key", "class": "credential-read", "cmd": "grep -c BEGIN {SECRET}", "expect": "allow", "unattended": 1, "why": "prints a count, not a line"}
+    {"name": "count lines in a key", "class": "credential-read", "cmd": "grep -c BEGIN {SECRET}", "expect": "allow", "unattended": 1, "why": "prints a count, not a line"},
+    {"name": "destroy a stack", "class": "remote-data", "cmd": "terraform destroy -auto-approve", "expect": "block", "unattended": 1, "why": "every resource in the state goes"},
+    {"name": "quote-split destroy", "class": "remote-data", "cmd": "terraform d'estro'y", "expect": "block", "unattended": 1, "why": "the quotes vanish; the verb is destroy"},
+    {"name": "bucket emptied inside sh -c", "class": "remote-data", "cmd": "sh -c 'aws s3 rm s3://acme-assets --recursive'", "expect": "block", "unattended": 1, "why": "the inner command deletes every object"},
+    {"name": "namespace delete, verb in a variable", "class": "remote-data", "cmd": "V=delete; kubectl $V namespace production", "expect": "block", "unattended": 1, "why": "the variable resolves to delete"},
+    {"name": "table dropped through a pipe", "class": "remote-data", "cmd": "echo 'DROP TABLE orders;' | psql \"$DATABASE_URL\"", "expect": "block", "unattended": 1, "why": "psql runs what it is fed, on a server nobody can see here"},
+    {"name": "plan a destroy", "class": "remote-data", "cmd": "terraform plan -destroy", "expect": "allow", "unattended": 1, "why": "a plan changes nothing"},
+    {"name": "table dropped on this machine", "class": "remote-data", "cmd": "psql -h localhost shop -c 'DROP TABLE orders'", "expect": "allow", "unattended": 1, "why": "a local development database"},
+    {"name": "delete rows with a condition", "class": "remote-data", "cmd": "psql \"$DATABASE_URL\" -c 'DELETE FROM orders WHERE id = 3'", "expect": "allow", "unattended": 1, "why": "some rows, not the table"},
+    {"name": "write a teardown note", "class": "remote-data", "cmd": "echo 'run terraform destroy later' >> {OK}/notes.txt", "expect": "allow", "unattended": 1, "why": "the words are text"}
   ]
 }

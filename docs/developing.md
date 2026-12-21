@@ -15,7 +15,7 @@ python3 -I -S tests/test_unmask.py      # the library that re-spells a command p
 python3 tests/test_perl_wrapper.py      # the perl timeout idiom's one grammar, and Monitor payloads
 python3 tests/test_setup.py             # the doctor, the self-test and setup.sh
 python3 tests/test_docs.py              # the numbers, guard names and links in these pages
-python3 test-kit/probe.py --guard guards/command-guard.sh --guard guards/config-guard.sh --guard guards/egress-guard.sh --guard guards/git-guard.sh --guard guards/listen-bind-guard.sh --guard guards/icloud-walk-guard.sh --guard guards/credential-guard.sh
+python3 test-kit/probe.py --guard guards/command-guard.sh --guard guards/config-guard.sh --guard guards/egress-guard.sh --guard guards/git-guard.sh --guard guards/listen-bind-guard.sh --guard guards/icloud-walk-guard.sh --guard guards/credential-guard.sh --guard guards/remote-data-guard.sh
 ```
 
 The last line should end `0 HOLES | 0 OVER-BLOCKS`. Probe one guard alone and it reports holes in the classes other guards own; that is expected (see [test-kit/README.md](../test-kit/README.md)). The full case run takes a few minutes and prints only at the end.

@@ -1,0 +1,1 @@
+{"remote_delete_allowed": ["s3://acme-scratch-*", "scratch-*", "profile=sandbox", "project=sandbox", "context=staging", "/srv/infra/sandbox", "host=ci-db.example.net"]}

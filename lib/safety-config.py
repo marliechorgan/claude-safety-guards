@@ -40,6 +40,8 @@ DEFAULTS = {
                          "~/.config/gcloud/application_default_credentials.json",
                          "~/.config/gcloud/legacy_credentials",
                          "~/.oci/*", "!~/.oci/config.d", "!~/.oci/*.pub"],
+    "remote_delete_guard": True,
+    "remote_delete_allowed": [],
 }
 
 

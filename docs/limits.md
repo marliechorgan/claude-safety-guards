@@ -110,6 +110,34 @@ A short secret in a short URL can still leave through `egress-guard`; long query
 - It does not stop printing tokens (`gh auth token`, `aws configure export-credentials`), printing environment secrets (`echo $GITHUB_TOKEN`, `env`), searching the home folder for key files (`find ~ -name id_rsa`), listing or reading wallet folders, reading a project's `.env` files or other token stores (`~/.netrc`, `~/.docker/config.json`, `~/.kube/config`), inline interpreter code that opens a key (`python3 -c "open(…)"`), a file list piped into `xargs cat`, or a script file that reads a key.
 - It is not wired to Claude's Read tool, and its measurement on real commands covered shell commands only; to cover Read as well, add deny rules such as `Read(~/.aws/credentials)` to your Claude Code permissions.
 
+## Cloud and database deletes
+
+`remote-data-guard` reads the command line. It does not see:
+
+- what is inside a file: a shell script, a `.sql` file (`psql -f`, `mysql < file`), a Makefile, an npm script, a Terraform plan made in an earlier command
+- a delete made by a program's own library (`boto3`, `psycopg`), or by an MCP server that runs SQL or manages a cloud account. The guard is wired to the shell only, so set permission rules for those tools
+- a tool it has no rules for, and a `DELETE` sent to an API that is not a known cloud provider's
+
+These are allowed on purpose, because they are ordinary work or can be put right:
+
+- one named object, row, message, pod, job, service or configmap, and an old access key
+- `aws s3 sync --delete` and `gsutil rsync -d`, `terraform state rm`, `pg_restore --clean`, `mongorestore --drop`
+- `ALTER TABLE ... DROP COLUMN`, `UPDATE` with no `WHERE`, `DROP INDEX`, `DROP VIEW` and `prisma db push --accept-data-loss`, though a dropped column is gone too
+- a drop between `BEGIN` and `ROLLBACK`
+- removing a secret or a setting, stopping or scaling down a service, and deploys
+
+It can be wrong about where a command points:
+
+- **`localhost` can be a tunnel.** One opened in the same command (`ssh -L`, `kubectl port-forward`, `cloud-sql-proxy`) is taken into account; one opened earlier, or in another window, is not. A Docker or Kubernetes setting that points your local tools at another machine is not seen either.
+- **A framework's development database can be a shared one,** if its settings say so.
+- **A throwaway name is taken at its word** when no server is named: `dropdb shop_test` is allowed.
+
+It refuses some harmless work:
+
+- `docker compose down -v` in a project whose database you meant to reset. Leave out `-v`, or give a test project a name that says so (`-p shop-test`).
+- `kubectl delete deployment web`, `kubectl delete -f` and `helm uninstall` with no cluster named, even when the current one is on your machine. Add `--context kind-NAME`.
+- A local address set in front of the command (`DATABASE_URL=postgres://localhost/shop npx prisma migrate reset`): the second look drops a variable set that way, so the address is lost. Write `export DATABASE_URL=...;` first, or use the tool's own option.
+
 ## Publishing tools
 
 `git push` (other than a force-push), `npm publish` and `twine upload` are not judged by these guards, and `gh` commands that post text (a gist, an issue, a comment, a release) are blocked only in unattended mode. If an agent can reach publishing credentials, deny those commands in your Claude Code permissions or keep the credentials off the machine.

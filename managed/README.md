@@ -43,7 +43,7 @@ Everything below is `root:wheel` and not writable by you.
 | `/Library/Application Support/ClaudeCode/claude-safety/VERSION` | The release, which the managed copy's log rows name |
 
 The plugin's own hooks stay wired, but each one **stands down** when the managed copy will judge
-the call the same way, so a shell command runs seven guards, not fourteen (measured on one busy Mac:
+the call the same way, so a shell command runs eight guards, not sixteen (measured on one busy Mac, with seven guards:
 about 2.7 s of processor time per command for the managed copy alone, about 4.6 s for both). The
 plugin copy stands down for a call only when all of this holds, checked from root-owned files
 (any check it cannot make means the plugin copy runs):

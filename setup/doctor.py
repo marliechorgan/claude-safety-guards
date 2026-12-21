@@ -13,9 +13,10 @@ Reads, and never changes, the places a guard can be wired:
 
 For every wiring it prints the guard, the event and tools it runs on, the source, the hook's
 timeout and its failure setting (onFailure). It flags:
-  TWICE     the same guard runs more than once on the same tool call. The managed copy beside
-            one other copy is the designed setup and is not flagged; two copies outside the
-            managed settings, or two inside them, are.
+  TWICE     the same guard (the same file, or files with the same content) runs more than once on
+            the same tool call. Two different guards that share a file name are not flagged. The
+            managed copy beside one other copy is the designed setup and is not flagged; two copies
+            outside the managed settings, or two inside them, are.
   MISSING   a guard file, its wrapper, or a library a guard or its wrapper reads
             (lib/safety-config.py, lib/unmask.py) is not where the wiring points, or is empty.
   TIMEOUT   a hook tells guard-run.sh a longer time (--hook-timeout N) than its own timeout, so
@@ -159,26 +160,40 @@ def collect(home, managed_dir, project):
     return rows, notes, problems
 
 
+def identity(path):
+    """What makes two wirings the same guard: the file's content, or its resolved path when it cannot be read."""
+    try:
+        import hashlib
+        with open(path, "rb") as fh:
+            return "sha256:" + hashlib.sha256(fh.read()).hexdigest()
+    except OSError:
+        return "path:" + os.path.realpath(path)
+
+
 def check(rows):
     problems, notes = [], []
-    # Twice: two wirings of one guard, in one layer, that meet on the same event and tool.
+    # Twice: two wirings of one guard (the same file, or the same content), in one layer, that meet on the same event
+    # and tool. A guard of the user's own that shares a name with one of these is a different guard.
+    ids = {}
     for layer in ("session", "managed"):
         seen = {}
         for r in rows:
             if r["layer"] != layer:
                 continue
+            ident = ids.setdefault(r["path"], identity(r["path"]))
             for tool in sorted(tools_for(r["matcher"])):
-                seen.setdefault((r["guard"], r["event"], tool), []).append(r["source"])
+                seen.setdefault((r["guard"], ident, r["event"], tool), []).append(r["source"])
         grouped = {}
-        for (guard, event, tool), srcs in seen.items():
+        for (guard, _ident, event, tool), srcs in seen.items():
             if len(srcs) > 1:
                 grouped.setdefault((guard, event, tuple(srcs)), []).append(tool)
         for (guard, event, srcs), tools in sorted(grouped.items()):
             problems.append("TWICE  %s runs %d times on %s %s: %s" % (
                 guard, len(srcs), event, "|".join(tools), "  AND  ".join(srcs)))
     if {r["layer"] for r in rows} == {"session", "managed"}:
-        notes.append("guards run from the managed settings and from one other place: that is the "
-                     "designed setup (a call needs both copies to allow it)")
+        notes.append("guards run from the managed settings and from one other place: that is the designed setup. "
+                     "Where the plugin copy is the same guard, wrapper, library and settings as the managed copy, it "
+                     "stands down and only the managed copy runs; otherwise both run and a call needs both to allow it")
     # A wrapper told it has longer than the hook really waits (a hand copy whose timeout was lowered).
     for r in rows:
         told, real = r.get("told"), r.get("timeout")

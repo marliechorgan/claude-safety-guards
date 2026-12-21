@@ -104,6 +104,20 @@ def test_doctor(base):
     rc, out = doctor(home, managed, project)
     check("doctor: a wrapper told its hook's own time is clean", rc == 0 and "TIMEOUT" not in out, out)
 
+    # A guard of the user's own that only shares a file name with one of these is a different guard, not a second run.
+    home, managed, project = tree(base, "same-name")
+    own = os.path.join(home, "own")
+    os.makedirs(own)
+    write(os.path.join(own, "egress-guard.sh"), "#!/bin/bash\n# someone's own egress guard\nexit 0\n")
+    os.chmod(os.path.join(own, "egress-guard.sh"), 0o755)
+    write(os.path.join(home, ".claude", "settings.json"), user_hook("bash ~/own/egress-guard.sh", timeout=5))
+    rc, out = doctor(home, managed, project)
+    check("doctor: a different guard that shares a name is not flagged as twice", "TWICE" not in out, out)
+    # ...but a copy of the same file under another folder is the same guard.
+    shutil.copy(os.path.join(ROOT, "guards", "egress-guard.sh"), os.path.join(own, "egress-guard.sh"))
+    rc, out = doctor(home, managed, project)
+    check("doctor: the same guard's file in another folder is flagged as twice", rc == 1 and "TWICE  egress-guard.sh" in out, out)
+
     # Twice inside one file, under a different matcher spelling that still meets on Bash.
     home, managed, project = tree(base, "twice-regex", plugin_root=None)
     copy_plugin(os.path.join(home, "tools"))

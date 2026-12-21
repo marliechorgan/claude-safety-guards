@@ -1,0 +1,55 @@
+name: compare
+# Old wrapper against judge.py, case by case, on many machines. Runs only on this branch.
+on:
+  push:
+    branches: [ci/compare]
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, part: 1/4}
+          - {os: macos-latest, part: 2/4}
+          - {os: macos-latest, part: 3/4}
+          - {os: macos-latest, part: 4/4}
+          - {os: ubuntu-latest, part: 1/6}
+          - {os: ubuntu-latest, part: 2/6}
+          - {os: ubuntu-latest, part: 3/6}
+          - {os: ubuntu-latest, part: 4/6}
+          - {os: ubuntu-latest, part: 5/6}
+          - {os: ubuntu-latest, part: 6/6}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 5eaa33587cbe2423045d8e36959a76040ea281fb
+          fetch-depth: 0
+          path: base
+      - name: Old and new answers
+        run: |
+          python3 test-kit/compare-runners.py run base --runner guard-run --out old.jsonl --part "${{ matrix.part }}" --disguised 3000 --workers 4 --seconds 1500
+          python3 test-kit/compare-runners.py run . --runner judge --out new.jsonl --part "${{ matrix.part }}" --disguised 3000 --workers 4 --seconds 1200
+          wc -l old.jsonl new.jsonl
+      - name: Every difference, both ways
+        run: python3 test-kit/compare-runners.py diff old.jsonl new.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: answers-${{ matrix.os }}-${{ strategy.job-index }}
+          path: "*.jsonl"
+  faults:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Failure tests
+        run: python3 tests/test_judge.py --faults

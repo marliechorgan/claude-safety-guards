@@ -8,7 +8,9 @@ holds [{"name", "payload", "expect": "allow"|"block", "why"}], with optional "en
 a value becomes this tests folder), "platforms" (the sys.platform values a case applies to) and,
 for PostToolUse
 guards, "out" ("none"|"context"|"rewrite"), "contains" and "lacks" (text the output must or must
-not hold). "says" is text the refusal a block prints must hold.
+not hold). "says" is text the refusal a block prints must hold. "home" gives the case a home folder
+of its own: {"Documents": "marker"} makes that folder and sets that extended attribute on it (macOS),
+"" sets none, and "-> path" makes a link to another folder in the same home.
 $HOME and $CWD inside a payload are replaced by a throwaway home and working directory, and
 the guards run with HOME pointed there too, so no real file is ever read or touched. Guards
 judge commands; nothing in a payload is executed. Exit 0 when every case matches.
@@ -34,6 +36,19 @@ def expand(obj, home, cwd):
     if isinstance(obj, dict):
         return {k: expand(v, home, cwd) for k, v in obj.items()}
     return obj
+
+
+def make_home(base, folders):
+    home = tempfile.mkdtemp(prefix="home-", dir=base)
+    for name, mark in folders.items():
+        path = os.path.join(home, name)
+        if mark.startswith("-> "):
+            os.symlink(os.path.join(home, mark[3:]), path)
+            continue
+        os.makedirs(path)
+        if mark:
+            subprocess.run(["/usr/bin/xattr", "-w", mark, "1", path], check=True)
+    return home
 
 
 def main(argv):
@@ -72,9 +87,11 @@ def main(argv):
                     continue  # a case about one OS's paths, such as macOS's /private spelling
                 total += 1
                 grun += 1
-                payload = expand(c["payload"], home, cwd)
+                chome = make_home(base, c["home"]) if "home" in c else home
+                payload = expand(c["payload"], chome, cwd)
                 payload.setdefault("cwd", cwd)
-                cenv = dict(env, **{k: v.replace("$TESTS", HERE) for k, v in c.get("env", {}).items()})
+                cenv = dict(env, HOME=chome)
+                cenv.update({k: v.replace("$TESTS", HERE) for k, v in c.get("env", {}).items()})
                 p = subprocess.run(["bash", WRAPPER, script], input=json.dumps(payload),
                                    capture_output=True, text=True, env=cenv, cwd=cwd, timeout=30)
                 got = {0: "allow", 2: "block"}.get(p.returncode, f"break(rc={p.returncode})")

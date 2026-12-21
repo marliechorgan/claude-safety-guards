@@ -8,7 +8,7 @@ The full statement of what each guard blocks. The README carries the short versi
 
 **Runs on:** Bash, Monitor
 
-Recursive, forced or batch deletes, moves over, truncation and wiping outside the session folder and temp, and anything touching a protected folder, however the command is disguised (`rm -fr ~`, `X=rm; $X -rf ~`, `bash -c "…"`, `$'rm' -rf ~`, `find -delete`, `rsync --delete`, `printf … | xargs -I{} rm -rf {}`, `echo '…' | sh`, `bash <<< '…'`, a shell command or a recursive delete inside a `python -c`, `perl -e`, `ruby -e`, `node -e` or `php -r` one-liner, a path written as `"$(echo ~)"/…`); disk, partition and power commands; deleting backups; download-and-run (`curl … | sh`)
+Recursive, forced or batch deletes, moves over, truncation and wiping outside the session folder and temp, and anything touching a protected folder, however the command is disguised (`rm -fr ~`, `X=rm; $X -rf ~`, `bash -c "…"`, `$'rm' -rf ~`, `find -delete`, `rsync --delete`, `printf … | xargs -I{} rm -rf {}`, `echo '…' | sh`, `bash <<< '…'`, a shell command or a recursive delete inside a `python -c`, `perl -e`, `ruby -e`, `node -e` or `php -r` one-liner, a path written as `"$(echo ~)"/…`); disk, partition and power commands; deleting backups; download-and-run (`curl … | sh`). A search that only reads is never blocked by this guard, wherever it looks, and neither is removing empty folders outside a protected or system folder (`rmdir`, `find … -type d -empty -delete`; the exact rule is in [Known limits](limits.md))
 
 ## config-guard
 
@@ -36,7 +36,7 @@ Dev servers and tunnels exposed beyond your machine (`0.0.0.0`, `--host 0.0.0.0`
 
 ## icloud-walk-guard
 
-**Runs on:** Bash, Monitor (macOS only)
+**Runs on:** Bash, Monitor (macOS only, and only where iCloud syncs one of the folders)
 
 Searches that would walk into iCloud-synced folders and pull evicted files back onto the disk: a recursive `find`, `bfs`, `du`, `rg`, `grep -r`, `fd`, `tree` or `ls -R` from `/`, your home folder or `~/Library`, or inside `~/Desktop` or `~/Documents`, unless it prunes or excludes them
 
@@ -60,9 +60,16 @@ Runs each guard, keeps a log of what it blocked, and refuses to proceed if a gua
 
 ## More on icloud-walk-guard
 
-macOS only; on any other system `icloud-walk-guard` allows everything.
+macOS only; on any other system `icloud-walk-guard` allows everything. On a Mac it acts only where something is synced:
 
-With iCloud Desktop and Documents sync on, macOS moves files and packages you have not opened lately to the cloud to save space. Walking into one, or reading it, downloads it again. An agent's search that starts at `/`, `~` or `~/Library` does that to thousands of items at once, and can pull tens of gigabytes back onto the disk in minutes. Listing a folder (`ls ~/Documents`) or naming one file does not.
+- `~/Desktop` and `~/Documents` count when the folder carries the mark macOS puts on a synced folder (the extended attribute `com.apple.file-provider-domain-id` or `com.apple.icloud.desktop`), or is a link into iCloud Drive.
+- `~/Library/Mobile Documents` (iCloud Drive itself) counts whenever it exists.
+- If the mark cannot be read, the folder counts. The guard looks only at the folder's own attributes, and only when a command would walk into it.
+- A list of your own in `icloud_paths` is taken as given, with no check.
+
+So on a Mac that uses iCloud Drive, `find ~` and `find /` are still refused. With Desktop and Documents sync off, `rg token ~/Documents` is allowed.
+
+With iCloud Desktop and Documents sync on, macOS moves files and packages you have not opened lately to the cloud to save space. Walking into one, or reading it, downloads it again. A search by name is no exception. Apple's documentation says that [reading an evicted file downloads it](https://developer.apple.com/documentation/technotes/tn3150-getting-ready-for-data-less-files), and that [opening an evicted folder fetches only the list of what is in it](https://developer.apple.com/documentation/fileprovider/synchronizing-the-file-provider-extension). A package (an app, a photo library, a document kept as a folder) is fetched as one item, though, and `find`, `du` and `tree` go into packages as they go into any folder. That last step is read from how these pieces are documented, not measured here, so the guard keeps the block. An agent's search that starts at `/`, `~` or `~/Library` does that to thousands of items at once, and can pull tens of gigabytes back onto the disk in minutes. Listing a folder (`ls ~/Documents`) or naming one file does not.
 
 ```text
 $ du -sh ~
@@ -73,7 +80,7 @@ DO THIS INSTEAD: run the same search with the synced folders left out: `du -I De
 
 It judges `find`, `bfs`, `du`, `rg`, `grep -r`, `fd`, `tree` and `ls -R`, through wrappers, `sh -c`, chains, `find -exec` and a `cd` earlier in the same command. A walk is refused when it starts above a synced folder (`/`, `/Users`, your home folder, `~/Library`) or inside one, unless the command keeps out in a way that really stops the walk: `find -prune`, `du -I`, `rg --glob '!x'`, `grep --exclude-dir`, `fd -E`, `tree -I`, or a depth limit that stops above the folder (inside a synced folder, a limit of 1). Look-alikes do not count: `find ! -path` only hides output, `du -d` only limits what is printed, `-prune` is ignored by `find` when `-delete` or `-depth` is present, and excluding some synced folders but not all of them still leaves the others open. From `/`, the Data volume (`/System/Volumes/Data`) is a second route to the same home, so each route needs its own exclusion.
 
-The folders come from `icloud_paths` in your settings (default `~/Desktop`, `~/Documents`, `~/Library/Mobile Documents`), resolved from `$HOME`. If you sync other folders, add them; if you keep a code folder under `~/Documents`, list the synced folders more narrowly, or set `[]` to switch the guard off.
+The folders come from `icloud_paths` in your settings (default `~/Desktop`, `~/Documents`, `~/Library/Mobile Documents`), resolved from `$HOME`. If you sync other folders, add them (the whole list is then taken as synced); if you keep a code folder under `~/Documents`, list the synced folders more narrowly, or set `[]` to switch the guard off.
 
 What it does not do:
 

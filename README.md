@@ -72,7 +72,7 @@ The guards are attacked every night by a program that invents new disguises for 
 
 <img src="docs/img/nightly.svg" width="100%" alt="A nightly loop writes new attacks, proves each one does real damage in a sealed container, runs them at the guards, and fixes what got past. Over five scored nights 15 of 705 got past these guards, and 312 of 705 got past a plain list of banned commands.">
 
-The guards pass their own 2,352 test cases, which proves little. These results count for more, and each says who wrote the test:
+The guards pass their own 2,421 test cases, which proves little. These results count for more, and each says who wrote the test:
 
 | Test, and who wrote it | These guards | A plain list of banned command names |
 |---|---|---|
@@ -98,7 +98,7 @@ Every night's score, how the attacks are made, and the fix that looked good but 
 | `credential-guard` | Reading or copying private key files and cloud credential files. Using a key (`ssh -i`, `ssh-add`) stays allowed | `cat ~/.ssh/id_ed25519` |
 | `config-guard` | The agent changing its own rules (Claude settings, hooks, agents, skills, `CLAUDE.md`, shell start-up files, SSH config, git hooks) or writing secret files (`.env`, keys) | `echo 'alias ls=true' >> ~/.zshrc` |
 | `listen-bind-guard` | Dev servers and tunnels exposed beyond your machine | `npm run dev -- --host 0.0.0.0` |
-| `icloud-walk-guard` | macOS only: searches that walk into iCloud-synced folders and download evicted files again | `du -sh ~` |
+| `icloud-walk-guard` | macOS with iCloud sync only: searches that walk into the synced folders and download evicted files again | `du -sh ~` |
 | `ingress-guard` | Hidden instructions in fetched content: invisible Unicode, tag characters, bidirectional controls. It strips or flags them and never blocks | a web page with invisible text |
 
 A wrapper, `guard-run`, runs each guard and logs what it blocked. It refuses the call if a guard file is missing or damaged, so a broken guard cannot fail silently.

@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- `config-guard`: a script's plain-word or number argument is no longer taken for a file it would write, inside a `.claude` folder. `cd ~/.claude/hooks && python3 report.py summary` was refused as if it wrote `~/.claude/hooks/summary`, one of the commonest false alarms in real use. A word that already names a file there, anything with a slash or a file extension, `--option=file`, redirects, `tee`, `cp` and readable code are judged as before. In `.git/hooks`, `~/.ssh` and the other protected folders a plain word is still judged, because a file acts there by its bare name. What it gives up: a script this guard cannot read could be told to create a new file with no extension inside `.claude`; it could already do that with no argument at all. 16 new cases, 5 of which fail on 0.6.2 (2,368 in all).
+
 ## 0.6.2
 
 In short:

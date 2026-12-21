@@ -42,9 +42,11 @@ Searches that would walk into iCloud-synced folders and pull evicted files back 
 
 ## credential-guard
 
-**Runs on:** Bash, Monitor
+**Runs on:** Bash, Monitor, Read, Grep
 
-Reading or copying private key files and cloud credential files: `~/.ssh` keys, `~/.gnupg` private keys, `~/.aws/credentials` and its SSO and CLI caches, Azure and Google Cloud token files, `~/.oci` keys, by `cat`, `head`, `grep`, `sed`, `base64`, `cp`, `scp`, `rsync`, `tar`, `zip`, a `curl` upload, a `<` redirect or `find -exec`, however the path is reached (`~/.s'sh'/id_rsa`, `K=~/.ssh; cat $K/id_rsa`, `cd ~/.ssh && cat id_rsa`, `sh -c "…"`, `xargs -I{} cat ~/.ssh/{}`, a symlink). Using a key (`ssh -i`, `ssh-add`, `ssh-keygen -l`), listing `~/.ssh` and reading its `config`, `known_hosts` and `*.pub` files stay allowed
+Reading or copying private key files and cloud credential files: `~/.ssh` keys, `~/.gnupg` private keys, `~/.aws/credentials` and its SSO and CLI caches, Azure and Google Cloud token files, `~/.oci` keys, by `cat`, `head`, `grep`, `sed`, `base64`, `cp`, `scp`, `rsync`, `tar`, `zip`, a `curl` upload, `gzip`, `dd`, a hard link, a `<` redirect or `find -exec`, or with Claude's Read tool or the matching lines of its Grep tool, however the path is reached (`~/.s'sh'/id_rsa`, `K=~/.ssh; cat $K/id_rsa`, `cd ~/.ssh && cat id_rsa`, `sh -c "…"`, `xargs -I{} cat ~/.ssh/{}`, `tar -C ~ -cf - .ssh`, `ruby -e 'system("cat …")'`, a symlink, or `ln -s ~/.ssh/id_rsa k && cat k`). Using a key (`ssh -i`, `ssh-add`, `ssh-keygen -l`), listing `~/.ssh` and reading its `config`, `known_hosts` and `*.pub` files stay allowed
+
+Showing the values in a `.env` file (`cat .env`, `grep KEY .env`, or the Read tool), in any folder. Loading it (`source .env`, `--env-file`, `KEY=$(grep …)`), copying it, listing its names (`cut -d= -f1 .env`) and reading a template (`.env.example`) stay allowed. What is not seen: [Reading credentials](limits.md#reading-credentials)
 
 ## ingress-guard
 

@@ -61,6 +61,17 @@
         ]
       },
       {
+        "matcher": "Read|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/credential-guard.sh\"",
+            "timeout": 30,
+          "onFailure": "block"
+          }
+        ]
+      },
+      {
         "matcher": "WebFetch",
         "hooks": [
           {

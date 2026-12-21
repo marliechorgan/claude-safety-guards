@@ -34,6 +34,7 @@ SETTINGS = {
     "credential-guard": {"CG_PATHS": ("credential_paths", True)},
     "egress-guard": {"EGRESS_ALLOWED": ("egress_allowed_hosts", False)},
 }
+LIB_BROKEN = 4                  # the plain-spelling library is missing or cut off: nothing can be checked for disguises
 START = time.monotonic()
 
 
@@ -165,12 +166,15 @@ def run_guard(code):
 
 
 def run_library(path):
-    with open(os.path.join(LIB, "unmask.py"), encoding="utf-8") as fh:
-        text = fh.read()
-    if not text.rstrip().endswith("# guard-end"):
-        return 3                                # cut off: refuse, as the wrapper does
     ns = {"__name__": "unmask", "__builtins__": __builtins__, "__file__": path}
-    exec(compile(text, "unmask.py", "exec"), ns)
+    try:
+        with open(os.path.join(LIB, "unmask.py"), encoding="utf-8") as fh:
+            text = fh.read()
+        if not text.rstrip().endswith("# guard-end"):
+            return LIB_BROKEN
+        exec(compile(text, "unmask.py", "exec"), ns)
+    except Exception:
+        return LIB_BROKEN
     return ns["main"](["unmask.py", "--payload", path])
 
 
@@ -282,7 +286,14 @@ def judge(guards, raw, work, kids):
             why = "working out what it would run was stopped before it finished"
         elif rc == 3:
             why = "working out what it would run took more work than the check allows"
-        if why:
+        if rc == LIB_BROKEN:
+            for g in again:
+                res[g] = ("block", "", "")
+            res[again[0]] = ("block", "", (
+                "BLOCKED by judge [library-incomplete]: the safety plugin's library 'unmask.py' is missing or cut off, so "
+                "this command cannot be checked for disguises and is refused rather than waved through.\n"
+                "DO THIS INSTEAD: ask the user to reinstall the safety plugin (reinstalling restores the file).\n"))
+        elif why:
             for g in again:
                 res[g] = ("block", "", refusal(g, why))
         elif rc == 0 and lib.text(0):

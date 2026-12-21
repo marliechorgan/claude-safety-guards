@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """test_judge.py: guards/judge.py gives every guard's test case the answer the case expects.
 
-    python3 tests/test_judge.py [workers]
+    python3 tests/test_judge.py [workers [every-nth-case]]
 
 A shell case is judged with all the shell guards at once, as the hook would run them, and the guard the case belongs to
 is read from the trace; any other case is judged by that guard alone. Then planted faults: each must be refused.
@@ -50,6 +50,8 @@ def main(argv):
         if guard in SHELL:
             jobs += [(guard, c) for c in json.load(open(f, encoding="utf-8"))
                      if "platforms" not in c or sys.platform in c["platforms"]]
+
+    jobs = jobs[::int(argv[1]) if len(argv) > 1 else 1]
 
     def one(job):
         guard, c = job

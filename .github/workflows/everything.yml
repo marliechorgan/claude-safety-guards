@@ -2,6 +2,8 @@ name: everything
 # One run that shows what a release needs, item by item, for both ways the guards are started: guards/judge.py (what the hooks run) and
 # guards/guard-run.sh (one program for each guard, for hooks wired by hand and the way back). The last job is red unless every other
 # job ended in success: a skipped or cancelled job is not a pass.
+# The long macOS parts start when the short jobs that find a plain mistake are green. Each job stands on its own, so one that the machine
+# or the network broke can run again on this commit (gh run rerun --job); the verdict then runs again too.
 on:
   push:
     branches: [ci/release-round]
@@ -54,22 +56,63 @@ jobs:
       - run: |
           git worktree add -q "$RUNNER_TEMP/old" "$LAST"
           python3 fuzz/same_code.py . "$RUNNER_TEMP/old"
-  old-against-new:
-    name: 2 nothing the last release refuses is allowed
+  cases-linux:
+    name: 2 nothing the last release refuses is allowed, ubuntu
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
         part: [1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 8/8]
         kind: [cases]
         include:
-          - {os: macos-latest, part: 1/8, kind: unattended}
-          - {os: ubuntu-latest, part: 1/8, kind: unattended}
-    runs-on: ${{ matrix.os }}
+          - {part: 1/8, kind: unattended}
+    runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
-      MADE: ${{ matrix.os == 'macos-latest' && 400 || 3000 }}
-      WORKERS: ${{ matrix.os == 'macos-latest' && 2 || 4 }}
+      MADE: 3000
+      WORKERS: 4
+      PART: ${{ matrix.part }}
+      KIND: ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {ref: "${{ env.LAST }}", path: base}
+      - name: Answers of the last release, of judge.py and of guard-run.sh, every case of this part
+        run: |
+          for side in "base guard-run old" ". judge new-judge" ". guard-run new-run"; do
+            set -- $side
+            python3 test-kit/compare-runners.py run $1 --runner $2 --out $3.jsonl --part "$PART" --disguised "$MADE" $([ "$KIND" = cases ] || echo --unattended) --workers "$WORKERS" --seconds 6000 | tee $3.txt
+            grep -q " 0 left in this part" $3.txt
+          done
+      - name: Every difference, the last release against judge.py
+        if: ${{ !cancelled() }}
+        run: python3 test-kit/compare-runners.py diff old.jsonl new-judge.jsonl --show 400 --least 250
+      - name: Every difference, the last release against guard-run.sh
+        if: ${{ !cancelled() }}
+        run: python3 test-kit/compare-runners.py diff old.jsonl new-run.jsonl --show 400 --least 250
+      - name: The two ways refuse the same
+        if: ${{ !cancelled() }}
+        run: python3 test-kit/compare-runners.py diff new-run.jsonl new-judge.jsonl --show 100 --least 250 --same
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.kind }}-ubuntu-latest-${{ strategy.job-index }}
+          path: "*.jsonl*"
+          overwrite: true
+  cases-macos:
+    name: 2 nothing the last release refuses is allowed, macos
+    needs: [checks, same-code, planted-loss, rows, damaged]
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 8/8]
+        kind: [cases]
+        include:
+          - {part: 1/8, kind: unattended}
+    runs-on: macos-latest
+    timeout-minutes: 240
+    env:
+      MADE: 400
+      WORKERS: 2
       PART: ${{ matrix.part }}
       KIND: ${{ matrix.kind }}
     steps:
@@ -77,7 +120,6 @@ jobs:
       - uses: actions/checkout@v4
         with: {ref: "${{ env.LAST }}", path: base}
       - name: The last release's own answers to the same cases, where an earlier run has kept them
-        if: runner.os == 'macOS'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -97,7 +139,7 @@ jobs:
             grep -q " 0 left in this part" $3.txt
           done
       - name: The sample judged again gives the kept answers
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() }}
         run: python3 fuzz/reuse.py check old.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Every difference, the last release against judge.py
         if: ${{ !cancelled() }}
@@ -111,8 +153,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.kind }}-${{ matrix.os }}-${{ strategy.job-index }}
+          name: ${{ matrix.kind }}-macos-latest-${{ strategy.job-index }}
           path: "*.jsonl*"
+          overwrite: true
   planted-loss:
     name: 2 the comparison sees a planted loss
     strategy:
@@ -276,6 +319,17 @@ jobs:
       - run: JUDGE=1 python3 fuzz/ordinary.py
       - if: ${{ !cancelled() }}
         run: python3 fuzz/ordinary.py
+  controls:
+    name: 6 every list goes red on a planted fault
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          sudo apt-get install -yq zsh >/dev/null
+          git worktree add -q "$RUNNER_TEMP/old" "$LAST"
+          bash fuzz/trial.sh "$PWD" "$RUNNER_TEMP/old"
   longest:
     name: 7 the longest honest scripts
     strategy:
@@ -319,7 +373,7 @@ jobs:
           exit $bad
   verdict:
     name: 9 every job finished and is green
-    needs: [checks, same-code, old-against-new, planted-loss, random, rows, damaged, ordinary, longest, installer]
+    needs: [checks, same-code, cases-linux, cases-macos, planted-loss, random, rows, damaged, ordinary, controls, longest, installer]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

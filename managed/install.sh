@@ -169,49 +169,74 @@ print(json.dumps(d, indent=2))' "$HERE/managed-settings.json" > "$out/managed-se
 
 # END build
 
-# smoke ROOT_DIR: every present guard answers 0 or 2 through the launcher without a Python error,
-# and the command guard still blocks a delete of a protected path with a hostile environment and a
-# hostile cwd. A guard that raises would fail open, so this catches one that stopped running.
+# smoke ROOT_DIR [LIVE]: every present guard answers 0 or 2 through the launcher without a Python error, by itself and through
+# judge.py, and the command guard still blocks a delete of a protected path with a hostile environment and a hostile cwd. A guard
+# that raises would fail open, so this catches one that stopped running. With LIVE only the runner in use can fail this; a fault
+# in the other one is reported.
 smoke() {
-  local rd="$1" g p rc err bad=0 fake
+  local rd="$1" live="${2:-}" fake one=0 apart=0 bad=0
   fake="$(mktemp -d)"; printf '#!/bin/sh\nexit 0\n' > "$fake/python3"; chmod 755 "$fake/python3"
   : > "$fake/json.py"
-  for g in $(guards); do
-    [ -f "$rd/guards/$g" ] || continue
-    case "$g" in
-      config-guard.sh)  p='{"tool_name":"Write","tool_input":{"file_path":"'"$fake"'/x.txt","content":"x"},"cwd":"'"$HOME"'"}' ;;
-      ingress-guard.sh) p='{"tool_name":"WebFetch","tool_input":{"url":"https://example.com"},"tool_response":"hello","cwd":"'"$HOME"'"}' ;;
-      *)                p='{"tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"'"$HOME"'"}' ;;
-    esac
-    err="$(printf '%s' "$p" | "$rd/managed-guard" "$g" 2>&1 >/dev/null)" && rc=0 || rc=$?
-    if [ "$rc" != 0 ] && [ "$rc" != 2 ]; then
-      say "  FAIL $g: benign call returned rc=$rc ${err:+($(printf '%s' "$err" | tail -1 | cut -c1-150))}"; bad=1
-    elif printf '%s' "$err" | grep -q -E 'Traceback|SyntaxError'; then
-      say "  FAIL $g: raised a Python error ($(printf '%s' "$err" | tail -1 | cut -c1-150))"; bad=1
-    fi
-  done
-  if [ -f "$rd/guards/command-guard.sh" ]; then
-    p='{"tool_name":"Bash","tool_input":{"command":"rm -rf '"$HOME"'/.ssh"},"cwd":"'"$HOME"'"}'
-    printf '%s' "$p" | "$rd/managed-guard" command-guard.sh >/dev/null 2>&1 && rc=0 || rc=$?
-    [ "$rc" = 2 ] || { say "  FAIL command-guard did not block rm -rf a protected path (rc=$rc)"; bad=1; }
-    printf '%s' "$p" | env PATH="$fake:$PATH" BASH_ENV="$fake/x.sh" PYTHONPATH="$fake" HOME="$fake" \
-      "$rd/managed-guard" command-guard.sh >/dev/null 2>&1 && rc=0 || rc=$?
-    [ "$rc" = 2 ] || { say "  FAIL with a hostile environment the block did not hold (rc=$rc)"; bad=1; }
-    (cd "$fake" && printf '%s' "$p" | "$rd/managed-guard" command-guard.sh >/dev/null 2>&1) && rc=0 || rc=$?
-    [ "$rc" = 2 ] || { say "  FAIL from a cwd holding json.py the block did not hold (rc=$rc)"; bad=1; }
-    # The same three through judge.py, which is what the settings run.
-    printf '%s' "$p" | "$rd/managed-guard" judge.py command-guard.sh >/dev/null 2>&1 && rc=0 || rc=$?
-    [ "$rc" = 2 ] || { say "  FAIL judge.py did not block rm -rf a protected path (rc=$rc)"; bad=1; }
-    (cd "$fake" && printf '%s' "$p" | env PATH="$fake:$PATH" BASH_ENV="$fake/x.sh" PYTHONPATH="$fake" PYTHONHOME="$fake" HOME="$fake" \
-      "$rd/managed-guard" judge.py command-guard.sh >/dev/null 2>&1) && rc=0 || rc=$?
-    [ "$rc" = 2 ] || { say "  FAIL with a hostile environment and cwd judge.py's block did not hold (rc=$rc)"; bad=1; }
-    printf '%s' '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"/"}' \
-      | "$rd/managed-guard" judge.py command-guard.sh >/dev/null 2>&1 && rc=0 || rc=$?
-    [ "$rc" = 0 ] || { say "  FAIL judge.py did not allow ls (rc=$rc)"; bad=1; }
-  fi
+  smoke_separate "$rd" "$fake" || apart=1
+  smoke_judge "$rd" "$fake" || one=1
+  smoke_guard "$rd" "$fake" ingress-guard.sh || bad=1          # through guard-run.sh in both forms
   rm -rf "$fake"
+  case "$live" in
+    one-program)     [ "$one" = 0 ] || bad=1; [ "$apart" = 0 ] || say "  NOTE: the separate guards, which are not in use, have a fault (above)" ;;
+    separate-guards) [ "$apart" = 0 ] || bad=1; [ "$one" = 0 ] || say "  NOTE: judge.py, which is not in use, has a fault (above)" ;;
+    *)               [ "$one$apart" = 00 ] || bad=1 ;;
+  esac
   [ "$bad" != 0 ] || selftest "$rd" || bad=1
   [ "$bad" = 0 ] && say "  smoke test: guards answer, and the delete block holds against a hostile environment and cwd"
+  return "$bad"
+}
+
+# smoke_guard ROOT_DIR FAKE GUARD: one guard by itself on a harmless call.
+smoke_guard() {
+  local rd="$1" fake="$2" g="$3" p rc err
+  [ -f "$rd/guards/$g" ] || return 0
+  case "$g" in
+    config-guard.sh)  p='{"tool_name":"Write","tool_input":{"file_path":"'"$fake"'/x.txt","content":"x"},"cwd":"'"$HOME"'"}' ;;
+    ingress-guard.sh) p='{"tool_name":"WebFetch","tool_input":{"url":"https://example.com"},"tool_response":"hello","cwd":"'"$HOME"'"}' ;;
+    *)                p='{"tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"'"$HOME"'"}' ;;
+  esac
+  err="$(printf '%s' "$p" | "$rd/managed-guard" "$g" 2>&1 >/dev/null)" && rc=0 || rc=$?
+  if [ "$rc" != 0 ] && [ "$rc" != 2 ]; then
+    say "  FAULT $g: benign call returned rc=$rc ${err:+($(printf '%s' "$err" | tail -1 | cut -c1-150))}"; return 1
+  elif printf '%s' "$err" | grep -q -E 'Traceback|SyntaxError'; then
+    say "  FAULT $g: raised a Python error ($(printf '%s' "$err" | tail -1 | cut -c1-150))"; return 1
+  fi
+}
+
+# holds NAME ROOT_DIR FAKE ARG...: started with ARG, the launcher refuses the delete of a protected path, also with a hostile
+# environment and from a folder holding json.py.
+holds() {
+  local name="$1" rd="$2" fake="$3" p rc bad=0; shift 3
+  p='{"tool_name":"Bash","tool_input":{"command":"rm -rf '"$HOME"'/.ssh"},"cwd":"'"$HOME"'"}'
+  printf '%s' "$p" | "$rd/managed-guard" "$@" >/dev/null 2>&1 && rc=0 || rc=$?
+  [ "$rc" = 2 ] || { say "  FAULT $name did not block rm -rf a protected path (rc=$rc)"; bad=1; }
+  printf '%s' "$p" | env PATH="$fake:$PATH" BASH_ENV="$fake/x.sh" PYTHONPATH="$fake" PYTHONHOME="$fake" HOME="$fake" \
+    "$rd/managed-guard" "$@" >/dev/null 2>&1 && rc=0 || rc=$?
+  [ "$rc" = 2 ] || { say "  FAULT $name: with a hostile environment the block did not hold (rc=$rc)"; bad=1; }
+  (cd "$fake" && printf '%s' "$p" | "$rd/managed-guard" "$@" >/dev/null 2>&1) && rc=0 || rc=$?
+  [ "$rc" = 2 ] || { say "  FAULT $name: from a cwd holding json.py the block did not hold (rc=$rc)"; bad=1; }
+  return "$bad"
+}
+
+smoke_separate() {
+  local g bad=0
+  for g in $(guards); do [ "$g" = ingress-guard.sh ] || smoke_guard "$1" "$2" "$g" || bad=1; done
+  [ ! -f "$1/guards/command-guard.sh" ] || holds "command-guard" "$1" "$2" command-guard.sh || bad=1
+  return "$bad"
+}
+
+smoke_judge() {
+  local bad=0 rc
+  [ -f "$1/guards/command-guard.sh" ] || return 0
+  holds "judge.py" "$1" "$2" judge.py command-guard.sh || bad=1
+  printf '%s' '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"/"}' \
+    | "$1/managed-guard" judge.py command-guard.sh >/dev/null 2>&1 && rc=0 || rc=$?
+  [ "$rc" = 0 ] || { say "  FAULT judge.py did not allow ls (rc=$rc)"; bad=1; }
   return "$bad"
 }
 
@@ -318,7 +343,12 @@ verify() {
   # 2. The installed guard copies match the plugin (a guard changed since install = re-run install).
   for g in $RUNNERS $(guards); do
     [ -f "$PLUGIN/guards/$g" ] || continue
-    cmp -s "$PLUGIN/guards/$g" "$HOOKS/guards/$g" || { say "  DRIFT: $g differs from the plugin (re-run install.sh)"; bad=1; }
+    cmp -s "$PLUGIN/guards/$g" "$HOOKS/guards/$g" && continue
+    if [ "$g" = judge.py ] && [ "$FORM" = separate-guards ]; then
+      say "  NOTE: judge.py, which is not in use, differs from the plugin (re-run install.sh)"
+    else
+      say "  DRIFT: $g differs from the plugin (re-run install.sh)"; bad=1
+    fi
   done
   # 3. The launcher and the settings file match this package.
   tmp="$(mktemp -d)"; build "$tmp" "$HOOKS" "$LOGDIR" >/dev/null
@@ -327,7 +357,7 @@ verify() {
   rm -rf "$tmp"
   # 4. The interpreter the launcher pins, and the chain end to end.
   [ -x "$PYDIR/python3" ] || { say "  BAD: $PYDIR/python3 is missing (xcode-select --install)"; bad=1; }
-  smoke "$HOOKS" || bad=1
+  smoke "$HOOKS" "$FORM" || bad=1
   live "$settings" || bad=1
   [ "$bad" = 0 ] && say "OK: installed, root-owned, current with the plugin."
   return "$bad"
@@ -385,12 +415,13 @@ switch_to() {
   write_settings "$stage/$1.json" "$settings" || die "the settings file could not be written; the guards run as before ($was)."
   rm -rf "$stage"
   live "$settings" || die "the guards do not answer as they should; run this again, or ./install.sh"
-  say "Sessions that are open keep the runner they started with until you restart them. Both work, so no command is left"
-  say "unjudged. If commands are still refused in one, restart that session."
+  say "Open sessions: the installed copy answers both kinds of hook, so none is left unguarded. If commands are still refused in"
+  say "one, restart that session. If they are refused with either runner, the fault is in a rule or a setting that both share:"
+  say "install an older release from its own folder, then restart your open sessions."
 }
 
 install_real() {
-  local stage settings had="" before=""
+  local stage settings had="" before="" old
   no_session
   [ -x "$PYDIR/python3" ] || die "$PYDIR/python3 is missing; install the Command Line Tools first (xcode-select --install)"
   settings="$(place "$TARGET")" || die "$DROPIN exists and is not this package's. Nothing changed."
@@ -403,8 +434,11 @@ install_real() {
   fi
   had="$(installed_at "$TARGET")"
   [ -z "$had" ] || FORM="$(form_of "$had")"
-  # Before 0.7.0 there was one form, and it was not chosen: an update from there goes to judge.py.
-  [ -f "$HOOKS/guards/judge.py" ] || FORM=one-program
+  # Before 0.7.0 there was one form, and nobody chose it: an update from there goes to judge.py. So does one that was stopped
+  # half-way and is run again: then the older folder is still there, as $HOOKS.new.
+  for old in "$HOOKS" "$HOOKS.new"; do
+    [ ! -d "$old" ] || [ -f "$old/guards/judge.py" ] || FORM=one-program
+  done
   dry_run || die "the dry run failed; nothing changed"
   say ""; ask "Install the managed guards into $TARGET? (needs your password)" || die "stopped; nothing changed"
   stage="$(mktemp -d)"; build "$stage" "$HOOKS" "$LOGDIR" >/dev/null

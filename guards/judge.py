@@ -106,12 +106,12 @@ LAUNCH = re.compile(r"""^((?:[A-Z_]+="\$[A-Z_]+" )*)python3 -I -S ("\$JUDGE"|"\$
 # Python. The first 16 digits of their SHA-256, as in this release. A guard with any other start or ending is not one this program
 # knows how to run, so it is refused. tests/test_judge.py names the new number after a change; look at the change first.
 LAUNCHERS = {
-    "command-guard": "4b0f9e71bb613913",
+    "command-guard": "fc69504ba2ee4358",
     "config-guard": "408c32813651fc92",
     "credential-guard": "4531c92debf7536e",
     "egress-guard": "d58e98e77278677a",
-    "git-guard": "4aba625bc90fa762",
-    "icloud-walk-guard": "4c8e422dccf469a6",
+    "git-guard": "da2d31b11158572b",
+    "icloud-walk-guard": "60f0e3bb226e6960",
     "listen-bind-guard": "8f9fec166dcc4dc0",
 }
 # With one of these in the payload the launcher hands the guard's Python to lib/extras.py, which judges the command in pieces too.
@@ -124,6 +124,8 @@ BACK = (INSTEAD + "try the call once more. If plain commands are refused too, st
         "safety@swarm-protect` and then `claude plugin install safety@swarm-protect` puts the files back, `claude plugin disable "
         "safety@swarm-protect` works without them meanwhile, and for a managed copy managed/install.sh does both "
         "(--uninstall removes it).\n")
+CHANGED = (INSTEAD + "stop and tell the user: reinstalling the plugin puts the release's own file back. For a managed copy, "
+           "managed/install.sh does, and managed/install.sh --separate-guards runs the guards without this program.\n")
 SPLIT = (INSTEAD + "split it into smaller commands (put long data in a file first and refer to the file), or ask the "
          "person to run it themselves.\n")
 
@@ -280,7 +282,8 @@ def load(name):
 
 
 def source(name):
-    """The Python inside guards/<name>.sh, or None when the file is not whole or its shell part is not one this knows."""
+    """The Python inside guards/<name>.sh; None when the file is not there, not whole or of another shape; False when it is whole
+    but the lines that start its Python, or read its answer, are not this release's."""
     path = os.path.join(HERE, name + ".sh")
     try:
         with open(path, encoding="utf-8") as fh:
@@ -293,10 +296,10 @@ def source(name):
     begin = found[-1].end()
     end, start = text.find("\nPY\n", begin) + 1, text.find("\nJUDGE=-\n") + 1
     if not end or not start or hashlib.sha256((text[start:begin] + text[end:]).encode()).hexdigest()[:16] != LAUNCHERS[name]:
-        return None
+        return False if end and text.endswith('\nexit "$RC"\n') else None
     given = re.findall(r"([A-Z_]+)=", found[-1].group(1))
     if sorted(given) != sorted(list(SETTINGS[name]) + ([WORKED[name]] if name in WORKED else [])):
-        return None
+        return False
     return "\n" * text.count("\n", 0, begin) + text[begin:end]     # tracebacks keep the .sh file's line numbers
 
 
@@ -593,6 +596,13 @@ class Call:
         self.settings = self.settings_on_disk()
         for x in self.looks:
             text = source(x.name)
+            if text is False:
+                x.shared = "changed guard"
+                x.decide("absent", 2, b"", (
+                    "BLOCKED by judge [guard-changed]: the file of the guard '%s' is whole, but the lines around its rules were "
+                    "changed and are not this release's, so this program does not know how to run it and refuses the call.\n%s"
+                    % (x.name, CHANGED)).encode())
+                continue
             if text is None:
                 x.shared = "absent"
                 x.decide("absent", 2, b"", (

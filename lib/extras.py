@@ -713,7 +713,7 @@ def seconds(name, default, most):
 
 
 if __name__ == "__main__":
-    import fnmatch, glob, importlib.util, shlex, signal, time     # noqa: E401,F401  what the guards import, while compiled copies still count
+    import ast, fnmatch, glob, importlib.util, shlex, signal, tempfile, time     # noqa: E401,F401  what the guards import, while compiled copies still count
     # The guard's Python may import a file of ours. It must run that file's text: no compiled copy is read or written.
     sys.dont_write_bytecode, sys.pycache_prefix = True, os.devnull + "/none"
     with os.fdopen(3, "rb") as fh:

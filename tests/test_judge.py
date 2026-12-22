@@ -46,12 +46,12 @@ SHELL = ["command-guard", "config-guard", "egress-guard", "git-guard", "listen-b
 PARENT = "/var/tmp" if os.access("/var/tmp", os.W_OK) else None      # see run_cases.py
 # The shell part of each guard (its lines before the Python, comments and blank lines left out). judge.py does this work
 # itself (SETTINGS, source() and start_all() there). When one changes, change judge.py to match, then the hash here.
-SHELL_PARTS = {"command-guard": "94731c350ae0eb46",
+SHELL_PARTS = {"command-guard": "b458765a39191349",
                "config-guard": "de840916a43fc232",
                "egress-guard": "af0f691d8f577192",
-               "git-guard": "95f95d46e2d5f6b7",
+               "git-guard": "48f48213457d3ae1",
                "listen-bind-guard": "1e6085cc75bb565f",
-               "icloud-walk-guard": "23662d075475d39b",
+               "icloud-walk-guard": "bbeef025ef291f01",
                "credential-guard": "12c1ea556ca91c4a"}
 
 
@@ -376,14 +376,19 @@ class Broken(Bench):
             "something after the Python": lambda: self.edit(g, lambda t: t + "exit 0\nPY\n"),
             "a line after the Python changed": lambda: self.edit(g, lambda t: t.replace('exit "$RC"\n', 'exit 0\n')),
             "another shape": lambda: self.edit(g, lambda t: "#!/bin/bash\nexit 0\n"),
+            "a blank line in the start lines": lambda: self.edit(g, lambda t: t.replace("\nJUDGE=-\n", "\nJUDGE=-\n\n")),
         }
+        changed = ("a new variable from the shell part", "a start line changed", "a blank line in the start lines")
         for name, plant in faults.items():
             with self.subTest(fault=name):
                 self.copy()
                 self.allowed(self.judge(payload("ls")))
                 plant()
                 p = self.judge(payload("ls"))
-                self.refused(p, "BLOCKED by judge [guard-absent]", "'git-guard'", BACK)
+                if name in changed:
+                    self.refused(p, "BLOCKED by judge [guard-changed]", "'git-guard' is whole", "--separate-guards")
+                else:
+                    self.refused(p, "BLOCKED by judge [guard-absent]", "'git-guard'", BACK)
                 # another guard's block is still shown, and said to be its own
                 self.refused(self.judge(payload("rm -rf ~/Documents")), "BLOCKED by command-guard [PROTECTED]", "'git-guard'")
 

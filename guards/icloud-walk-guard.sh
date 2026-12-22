@@ -57,7 +57,7 @@ fi
 # This guard reads its settings through lib/safety-config.py. Python would run a compiled copy lying beside that file instead of its
 # text, so once Python's own modules are in, compiled copies are neither read nor written.
 if [ "$JUDGE" = - ]; then
-  set -- -c 'import fnmatch, importlib.util, os, re, shlex, signal, sys; sys.dont_write_bytecode, sys.pycache_prefix = True, "/dev/null/none"; exec(compile(sys.stdin.buffer.read(), "guard", "exec"), {"__name__": "__main__", "__builtins__": __builtins__})'
+  set -- -c 'import fnmatch, importlib.util, json, os, re, shlex, signal, sys; sys.dont_write_bytecode, sys.pycache_prefix = True, "/dev/null/none"; exec(compile(sys.stdin.buffer.read(), "guard", "exec"), {"__name__": "__main__", "__builtins__": __builtins__})'
 else
   set -- "$JUDGE"
 fi

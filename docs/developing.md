@@ -7,11 +7,11 @@ For people changing the guards or checking them. To report a way round one, see 
 ## Run the tests
 
 ```bash
-python3 tests/run_cases.py              # every guard against its test cases
 python3 tests/test_judge.py             # judge.py: every case, the same log rows as guard-run.sh, every way it can fail
-python3 tests/plant_breaks.py           # macOS: each planted break in judge.py is caught by its test
+python3 tests/plant_breaks.py           # each planted break in judge.py is caught by its test
 python3 tests/test_shadow.py            # test-kit/shadow.py reports a planted disagreement
 python3 tests/test_guard_run.py         # guard-run.sh, the wrapper for one guard
+python3 tests/run_cases.py              # every guard against its test cases (-j 8: eight at a time)
 python3 tests/test_guard_run_plain.py   # the wrapper's second look at the plain spelling
 python3 tests/test_precheck_sound.py    # its shortcut skips no tested command the library rewrites
 python3 -I -S tests/test_unmask.py      # the library that re-spells a command plainly

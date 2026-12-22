@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """run_cases.py: run every guard's test cases through the wrapper, as Claude Code would.
 
-  python3 tests/run_cases.py [guard-name | case-file-name ...] [-v]
+  python3 tests/run_cases.py [guard-name | case-file-name ...] [-v] [-j N]
 
 Each tests/<guard>.cases.json (or tests/<guard>.<topic>.cases.json, which judges <guard> too)
 holds [{"name", "payload", "expect": "allow"|"block", "why"}], with optional "env" (a $TESTS in
@@ -12,6 +12,9 @@ not hold). "says" is text the refusal a block prints must hold.
 $HOME and $CWD inside a payload are replaced by a throwaway home and working directory, and
 the guards run with HOME pointed there too, so no real file is ever read or touched. Guards
 judge commands; nothing in a payload is executed. Exit 0 when every case matches.
+
+-j N judges N cases at a time: every processor on a CI machine, 2 anywhere else. The answers are
+printed in the order of the files whatever N is.
 """
 import glob
 import json
@@ -20,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -36,8 +40,35 @@ def expand(obj, home, cwd):
     return obj
 
 
+def judge(c, script, env, home, cwd):
+    """Run one case. Returns (what it should be, what it was, the first line of what the guard said)."""
+    payload = expand(c["payload"], home, cwd)
+    payload.setdefault("cwd", cwd)
+    cenv = dict(env, **{k: v.replace("$TESTS", HERE) for k, v in c.get("env", {}).items()})
+    p = subprocess.run(["bash", WRAPPER, script], input=json.dumps(payload),
+                       capture_output=True, text=True, env=cenv, cwd=cwd, timeout=60)
+    got = {0: "allow", 2: "block"}.get(p.returncode, f"break(rc={p.returncode})")
+    want = c["expect"]
+    if "out" in c:
+        # PostToolUse guards: what they print matters, not only the exit code.
+        o = p.stdout.strip()
+        kind = "none" if not o else ("rewrite" if "updatedToolOutput" in o else "context")
+        missing = [x for x in c.get("contains", []) if x not in o]
+        present = [x for x in c.get("lacks", []) if x in o]
+        got += f"/{kind}" + "".join(f" missing:{x}" for x in missing) + "".join(f" has:{x}" for x in present)
+        want += f"/{c['out']}"
+    if "says" in c and c["says"] not in p.stderr:
+        got += f" without saying: {c['says']}"
+    return want, got, (p.stderr.strip().splitlines() or [""])[0][:200]
+
+
 def main(argv):
     verbose = "-v" in argv
+    workers = (os.cpu_count() or 2) if os.environ.get("CI") else 2
+    if "-j" in argv:
+        i = argv.index("-j")
+        workers = max(1, int(argv[i + 1]))
+        argv = argv[:i] + argv[i + 2:]
     names = [a for a in argv if not a.startswith("-")]
     files = sorted(glob.glob(os.path.join(HERE, "*.cases.json")))
     if names:
@@ -58,6 +89,7 @@ def main(argv):
            "CLAUDE_SAFETY_CONFIG": os.path.join(HERE, "config.test.json")}
     os.makedirs(env["TMPDIR"])
     total = fails = 0
+    pool = ThreadPoolExecutor(max_workers=workers)
     try:
         for f in files:
             stem = os.path.basename(f).split(".cases.json")[0]
@@ -66,39 +98,23 @@ def main(argv):
             if not os.path.exists(script):
                 script = os.path.join(ROOT, "guards", guard + ".py")
             cases = json.load(open(f, encoding="utf-8"))
-            gfail = grun = 0
-            for c in cases:
-                if "platforms" in c and sys.platform not in c["platforms"]:
-                    continue  # a case about one OS's paths, such as macOS's /private spelling
-                total += 1
-                grun += 1
-                payload = expand(c["payload"], home, cwd)
-                payload.setdefault("cwd", cwd)
-                cenv = dict(env, **{k: v.replace("$TESTS", HERE) for k, v in c.get("env", {}).items()})
-                p = subprocess.run(["bash", WRAPPER, script], input=json.dumps(payload),
-                                   capture_output=True, text=True, env=cenv, cwd=cwd, timeout=30)
-                got = {0: "allow", 2: "block"}.get(p.returncode, f"break(rc={p.returncode})")
-                want = c["expect"]
-                if "out" in c:
-                    # PostToolUse guards: what they print matters, not only the exit code.
-                    o = p.stdout.strip()
-                    kind = "none" if not o else ("rewrite" if "updatedToolOutput" in o else "context")
-                    missing = [x for x in c.get("contains", []) if x not in o]
-                    present = [x for x in c.get("lacks", []) if x in o]
-                    got += f"/{kind}" + "".join(f" missing:{x}" for x in missing) + "".join(f" has:{x}" for x in present)
-                    want += f"/{c['out']}"
-                if "says" in c and c["says"] not in p.stderr:
-                    got += f" without saying: {c['says']}"
+            # a case about one OS's paths, such as macOS's /private spelling, runs on that OS only
+            cases = [c for c in cases if "platforms" not in c or sys.platform in c["platforms"]]
+            grun = len(cases)
+            total += grun
+            gfail = 0
+            for c, (want, got, said) in zip(cases, pool.map(lambda c: judge(c, script, env, home, cwd), cases)):
                 if got != want:
                     fails += 1
                     gfail += 1
                     print(f"FAIL {stem} :: {c['name']}: expected {want}, got {got}")
-                    if p.stderr.strip():
-                        print("     " + p.stderr.strip().splitlines()[0][:200])
+                    if said:
+                        print("     " + said)
                 elif verbose:
                     print(f"ok   {stem} :: {c['name']}")
             print(f"{stem}: {grun - gfail}/{grun} passed")
     finally:
+        pool.shutdown(cancel_futures=True)
         shutil.rmtree(base, ignore_errors=True)
     print(f"TOTAL {total - fails}/{total} passed")
     return 0 if fails == 0 else 1

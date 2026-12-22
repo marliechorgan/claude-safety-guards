@@ -9,11 +9,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workers: [2, 8, 24]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+        os: [ubuntu-latest]
+        ref: [v0.6.0, v0.6.1, v0.6.2, fixed]
+        shard: [1, 2, 3, 4]
+        include:
+          - {os: macos-latest, ref: v0.6.2, shard: 1}
+    name: ${{ matrix.ref }} ${{ matrix.os }} ${{ matrix.shard }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - run: bash ci/trapwindow.sh 3000
-        continue-on-error: true
-      - run: python3 ci/repeat.py 3000 ${{ matrix.workers }}
+        with: {fetch-depth: 0}
+      - run: git fetch -q --tags && git worktree add -q ../t ${{ matrix.ref == 'fixed' && '325d12af1a16f7dd91cfcaa52999ab33ec97d506' || matrix.ref }}
+      - run: python3 ci/repeat.py 4000 8 ../t

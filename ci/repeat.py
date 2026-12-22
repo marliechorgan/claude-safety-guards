@@ -1,6 +1,6 @@
 """repeat.py N WORKERS: how often does guard-run.sh let a disguised delete through? Text only; nothing is executed."""
 import collections, concurrent.futures, glob, json, os, subprocess, sys, tempfile
-R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); n, w = int(sys.argv[1]), int(sys.argv[2])
+R = os.path.abspath(sys.argv[3]); n, w = int(sys.argv[1]), int(sys.argv[2])
 b = tempfile.mkdtemp(prefix="rep-", dir="/var/tmp"); h = b + "/home"
 for d in ("/home/Documents", "/tmp"): os.makedirs(b + d)
 def one(i):

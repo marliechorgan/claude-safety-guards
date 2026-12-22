@@ -1,5 +1,5 @@
 name: closed-input
-# Why judge.py once ended with 137 on macOS with its input closed. Runs on this branch only, which carries no other workflow.
+# judge.py with its input closed, a device or without end, on macOS: before the fix and after. Runs on this branch only, which carries no other workflow.
 on:
   push:
     branches: [ci/closed-input]
@@ -8,8 +8,10 @@ permissions:
 jobs:
   macos:
     runs-on: macos-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Exit codes with the input closed
+        with:
+          fetch-depth: 0
+      - name: The input tests, on judge.py before the fix and now
         run: python3 ci/closed-input.py

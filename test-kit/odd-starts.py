@@ -8,9 +8,11 @@ guard-run.sh is asked the same, and one that does refuse makes this exit 1. Payl
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests"))
+import bounded  # noqa: E402
+
 OLD, NEW = map(os.path.abspath, sys.argv[1:3])
 S = os.path.realpath(tempfile.mkdtemp(prefix="odd-starts-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None))
 PY = sys.executable
@@ -26,7 +28,7 @@ def payload(cmd):
 
 
 def sh(pre, redir, argv, raw, env, cwd=S):
-    p = subprocess.run(["/bin/bash", "-c", pre + '\nexec "$@" ' + redir, "x"] + argv, input=raw, capture_output=True, env=env, cwd=cwd, timeout=300)
+    p = bounded.run(["/bin/bash", "-c", pre + '\nexec "$@" ' + redir, "x"] + argv, input=raw, env=env, cwd=cwd, timeout=300)
     return p.returncode, p.stderr.decode("utf-8", "replace")
 
 
@@ -104,8 +106,8 @@ os.makedirs(gone, exist_ok=True)
 for name, cmd in (("plain", PLAIN), ("brace", BRACE)):
     os.makedirs(gone, exist_ok=True)
     e = dict(BASE)
-    p = subprocess.run(["/bin/bash", "-c", 'cd "$0" && rmdir "$0" && exec "$@"', gone, PY, "-I", "-S", os.path.join(NEW, "guards", "judge.py")]
-                       + [g + "-guard.sh" for g in G], input=payload(cmd), capture_output=True, env=e)
+    p = bounded.run(["/bin/bash", "-c", 'cd "$0" && rmdir "$0" && exec "$@"', gone, PY, "-I", "-S", os.path.join(NEW, "guards", "judge.py")]
+                    + [g + "-guard.sh" for g in G], input=payload(cmd), env=e)
     print("gone folder", name, p.returncode, flush=True)
     if p.returncode == 0:
         WEAK.append("gone folder " + name)

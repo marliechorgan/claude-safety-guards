@@ -92,7 +92,7 @@ class PlainPassTest(unittest.TestCase):
         shutil.copy(WRAPPER_SRC, self.wrapper)
         for name in ("command-guard.sh",):
             shutil.copy(os.path.join(ROOT, "guards", name), os.path.join(self.root, "guards", name))
-        for name in ("safety-config.py", "record.py", "onecopy.py"):
+        for name in ("safety-config.py", "record.py"):
             shutil.copy(os.path.join(ROOT, "lib", name), os.path.join(self.root, "lib", name))
         with open(os.path.join(ROOT, "lib", "unmask.py"), encoding="utf-8") as fh:
             self.set_library(fh.read())

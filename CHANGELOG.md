@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+
+DRAFT
+
 ## 0.6.2
 
 In short:

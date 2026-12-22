@@ -2,6 +2,10 @@
 
 [Back to the README](../README.md)
 
+<img src="img/swarm.svg" width="100%" alt="You give a job to a lead agent, which briefs three workers. A fresh checker that did not do the work passes it to you or sends it back. Swarm Protect stands around all of them, between the agents and your files, git history, keys and network.">
+
+Swarm Protect is the part that stops an agent. A written way of working, and checks by something that didn't do the work, are yours to bring; [claude-setup](https://github.com/marliechorgan/claude-setup) has skills for both.
+
 No single control is enough. These are the layers, weakest first, and what each one is actually good for.
 
 **1. Permission allow and deny lists match text, so they are easy to get round.** `Bash(rm -rf /)` in a deny list does nothing about `rm -fr ~`, `rm -rf $HOME` or `bash -c "rm -rf ~"`. Use them for convenience (fewer prompts), not as the safety boundary.

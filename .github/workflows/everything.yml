@@ -57,7 +57,7 @@ jobs:
           - {os: ubuntu-latest, disguised: 3000}
           - {os: macos-latest, disguised: 400}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -66,7 +66,7 @@ jobs:
         run: |
           for pair in "base old" ". new"; do
             set -- $pair
-            python3 test-kit/compare-runners.py run $1 --runner guard-run --out $2.jsonl --part "${{ matrix.part }}" --disguised ${{ matrix.disguised }} --workers 4 --seconds 3000 | tee $2.txt
+            python3 test-kit/compare-runners.py run $1 --runner guard-run --out $2.jsonl --part "${{ matrix.part }}" --disguised ${{ matrix.disguised }} --workers ${{ matrix.os == 'macos-latest' && 2 || 4 }} --seconds 6000 | tee $2.txt
             grep -q " 0 left in this part" $2.txt
           done
       - name: Every difference

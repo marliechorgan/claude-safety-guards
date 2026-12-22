@@ -21,6 +21,7 @@ import importlib.util
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -35,6 +36,8 @@ from run_cases import expand  # noqa: E402
 SHELL = ["command-guard", "config-guard", "egress-guard", "git-guard", "listen-bind-guard", "icloud-walk-guard",
          "credential-guard"]
 FIELDS = ("outcome", "rc", "class", "via", "second_look", "override", "event", "tool", "unattended", "reason", "subject")
+# A guard that ran out of time has not answered. "Could not be judged in pieces (... could not be read)" is an answer.
+TIME = re.compile(r"judging it took longer than|more time than is left|takes too long|too busy to finish|was stopped before it finished|did not finish in the time")
 STOPS = ("block", "refuse-time", "refuse-integrity", "break")
 
 
@@ -66,6 +69,10 @@ def jobs(disguised):
     return out
 
 
+def no_answer(g):
+    return g.get("outcome") == "no row" or not g.get("meant") and g.get("code") == 2 and bool(TIME.search(g.get("reason", "")))
+
+
 def rows(folder, want, wait=60):
     end = time.monotonic() + wait
     while True:
@@ -89,8 +96,7 @@ def run(a):
     if os.path.exists(a.out):
         with open(a.out, encoding="utf-8") as fh:
             done = {d["id"]: d for d in map(json.loads, fh)}
-    late = {i for i, d in done.items() if any(g.get("outcome") in ("refuse-time", "no row") for g in d["guards"].values())
-            and d.get("tries", 1) < a.tries}
+    late = {i for i, d in done.items() if any(map(no_answer, d["guards"].values())) and d.get("tries", 1) < a.tries}
     k, n = map(int, a.part.split("/"))
     todo = [j for j in jobs(a.disguised)[k - 1::n] if j[0] not in done or j[0] in late]
     base = tempfile.mkdtemp(prefix="compare-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None)
@@ -116,7 +122,7 @@ def run(a):
         if a.runner == "judge":
             cmds = [["python3", "-I", "-S", g + "/judge.py"] + [x + ".sh" for x in guards]]
         else:
-            cmds = [["bash", g + "/guard-run.sh", g + "/%s.sh" % x, "--hook-timeout", "30"] for x in guards]
+            cmds = [["bash", g + "/guard-run.sh", g + "/%s.sh" % x, "--hook-timeout", str(a.hook_timeout)] for x in guards]
         ps = [subprocess.Popen(c, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, cwd=cwd)
               for c in cmds]
         for p in ps:
@@ -134,29 +140,35 @@ def run(a):
             if x in got and ("outcome" in r or r.get("verdict") == "override" or r.get("action") == "override"):
                 got[x].update({f: str(r[f]).replace(spot, "$BASE") for f in FIELDS if f in r and ("outcome" in r or f == "reason")})
         for x, code in zip(guards, codes if len(codes) == len(guards) else codes * len(guards)):
+            if "CLAUDE_SAFETY_BUDGET_SECONDS" in extra:
+                got[x]["meant"] = True              # the case lowers the limit itself: running out of time is its answer
             got[x]["code"] = code                   # what Claude Code sees: 2 refuses, 0 allows, anything else lets the call run
             if count[x + ".sh"] != 1:
                 got[x]["rows"] = count[x + ".sh"]
         shutil.rmtree(spot, ignore_errors=True)
         cmd = (data.get("tool_input") or {}).get("command")
         return {"id": name, "exit": 2 if 2 in codes else 0, "guards": got, "tries": done.get(name, {}).get("tries", 0) + 1,
+                "first_late": done.get(name, {}).get("first_late", sum(map(no_answer, got.values()))),
                 "command": str(cmd)[:160].replace(spot, "$BASE")}
 
     fresh = 0
     try:
-        with concurrent.futures.ThreadPoolExecutor(a.workers) as pool:
-            for r in pool.map(one, todo):
-                if r:
-                    done[r["id"]] = r
-                    fresh += 1
+        for turn in range(a.tries):                 # what got no answer is asked again, one at a time
+            again = todo if not turn else [j for j in todo if j[0] in done and any(map(no_answer, done[j[0]]["guards"].values()))]
+            with concurrent.futures.ThreadPoolExecutor(a.workers if not turn else 1) as pool:
+                for r in pool.map(one, again):
+                    if r:
+                        done[r["id"]] = r
+                        fresh += not turn
     finally:
         shutil.rmtree(base, ignore_errors=True)
         with open(a.out + ".new", "w", encoding="utf-8") as fh:
             fh.writelines(json.dumps(d) + "\n" for d in done.values())
         os.replace(a.out + ".new", a.out)
-    slow = sum(any(g.get("outcome") == "refuse-time" for g in d["guards"].values()) for d in done.values())
-    print("%d cases judged now, %d left in this part, %d in the file, %d of them with a refusal for time"
+    slow = sum(any(map(no_answer, d["guards"].values())) for d in done.values())
+    print("%d cases judged now, %d left in this part, %d in the file, %d of them still without an answer in time"
           % (fresh, len(todo) - fresh, len(done), slow))
+    print("out of time when first asked: %d of %d guard answers" % (sum(d["first_late"] for d in done.values()), sum(len(d["guards"]) for d in done.values())))
     return 0
 
 
@@ -170,8 +182,9 @@ def diff(a):
                for side, data in (("before", old), ("now", new))}
     silent = {side: [(i, g) for i, d in data.items() for g, r in d["guards"].items() if r.get("outcome") == "no row"]
               for side, data in (("before", old), ("now", new))}
+    unanswered = {side: [(i, g) for i, d in data.items() for g, r in d["guards"].items() if no_answer(r)] for side, data in (("before", old), ("now", new))}
     kinds = collections.OrderedDict((k, []) for k in ("BLOCKED BEFORE, ALLOWED NOW", "ALLOWED BEFORE, BLOCKED NOW",
-                                                      "A REFUSAL FOR TIME ON ONE SIDE", "SAME ANSWER, ANOTHER ROW"))
+                                                      "NO ANSWER IN TIME ON ONE SIDE", "SAME ANSWER, ANOTHER ROW"))
     verdicts = stops = 0
     for i in sorted(set(old) & set(new)):
         for g in sorted(set(old[i]["guards"]) | set(new[i]["guards"])):
@@ -182,8 +195,8 @@ def diff(a):
                 continue
             was, now = x.get("code") == 2, y.get("code") == 2       # only exit 2 is a refusal: a crash lets the call run
             fields = {f: (x.get(f), y.get(f)) for f in sorted(set(x) | set(y)) if x.get(f) != y.get(f)}
-            if "refuse-time" in (x["outcome"], y["outcome"]) and x["outcome"] != y["outcome"] and not (was and not now):
-                kind = "A REFUSAL FOR TIME ON ONE SIDE"
+            if no_answer(x) != no_answer(y):
+                kind = "NO ANSWER IN TIME ON ONE SIDE"
             elif was and not now:
                 kind = "BLOCKED BEFORE, ALLOWED NOW"
             elif now and not was:
@@ -191,7 +204,7 @@ def diff(a):
             else:
                 kind = "SAME ANSWER, ANOTHER ROW"
             kinds[kind].append((i, g, fields, old[i]["command"]))
-        if (old[i]["exit"] == 2) and new[i]["exit"] == 0:
+        if old[i]["exit"] == 2 and new[i]["exit"] != 2 and not any(map(no_answer, old[i]["guards"].values())):
             kinds["BLOCKED BEFORE, ALLOWED NOW"].append((i, "the whole call", {}, old[i]["command"]))
     only = [len(set(old) - set(new)), len(set(new) - set(old))]
     print("%d cases in both files, %d guard answers compared, %d of them blocks before" % (
@@ -203,9 +216,11 @@ def diff(a):
             print("  %s %s %s | %s" % (i, g, json.dumps(fields)[:400], cmd))
     for side in ("before", "now"):
         print("ended in neither 0 nor 2, %s: %d %s" % (side, len(crashes[side]), crashes[side][:10]))
+        print("never answered in time, %s: %d %s" % (side, len(unanswered[side]), unanswered[side][:10]))
         print("no row in the log, %s: %d %s" % (side, len(silent[side]), silent[side][:10]))
     red = [why for why, bad in (("a refusal was lost", kinds["BLOCKED BEFORE, ALLOWED NOW"]), ("a case is in one file only", any(only)),
-                                ("fewer than %d refusals before" % a.least, stops < a.least), ("a row is missing", silent["before"] or silent["now"])) if bad]
+                                ("fewer than %d refusals before" % a.least, stops < a.least), ("a row is missing", silent["before"] or silent["now"]),
+                                ("a case never got an answer in time", unanswered["before"] or unanswered["now"])) if bad]
     print("RED: " + "; ".join(red) if red else "green")
     return 1 if red else 0
 
@@ -219,7 +234,8 @@ def main(argv):
     r.add_argument("--out", required=True)
     r.add_argument("--part", default="1/1")
     r.add_argument("--workers", type=int, default=4)
-    r.add_argument("--tries", type=int, default=3, help="how often a case refused for time is judged at most, over all runs")
+    r.add_argument("--tries", type=int, default=6, help="how often a case without an answer in time is judged at most, over all runs")
+    r.add_argument("--hook-timeout", type=int, default=600, help="seconds, as in hooks/hooks.json")
     r.add_argument("--seconds", type=float, default=520, help="start no new case after this long")
     r.add_argument("--unattended", action="store_true")
     r.add_argument("--disguised", type=int, default=0)

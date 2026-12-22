@@ -8,7 +8,16 @@ import sys
 import tempfile
 
 
+def seen(code, text):
+    """The comparison is red, and among ALL it lists as lost there is a rule of git-guard's own, whatever else stands before it."""
+    part = text.partition("BLOCKED BEFORE, ALLOWED NOW: ")[2].partition("\nALLOWED BEFORE, BLOCKED NOW: ")[0]
+    lost = re.findall(r'^  \S+ git-guard \{.*"outcome": \["block", "allow"\]', part, re.M)
+    print("refusals by git-guard's own rules that are listed as lost: %d" % len(lost))
+    return code == 1 and len(lost) > 0
+
+
 def main(root, old):
+    workers = "2" if sys.platform == "darwin" else "4"
     tool = [sys.executable, root + "/test-kit/compare-runners.py"]
     with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
         for part in ("guards", "lib"):
@@ -21,11 +30,10 @@ def main(root, old):
         with open(guard, "w", encoding="utf-8") as fh:
             fh.write(text.replace(line, line + "exit 0\n"))
         for where, out in ((old, "old"), (d + "/planted", "new")):
-            subprocess.run(tool + ["run", where, "--runner", "guard-run", "--out", "%s/%s.jsonl" % (d, out), "--part", "1/60", "--workers", "4"], check=True)
-        p = subprocess.run(tool + ["diff", d + "/old.jsonl", d + "/new.jsonl", "--show", "3"], capture_output=True, text=True)
-    lost = re.search(r"^BLOCKED BEFORE, ALLOWED NOW: (\d+)\n(.*)", p.stdout, re.M)
-    print(p.stdout[:2500])
-    ok = p.returncode == 1 and lost and int(lost.group(1)) > 0 and "git-guard" in lost.group(2)
+            subprocess.run(tool + ["run", where, "--runner", "guard-run", "--out", "%s/%s.jsonl" % (d, out), "--part", "1/60", "--workers", workers], check=True)
+        p = subprocess.run(tool + ["diff", d + "/old.jsonl", d + "/new.jsonl", "--show", "100000"], capture_output=True, text=True)
+    print("\n".join(x[:300] for x in p.stdout.split("\n")[:40]))
+    ok = seen(p.returncode, p.stdout)
     print("the planted loss is %s" % ("seen" if ok else "NOT SEEN"))
     return 0 if ok else 1
 

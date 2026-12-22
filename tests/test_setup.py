@@ -13,9 +13,10 @@ import json
 import os
 import shlex
 import shutil
-import subprocess
 import sys
 import tempfile
+
+import bounded
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -32,7 +33,7 @@ def check(name, ok, detail=""):
 
 
 def run(cmd, env=None, cwd=None):
-    p = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=cwd, timeout=600)
+    p = bounded.run(cmd, text=True, env=env, cwd=cwd, timeout=600)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -362,8 +363,7 @@ def placement(target, fn="place"):
     """Run one function from managed/install.sh's placement block against a made-up target folder."""
     script = ('eval "$(sed -n \'/^# BEGIN placement/,/^# END placement/p\' "$1")"; '
               'declare -F place >/dev/null || { echo "no placement block" >&2; exit 9; }; "$2" "$3"')
-    p = subprocess.run(["bash", "-c", script, "_", os.path.join(ROOT, "managed", "install.sh"), fn, target],
-                       capture_output=True, text=True, timeout=60)
+    p = bounded.run(["bash", "-c", script, "_", os.path.join(ROOT, "managed", "install.sh"), fn, target], text=True, timeout=60)
     return p.returncode, p.stdout.strip()
 
 
@@ -507,8 +507,7 @@ def build_managed(base, claude_version):
               'say() { echo "$*"; }; die() { echo "$*" >&2; exit 1; }; HERE="$2/managed"; PLUGIN="$2"; MARKER=.m; '
               'RUNNERS="judge.py guard-run.sh"; PYDIR="$(dirname "$4")"; CFG_SRC="$2/config.example.json"; '
               'build "$3" "$3/hooks" "$3/logs"')
-    p = subprocess.run(["bash", "-c", script, "_", os.path.join(ROOT, "managed", "install.sh"), ROOT, out, shutil.which("python3")],
-                       capture_output=True, text=True, timeout=60, env=dict(os.environ, HOME=home, CLAUDE_BIN=claude))
+    p = bounded.run(["bash", "-c", script, "_", os.path.join(ROOT, "managed", "install.sh"), ROOT, out, shutil.which("python3")], text=True, timeout=60, env=dict(os.environ, HOME=home, CLAUDE_BIN=claude))
     return p.returncode, p.stdout + p.stderr, out
 
 
@@ -543,8 +542,8 @@ def test_managed_build(base):
     args = full["hooks"]["PreToolUse"][0]["hooks"][0]["args"]
     for argv, cmd, want in ((args, "ls", 0), (args, "git reset --hard", 2), (args, "{git,reset,--hard}", 2),
                             (["git-guard.sh"], "git reset --hard", 2), (["judge.py", "gone-guard.sh"], "ls", 2)):
-        p = subprocess.run([launcher] + argv, input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
-                           "tool_input": {"command": cmd}, "cwd": "/"}), capture_output=True, text=True, env=env, cwd=fake, timeout=90)
+        p = bounded.run([launcher] + argv, input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                           "tool_input": {"command": cmd}, "cwd": "/"}), text=True, env=env, cwd=fake, timeout=90)
         check("managed launcher: %s on %s exits %d" % (argv[0], cmd, want), p.returncode == want, "%s %s" % (p.returncode, p.stderr))
     check("managed launcher: the rows name the managed copy", os.path.isfile(os.path.join(d, "logs", "ledger.jsonl"))
           and '"copy": "managed"' in open(os.path.join(d, "logs", "ledger.jsonl")).read())

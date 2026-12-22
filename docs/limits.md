@@ -22,6 +22,7 @@ An agent that can write and run code can in principle do anything your user acco
 - On a busy machine the wait is longer, and that is all: a guard that waits for its turn is not a reason to refuse. A shell command, edit or fetch before it runs is judged for as long as the machine needs.
 - What is limited is work. A command that takes a guard, or the second look, more than 20 seconds of processor time is refused as `[TOO_COMPLEX]`, harmful or not. The slowest honest command measured, about 230 KB of quoted code, took under 2.
 - So a command built to be slow can hold its own call for minutes on a busy machine before it is refused.
+- A tool call over 10 MB is refused, a file being written included. Write it in parts.
 - A guard that hangs without working is refused after 570 seconds, just before Claude Code's own limit of 600. Nothing shorter exists.
 - `guard-run.sh`, which runs `ingress-guard` and hooks you wire by hand, keeps its limits: 5 seconds on the clock for a guard, and for the whole call the hook's timeout less 5 seconds.
 - Remove a guard's name from the commands in `hooks/hooks.json` if you don't need it.

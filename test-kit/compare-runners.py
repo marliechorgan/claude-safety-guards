@@ -16,6 +16,7 @@ NEW, or a case is in one file only. Nothing in a case is executed. Standard libr
 import argparse
 import collections
 import concurrent.futures
+import contextlib
 import glob
 import importlib.util
 import json
@@ -30,6 +31,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 TESTS = os.path.join(os.path.dirname(HERE), "tests")
 sys.path.insert(0, TESTS)
+import bounded  # noqa: E402
 from run_cases import expand  # noqa: E402
 
 SHELL = ["command-guard", "config-guard", "egress-guard", "git-guard", "listen-bind-guard", "icloud-walk-guard",
@@ -117,17 +119,17 @@ def run(a):
             cmds = [["python3", "-I", "-S", g + "/judge.py"] + [x + ".sh" for x in guards]]
         else:
             cmds = [["bash", g + "/guard-run.sh", g + "/%s.sh" % x, "--hook-timeout", "30"] for x in guards]
-        ps = [subprocess.Popen(c, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, cwd=cwd)
-              for c in cmds]
-        for p in ps:
-            try:
-                p.stdin.write(text)
-                p.stdin.close()
-            except BrokenPipeError:
-                pass
-        codes = [p.wait() for p in ps]
+        with contextlib.ExitStack() as stack:
+            ps = [stack.enter_context(bounded.started(c, out=subprocess.DEVNULL, env=env, cwd=cwd)) for c in cmds]
+            for p in ps:
+                try:
+                    p.stdin.write(text)
+                    p.stdin.close()
+                except BrokenPipeError:
+                    pass
+            codes = [p.wait() for p in ps]
+            found = rows(logs, len(guards), 60)
         got = {x: {"outcome": "no row"} for x in guards}
-        found = rows(logs, len(guards), 60)
         count = collections.Counter(r["guard"] for r in found if "second_look" in r)
         for r in found:                             # the call row, then what the ledger adds; an override row has neither
             x = r["guard"][:-3] if r["guard"].endswith(".sh") else r["guard"]

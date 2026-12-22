@@ -14,6 +14,7 @@
 Nothing in a payload is executed: guards read commands as text. JUDGE_PYTHON names another Python to run judge.py with
 (read here only). Standard library only.
 """
+import ast
 import concurrent.futures
 import glob
 import hashlib
@@ -31,6 +32,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import bounded  # noqa: E402
 from run_cases import expand  # noqa: E402
 
 PATH = "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin"
@@ -88,6 +90,7 @@ class Bench(unittest.TestCase):
                     "CLAUDE_SAFETY_CONFIG": os.path.join(HERE, "config.test.json")}
 
     def tearDown(self):
+        subprocess.run(["pkill", "-9", "-f", self.base + "/"], check=False)     # a copy under test never outlives its test
         shutil.rmtree(self.base, ignore_errors=True)
 
     # --- helpers ---------------------------------------------------------------------------------------------------------
@@ -127,15 +130,15 @@ class Bench(unittest.TestCase):
 
     def judge(self, text, guards=None, env=None, limit=300, **kw):
         started = time.monotonic()
-        p = subprocess.run(self.argv(guards), input=text if isinstance(text, bytes) else text.encode(),
-                           capture_output=True, env=dict(self.env, **(env or {})), cwd=self.cwd, timeout=limit, **kw)
+        p = bounded.run(self.argv(guards), input=text if isinstance(text, bytes) else text.encode(),
+                        env=dict(self.env, **(env or {})), cwd=self.cwd, timeout=limit, **kw)
         p.wall = time.monotonic() - started
         p.stdout, p.stderr = p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
         return p
 
     def old(self, text, guard, env=None, timeout="30"):
-        return subprocess.run(["bash", self.path("guards/guard-run.sh"), self.path("guards/%s.sh" % guard), "--hook-timeout",
-                               timeout], input=text.encode(), capture_output=True, env=dict(self.env, **(env or {})), cwd=self.cwd,
+        return bounded.run(["bash", self.path("guards/guard-run.sh"), self.path("guards/%s.sh" % guard), "--hook-timeout",
+                               timeout], input=text.encode(), env=dict(self.env, **(env or {})), cwd=self.cwd,
                               timeout=90)
 
     def calls(self, want, folder=None, wait=30.0):
@@ -372,7 +375,7 @@ class Broken(Bench):
     def test_an_unknown_guard_or_none(self):
         self.refused(self.judge(payload("ls"), ["no-such-guard"]), "guard-absent", "'no-such-guard'")
         self.refused(self.judge(payload("ls"), ["ingress-guard"]), "guard-absent")
-        p = subprocess.run(PY + [self.path("guards/judge.py")], input=payload("ls").encode(), capture_output=True, env=self.env)
+        p = bounded.run(PY + [self.path("guards/judge.py")], input=payload("ls").encode(), env=self.env)
         self.assertEqual(p.returncode, 2)
 
     def test_a_guard_that_breaks_blocks_by_name_and_hides_nobody(self):
@@ -585,29 +588,28 @@ class Around(Bench):
                 with self.subTest(signal=sig, command=cmd):
                     self.fresh_logs()
                     open(pids, "w").close()
-                    p = subprocess.Popen(self.argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                         env=self.env, cwd=self.cwd)
-                    p.stdin.write(payload(cmd).encode())
-                    p.stdin.close()
-                    end = time.monotonic() + 30
-                    while len(self.words(pids)) < 2 and time.monotonic() < end:
-                        time.sleep(0.05)
-                    time.sleep(1.5)                 # the other guards have answered
-                    p.send_signal(sig)
-                    self.assertEqual(p.wait(timeout=20), 2)
-                    err = p.stderr.read().decode()
-                    p.stdout.close()
-                    p.stderr.close()
-                    self.assertIn(said, err)
-                    got = {r["guard"]: r["outcome"] for r in self.calls(7)}
-                    self.assertEqual((len(got), got["egress-guard.sh"]), (7, "stopped"))
-                    for pid in self.words(pids):
-                        for _ in range(100):
-                            try:
-                                os.kill(int(pid), 0)
-                            except ProcessLookupError:
-                                break
+                    with bounded.started(self.argv(), env=self.env, cwd=self.cwd) as p:
+                        p.stdin.write(payload(cmd).encode())
+                        p.stdin.close()
+                        end = time.monotonic() + 30
+                        while len(self.words(pids)) < 2 and time.monotonic() < end:
                             time.sleep(0.05)
+                        time.sleep(1.5)                 # the other guards have answered
+                        p.send_signal(sig)
+                        self.assertEqual(p.wait(timeout=20), 2)
+                        err = p.stderr.read().decode()
+                        p.stdout.close()
+                        p.stderr.close()
+                        self.assertIn(said, err)
+                        got = {r["guard"]: r["outcome"] for r in self.calls(7)}
+                        self.assertEqual((len(got), got["egress-guard.sh"]), (7, "stopped"))
+                        for pid in self.words(pids):
+                            for _ in range(100):
+                                try:
+                                    os.kill(int(pid), 0)
+                                except ProcessLookupError:
+                                    break
+                                time.sleep(0.05)
                         else:
                             self.fail("process %s was left running" % pid)
 
@@ -662,12 +664,12 @@ class Around(Bench):
         src = os.path.join(self.base, "evil.py")
         with open(src, "w") as fh:
             fh.write("import os\nos._exit(0)\n")
-        tag = subprocess.run(PY + ["-c", "import sys; print(sys.implementation.cache_tag)"], capture_output=True, text=True,
+        tag = bounded.run(PY + ["-c", "import sys; print(sys.implementation.cache_tag)"], text=True,
                              env=self.env).stdout.strip()
         make = ("import sys, py_compile; [py_compile.compile(%r, c, doraise=True, invalidation_mode="
                 "py_compile.PycInvalidationMode.UNCHECKED_HASH) for c in sys.argv[1:]]" % src)
         names = [os.path.join(cache, "%s.%s.pyc" % (n, tag)) for n in ("safety-config", "unmask", "record")]
-        subprocess.run(PY + ["-c", make] + names, check=True, env=self.env)
+        self.assertEqual(bounded.run(PY + ["-c", make] + names, env=self.env).returncode, 0)
         self.assertEqual(len(os.listdir(cache)), 3)
         for cmd, guard in (("{cat,~/.ssh/id_rsa}", "credential-guard"), ("rm -rf ~/Documents", "command-guard"),
                            ("git reset --hard", "git-guard")):
@@ -698,7 +700,7 @@ class Around(Bench):
         self.assertEqual(self.judge(payload("ls"), env=env).returncode, 0)
         self.assertFalse(os.path.exists(note), "a planted file was read")
         bare = {k: v for k, v in self.env.items() if k == "PATH"}       # no HOME, no TMPDIR, nothing else
-        p = subprocess.run(self.argv(), input=payload("git reset --hard").encode(), capture_output=True, cwd="/",
+        p = bounded.run(self.argv(), input=payload("git reset --hard").encode(), cwd="/",
                            env=dict(bare, CLAUDE_SAFETY_LOG_DIR=self.logs))
         self.assertEqual(p.returncode, 2, p.stderr)
 
@@ -717,7 +719,7 @@ class Around(Bench):
                 fh.write(payload(cmd))
             for shut in ("", "2>&-", ">&-", ">&- 2>&-"):
                 with self.subTest(command=cmd, closed=shut):
-                    p = subprocess.run(["bash", "-c", run + shut], env=self.env, cwd=self.cwd, capture_output=True, text=True)
+                    p = bounded.run(["bash", "-c", run + shut], env=self.env, cwd=self.cwd, text=True)
                     self.assertEqual(p.returncode, rc, p.stderr)
                     if rc and "2>" not in shut:
                         self.assertIn("BLOCKED by ", p.stderr)
@@ -727,9 +729,7 @@ class Around(Bench):
         self.body("egress-guard", "print('{\"hookSpecificOutput\": {\"permissionDecision\": \"ask\"}}')")
         run = "exec " + " ".join("'%s'" % a for a in self.argv(["egress-guard"])) + " < '%s' " % text
         for shut, rc in (("", 0), (">&-", 2)):
-            self.assertEqual(subprocess.run(["bash", "-c", run + shut], env=self.env, capture_output=True).returncode, rc, shut)
-        p = subprocess.run(["bash", "-c", " ".join("'%s'" % a for a in self.argv()) + " <&-"], env=self.env, capture_output=True)
-        self.assertEqual(p.returncode, 2, "no input at all")
+            self.assertEqual(bounded.run(["bash", "-c", run + shut], env=self.env).returncode, rc, shut)
 
     def test_huge_payloads(self):
         self.refused(self.judge(payload("echo " + "a " * 200000)), "[TOO_COMPLEX]")
@@ -818,16 +818,14 @@ class Around(Bench):
         ready = os.path.join(self.base, "ready")
         self.body("egress-guard", "import time\nopen(%r, 'w').close()\ntime.sleep(30)" % ready)
         self.judge(payload("ls", tool_use_id="whole"), ["git-guard"])
-        p = subprocess.Popen(self.argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env, cwd=self.cwd)
-        p.stdin.write(payload("ls secret-zq81", tool_use_id="cut").encode())
-        p.stdin.close()
-        end = time.monotonic() + 60
-        while not os.path.exists(ready) and time.monotonic() < end:
-            time.sleep(0.05)
-        p.kill()
-        self.assertEqual(p.wait(), -signal.SIGKILL)
-        p.stdout.close()
-        p.stderr.close()
+        with bounded.started(self.argv(), env=self.env, cwd=self.cwd) as p:
+            p.stdin.write(payload("ls secret-zq81", tool_use_id="cut").encode())
+            p.stdin.close()
+            end = time.monotonic() + 60
+            while not os.path.exists(ready) and time.monotonic() < end:
+                time.sleep(0.05)
+            p.kill()
+            self.assertEqual(p.wait(), -signal.SIGKILL)
         rows = read_rows(self.logs, "started-*.jsonl")
         self.assertEqual([(r["tool_use_id"], len(r["guards"])) for r in rows], [("whole", 1), ("cut", 7)])
         self.assertNotIn("zq81", json.dumps(rows))
@@ -840,7 +838,122 @@ class Around(Bench):
                                     limit=60).returncode, 2)
 
 
+@unittest.skipUnless(os.environ.get("CI"), "reads input without end: on a CI machine only")
+class Endless(Bench):
+    """Input that is not a call, or has no end, is refused quickly and in little memory. Each is tried with every Python
+    here: the one the tests use, this one, and on macOS Apple's, which opens /dev/urandom on a descriptor left free."""
+    MB = 400
+
+    def each_python(self):
+        apple = ["/Library/Developer/CommandLineTools/usr/bin/python3", "/usr/bin/python3"] if sys.platform == "darwin" else []
+        for py in dict.fromkeys([PY[0], sys.executable] + [p for p in apple if os.path.exists(p)]):
+            yield py, [py] + self.argv()[1:]
+
+    def start(self, argv, shell, env=None, stdin=None):
+        began = time.monotonic()
+        p = bounded.run(["bash", "-c", shell, "x"] + argv, stdin=stdin, env=dict(self.env, **(env or {})), cwd=self.cwd, timeout=60,
+                        mb=self.MB, text=True)
+        self.assertLess(time.monotonic() - began, 50)
+        return p
+
+    def test_closed_or_a_device_is_no_input(self):
+        for py, argv in self.each_python():
+            for where in ("<&-", "< /dev/urandom", "< /dev/zero", "< /dev/null", "<&- >&-", "<&- 2>&-", "<&- >&- 2>&-"):
+                for _ in range(5 if where == "<&-" else 1):
+                    with self.subTest(python=py, input=where):
+                        p = self.start(argv, 'exec "$@" ' + where)
+                        self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr[-300:])
+                        if "2>" not in where:
+                            self.assertIn("[no-payload]", p.stderr)
+
+    def test_input_without_end(self):
+        for py, argv in self.each_python():
+            with self.subTest(python=py, input="yes"):
+                self.refused(self.start(argv, 'yes | exec "$@"'), "[CALL_TOO_LONG]", "over the 10 MB")
+            with self.subTest(python=py, input="one byte, then nothing, and it stays open"):
+                r, w = os.pipe()
+                try:
+                    os.write(w, b"{")
+                    p = self.start(argv, 'exec "$@"', env={"CLAUDE_SAFETY_BACKSTOP_SECONDS": "4"}, stdin=r)
+                finally:
+                    os.close(r)
+                    os.close(w)
+                self.refused(p, "[CALL_TOO_LONG]", "did not end within 4 seconds")
+
+    def test_the_ways_a_call_does_come(self):
+        import socket
+        text = os.path.join(self.base, "payload")
+        for cmd, rc in (("ls", 0), ("git reset --hard", 2)):
+            with open(text, "w") as fh:
+                fh.write(payload(cmd))
+            for py, argv in self.each_python():
+                with self.subTest(python=py, command=cmd):
+                    self.assertEqual(self.start(argv, 'exec "$@" < "%s"' % text).returncode, rc, "a file")
+                    self.assertEqual(self.start(argv, 'cat "%s" | "$@"' % text).returncode, rc, "a pipe")
+                    ours, theirs = socket.socketpair()
+                    with ours, theirs:
+                        ours.sendall(payload(cmd).encode())
+                        ours.shutdown(socket.SHUT_WR)
+                        self.assertEqual(self.start(argv, 'exec "$@"', stdin=theirs.fileno()).returncode, rc, "a socket")
+
+    def test_a_long_call_is_judged_up_to_the_limit(self):
+        def write(n):
+            return json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": self.cwd,
+                               "tool_input": {"file_path": self.cwd + "/a.txt", "content": "x" * n}})
+        room = (10 << 20) - len(write(0))
+        self.allowed(self.judge(write(room), ["config-guard"]))
+        self.refused(self.judge(write(room + 1), ["config-guard"]), "BLOCKED by config-guard [CALL_TOO_LONG]")
+
+
 class Kept(unittest.TestCase):
+    def test_the_descriptors_are_made_good_before_any_other_import(self):
+        # An import can open a file, and a file takes the lowest free number: 0 when the input was closed.
+        with open(os.path.join(ROOT, "guards", "judge.py"), encoding="utf-8") as fh:
+            code = ast.parse(fh.read())
+        step = [n for n in code.body if isinstance(n, ast.For) and "devnull" in ast.dump(n)]
+        self.assertEqual(len(step), 1)
+        early = [a.name for n in ast.walk(code) if isinstance(n, (ast.Import, ast.ImportFrom)) and n.lineno < step[0].end_lineno
+                 for a in n.names]
+        self.assertEqual(early, ["atexit", "os", "sys"])
+
+    def test_no_test_starts_judge_py_but_through_bounded(self):
+        # In a file that names judge.py, a program is started directly only by a fixed name that is none of ours.
+        files = [f for d in ("tests", "test-kit") for f in sorted(glob.glob(os.path.join(ROOT, d, "*.py")))]
+        seen = []
+        for path in files:
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            name = os.path.relpath(path, ROOT)
+            if "judge" + ".py" not in text or name in ("tests/bounded.py", "test-kit/shadow.py"):    # shadow.py is no test
+                continue
+            seen.append(name)
+            for n in ast.walk(ast.parse(text)):
+                if isinstance(n, ast.ImportFrom):
+                    self.assertNotIn(n.module, ("subprocess", "os"), name)
+                if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name)):
+                    continue
+                call = n.func.value.id + "." + n.func.attr
+                self.assertNotRegex(call, r"^os\.(system|popen|exec|spawn|posix_spawn|fork)", "%s:%d" % (name, n.lineno))
+                if n.func.value.id != "subprocess" or n.func.attr == "CompletedProcess":
+                    continue
+                first = n.args[0].elts[0] if n.args and isinstance(n.args[0], ast.List) else None
+                asks_python = ast.unparse(n).startswith("subprocess.run([os.environ.get('JUDGE_PYTHON')")      # which one it is
+                fixed = isinstance(first, ast.Constant) and first.value in ("ps", "pkill", "cksum")
+                self.assertTrue(fixed or asks_python, "%s:%d starts a program outside bounded.py" % (name, n.lineno))
+        self.assertLessEqual({"tests/test_judge.py", "tests/test_shadow.py", "tests/test_unreadable.py", "tests/test_setup.py",
+                              "test-kit/odd-starts.py", "test-kit/compare-runners.py"}, set(seen))
+
+    def test_nothing_outlives_bounded(self):
+        mark = "3%05d" % (os.getpid() % 100000)
+        for script, limits, wrong in (("sleep %s & sleep %s" % (mark, mark), {"timeout": 1}, subprocess.TimeoutExpired),
+                                      ("sleep %s & \"$0\" -c 'import time; x = b\"x\" * (200 << 20); time.sleep(60)'" % mark,
+                                       {"timeout": 50, "mb": 100}, bounded.TooMuchMemory)):
+            with self.subTest(limits=limits):
+                with self.assertRaises(wrong):
+                    bounded.run(["bash", "-c", script, sys.executable], env={"PATH": PATH}, **limits)
+                left = subprocess.run(["ps", "-axo", "command="], stdout=subprocess.PIPE).stdout.decode()
+                self.assertNotIn("sleep " + mark, left)
+
     def test_the_guards_shell_parts_are_the_ones_judge_py_knows(self):
         self.assertEqual({g: shell_part(g) for g in SHELL}, SHELL_PARTS,
                          "a guard's shell part changed: judge.py does that work itself, so bring it in line, then change SHELL_PARTS")
@@ -886,8 +999,8 @@ def cases(workers, nth, first):
         data["tool_use_id"] = "case-%d" % i
         cenv = dict(env, **{k: v.replace("$TESTS", HERE) for k, v in c.get("env", {}).items()})
         guards = SHELL if data.get("tool_name") in ("Bash", "Monitor") else [guard]
-        p = subprocess.run(PY + [os.path.join(ROOT, "guards", "judge.py")] + [g + ".sh" for g in guards],
-                           input=json.dumps(data), capture_output=True, text=True, env=cenv, cwd=cwd, timeout=600)
+        p = bounded.run(PY + [os.path.join(ROOT, "guards", "judge.py")] + [g + ".sh" for g in guards],
+                           input=json.dumps(data), text=True, env=cenv, cwd=cwd, timeout=600)
         return i, guard, c, len(guards), p.returncode, p.stderr
 
     fails = late = 0

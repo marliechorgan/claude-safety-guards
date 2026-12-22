@@ -10,9 +10,10 @@ import itertools
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
+
+import bounded
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -46,7 +47,7 @@ def main():
                "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"}
         cmd = (["python3", "-I", "-S", os.path.join(ROOT, "guards", "judge.py"), guard + ".sh"] if runner == "judge.py" else
                ["bash", os.path.join(ROOT, "guards", "guard-run.sh"), os.path.join(ROOT, "guards", guard + ".sh")])
-        p = subprocess.run(cmd, input=text, capture_output=True, text=True, env=env, cwd=home, timeout=60)
+        p = bounded.run(cmd, input=text, text=True, env=env, cwd=home, timeout=60)
         return p.returncode, p.stderr
 
     def call(command, extra=""):

@@ -4,7 +4,7 @@
   python3 tests/plant_breaks.py [first [last]]      one or a range, by number
 
 Copies the repo, plants one break in the copy and runs the tests that must catch it, for each break below. Exit 0 when all
-were caught. Nothing in a payload is executed.
+were caught. Some read input without end, so this is for a CI machine. Nothing in a payload is executed.
 """
 import os
 import re
@@ -14,6 +14,9 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import bounded  # noqa: E402
+
 J, R = "guards/judge.py", "lib/record.py"
 # name, file, text to replace, replacement (or a list of each), tests that must fail
 BREAKS = [
@@ -166,10 +169,26 @@ BREAKS = [
      '        if False:\n',
      ['Broken.test_files_that_go_away_while_it_judges']),
     ('a closed output is left as it is', J,     # two layers, in this process and in each child: both go
-     ['    if getattr(sys, _name) is None:\n        setattr(sys, _name, stream(_fd))\n',
+     ['        setattr(sys, _name, stream(_fd))\n',
       '            sys.stdin, sys.stdout, sys.stderr = stream(0), stream(1), stream(2)     # its own, whatever this process had\n'],
      ['', ''],
      ['Around.test_closed_output']),
+    ('an import comes before the descriptors are made good', J,
+     'import atexit\nimport os\nimport sys\n',
+     'import atexit\nimport os\nimport sys\nimport tempfile\n',
+     ['Kept.test_the_descriptors_are_made_good_before_any_other_import']),
+    ('whatever is on descriptor 0 is the call, to its end', J,
+     '        raw = self.read_call()\n',
+     '        raw = open(0, "rb", closefd=False).read()\n',
+     ['Endless.test_closed_or_a_device_is_no_input', 'Endless.test_input_without_end']),
+    ('any length of call is read', J,
+     'MOST_BYTES = 10 << 20 ',
+     'MOST_BYTES = 10 << 40 ',
+     ['Endless.test_input_without_end', 'Endless.test_a_long_call_is_judged_up_to_the_limit']),
+    ('no pipe is read', J,
+     'if 0 in CLOSED or not (stat.S_ISFIFO(kind) or stat.S_ISSOCK(kind) or stat.S_ISREG(kind)):',
+     'if 0 in CLOSED or not stat.S_ISREG(kind):',
+     ['Endless.test_the_ways_a_call_does_come']),
     ('a library that broke is an allow', J,
      'x.refuse("working out what it would run ended in an error (exit %d)" % lib.rc, BACK, "second-look-broke", "broke")',
      'x.decide("allow", 0, x.out, x.err, "broke")',
@@ -194,6 +213,9 @@ BREAKS = [
 
 
 def main(argv):
+    if not os.environ.get("CI"):
+        print("for a CI machine only: some breaks use memory until they are stopped")
+        return 1
     first, last = ([int(a) for a in argv] * 2)[:2] if argv else (1, len(BREAKS))
     missed = 0
     for i, (name, path, old, new, tests) in enumerate(BREAKS, 1):
@@ -215,8 +237,7 @@ def main(argv):
                     text = text.replace(a, b, 1)
                 fh.write(text)
             for t in tests:
-                p = subprocess.run([sys.executable, os.path.join(copy, "tests", "test_judge.py"), "--faults", t],
-                                   capture_output=True, text=True, timeout=400)
+                p = bounded.run([sys.executable, os.path.join(copy, "tests", "test_judge.py"), "--faults", t], text=True, timeout=400)
                 caught = p.returncode != 0 and re.search(r"^Ran 1 test", p.stderr, re.M)
                 missed += not caught
                 print("%s %2d %s -> %s" % ("caught" if caught else "MISSED", i, name, t), flush=True)

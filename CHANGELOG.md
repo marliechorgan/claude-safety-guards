@@ -8,6 +8,7 @@
   - Each call writes a line to `started-YYYY-MM-DD.jsonl` before it is judged, so a call that was killed shows up as a start with no answer.
   - A guard that crashes, hangs or is missing refuses the call by name and says how to repair the install, on any Claude Code version; the other guards' blocks are still shown. `judge.py` exits 0 or 2 and nothing else.
   - A missing `lib/unmask.py` is refused for the commands that need it (`guard-run.sh` goes on without the second look).
+  - A tool call is read up to 10 MB; a longer one, or input that does not end, is refused.
   - No temp files while judging, so a full disk or a missing temp folder changes no answer.
   - `guard-run.sh` still runs one guard, for `ingress-guard` and for hooks wired by hand. Its log writer moved to `lib/record.py`, which both programs use.
   - `test-kit/shadow-hook.sh` tries another copy on a sample of real calls, and on every call the live guards refuse, and lists where the answers differ. It never decides a call, keeps no text of a command, no shipped hook runs it, and `setup.sh doctor` reports a hook that does.

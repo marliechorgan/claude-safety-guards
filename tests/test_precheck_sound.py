@@ -21,11 +21,12 @@ import glob
 import importlib.util
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import time
 import unittest
+
+import bounded
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -154,7 +155,7 @@ def may_hide_bulk(commands):
         with open(runner, "w") as fh:
             fh.write('source "%s"\nwhile IFS= read -r line; do\n  if _may_hide "$line"; then echo H; else echo S; fi\n'
                      'done < "%s"\n' % (fn, payloads))
-        r = subprocess.run([BASH, runner], capture_output=True, text=True, timeout=900)
+        r = bounded.run([BASH, runner], text=True, timeout=900)
         got = r.stdout.split()
     finally:
         for n in os.listdir(d):
@@ -187,7 +188,7 @@ def may_hide_payloads(payloads):
         with open(runner, "w") as fh:
             fh.write('source "%s"\nwhile IFS= read -r line; do\n  if _may_hide "$line"; then echo H; else echo S; fi\n'
                      'done < "%s"\n' % (fn, pl))
-        r = subprocess.run([BASH, runner], capture_output=True, text=True, timeout=300)
+        r = bounded.run([BASH, runner], text=True, timeout=300)
         got = r.stdout.split()
     finally:
         for n in os.listdir(d):

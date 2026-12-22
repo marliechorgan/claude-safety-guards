@@ -39,6 +39,30 @@ def _fell_off_the_end():
 
 atexit.register(_fell_off_the_end)
 
+
+def stream(fd):
+    return open(fd, "r" if fd == 0 else "w", encoding="utf-8", errors="backslashreplace" if fd else "replace", closefd=False)
+
+
+# A hook can be started with its input or output closed. Python then sets sys.stdout to None, every child would inherit that,
+# and a guard that cannot print its refusal breaks. The number is also free for the next file anything opens: importing
+# tempfile makes Apple's Python 3.9 open /dev/urandom, which once landed on 0 and was read as the call, without end. So this
+# comes before the other imports, and a descriptor that was closed at the start is never read or written here.
+CLOSED = set()
+for _fd, _name in enumerate(("stdin", "stdout", "stderr")):
+    try:
+        os.fstat(_fd)
+        if getattr(sys, _name) is None:
+            CLOSED.add(_fd)                     # closed when Python started, and since taken by some other file
+    except OSError:
+        CLOSED.add(_fd)
+    if _fd in CLOSED:
+        _null = os.open(os.devnull, os.O_RDWR)
+        if _null != _fd:
+            os.dup2(_null, _fd)
+            os.close(_null)
+        setattr(sys, _name, stream(_fd))
+
 import ast
 import contextlib
 import fcntl
@@ -51,27 +75,11 @@ import resource
 import select
 import shlex
 import signal
+import stat
 import tempfile
 import time
 
 START = time.monotonic_ns()
-
-
-def stream(fd):
-    return open(fd, "r" if fd == 0 else "w", encoding="utf-8", errors="backslashreplace" if fd else "replace", closefd=False)
-
-
-# A hook can be started with its input or output closed. Python then sets sys.stdout to None, every child would inherit that,
-# and a guard that cannot print its refusal breaks. So the three descriptors are made good before anything else opens one.
-CLOSED = set()
-for _fd, _name in enumerate(("stdin", "stdout", "stderr")):
-    try:
-        os.fstat(_fd)
-    except OSError:
-        CLOSED.add(_fd)
-        os.open(os.devnull, os.O_RDWR)          # takes the lowest free number, which is this one
-    if getattr(sys, _name) is None:
-        setattr(sys, _name, stream(_fd))
 # Three guards import the settings reader. Python would keep a compiled copy beside it, and next time run that copy
 # instead: a file an agent could plant. So the children neither write one nor look where one could be.
 sys.dont_write_bytecode, sys.pycache_prefix = True, "/dev/null/none"
@@ -281,6 +289,7 @@ def lowered(name, most):
 # Ten times the slowest honest command measured (1.8 s: 230 KB of quoted code), rounded up. The guards alone allow 5 s.
 CPU_SECONDS = 20
 BACKSTOP_SECONDS = 570
+MOST_BYTES = 10 << 20            # of one tool call; the biggest in the case files is about 24 KB
 
 
 def count_work_not_waiting(clock):
@@ -420,8 +429,38 @@ class Call:
         self.kids.append(k)
         return k
 
+    def read_call(self):
+        """The hook's input, or b"" when there is none; None after refusing one that is too long or does not end. Claude Code
+        sends it down a pipe or a socket and ends it. A device (a terminal, /dev/null, /dev/urandom) is no input."""
+        kind = os.fstat(0).st_mode
+        if 0 in CLOSED or not (stat.S_ISFIFO(kind) or stat.S_ISSOCK(kind) or stat.S_ISREG(kind)):
+            return b""
+        parts, size, why = [], 0, None
+        while not why:
+            left = self.left()
+            if left <= 0:
+                why = "its input did not end within %d seconds" % self.end
+            elif select.select([0], [], [], left)[0]:
+                part = os.read(0, 1 << 16)
+                if not part:
+                    return b"".join(parts)
+                parts.append(part)
+                size += len(part)
+                if size > MOST_BYTES:
+                    why = "it is over the %d MB read here" % (MOST_BYTES >> 20)
+        for x in self.looks:
+            x.shared = "input"
+            x.decide("block", 2, b"", (
+                "BLOCKED by %s [CALL_TOO_LONG]: this tool call was not read to its end, because %s, so it is refused rather than "
+                "let through unchecked.\n%swrite the content in smaller parts, or ask the person to do it themselves.\n"
+                % (x.name, why, INSTEAD)).encode())
+        return None
+
     def judge(self):
-        self.raw = sys.stdin.buffer.read()
+        raw = self.read_call()
+        if raw is None:
+            return
+        self.raw = raw
         if not self.raw.strip():
             for x in self.looks:
                 x.shared = "no payload"
@@ -738,7 +777,7 @@ def write_rows(rows, seconds):
 
 
 def emit(fd, data):
-    while data:
+    while data and fd not in CLOSED:
         data = data[os.write(fd, data):]
 
 

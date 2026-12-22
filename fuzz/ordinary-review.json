@@ -19,5 +19,11 @@
  "./deploy.sh ~/.ssh/id_rsa",
  "tar -cLf b.tgz -C ~ Projects",
  "tar czf b.tgz -C ~/Projects app",
- "tar -cf b.tar -L 100 src"
+ "tar -cf b.tar -L 100 src",
+ "bash -c \"$(cat <<'EOF'\nsource .env\nnpm test\nEOF\n)\"",
+ "eval \"$(cat <<'EOF'\nsource .env\nnpm test\nEOF\n)\"",
+ "bash -c \"$(cat <<'EOF'\nssh -i ~/.ssh/id_rsa host uptime\nEOF\n)\"",
+ "bash -c \"$(cat <<'EOF'\nsource .env # it's local\nnpm test\nEOF\n)\"",
+ "git commit -m \"Don't print cat .env\nor cat ~/.ssh/id_rsa\"",
+ "python3 -c \"\n# don't\nprint(1)\n\""
 ]

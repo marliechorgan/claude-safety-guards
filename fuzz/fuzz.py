@@ -4,7 +4,8 @@
   python3 fuzz.py run SHELL COUNT SEED [PLANT] [--show N]      the pieces alone
   python3 fuzz.py guards SHELL COUNT SEED [--show N]           whole guards, both looks, against OLD_ROOT
                                                                JUDGE=1: ROOT's side is whole judge.py calls with all seven guards;
-                                                               JUDGE=warm: the same with its start-up cost paid once
+                                                               JUDGE=warm: the same with its start-up cost paid once;
+                                                               QUOTES=1: each script gets one quote too many or too few
   python3 fuzz.py dropped SHELL COUNT SEED                    the control for guards
   python3 fuzz.py controls SHELL                               each planted break on a script it must fail on
   python3 fuzz.py time
@@ -239,6 +240,17 @@ def start_check(guards, which):
             raise SystemExit("START CHECK FAILED: %s-guard, %s: its harmful command gives %s and ls gives %s, not 2 and 0" % (g, which, *got))
 
 
+def odd_quotes(script, rng):
+    """The script with one quote too many or too few, outside its marker lines."""
+    at = [k for k, c in enumerate(script) if c in "'\"`"]
+    if at and rng.random() < .5:
+        k = rng.choice(at)
+        return script[:k] + script[k + 1:]
+    ends = [k for k, c in enumerate(script + "\n") if c == "\n"]
+    k = rng.choice(ends) if rng.random() < .6 else rng.randrange(len(script) + 1)
+    return script[:k] + rng.choice(["'", '"', "`", " 'x", ' "x', " $(x"]) + script[k:]
+
+
 def judge_guards(args):
     """One line the shell ran, or one line of a body, becomes a guard's own refused command: the first must be refused."""
     shell, seed, count, which = args
@@ -251,6 +263,8 @@ def judge_guards(args):
         os.makedirs(d + "/empty")
         for _ in range(count):
             s = maker.script()
+            if os.environ.get("QUOTES") == "1":
+                s = odd_quotes(s, rng)
             t["scripts"] += 1
             try:
                 p = in_shell(shell, s, d + "/empty")
@@ -276,6 +290,7 @@ def judge_guards(args):
                         shown.append(("SERIOUS %s allows line %s, which OLD_ROOT refuses" % (g, k), command))
                     else:
                         t["allowed by OLD_ROOT too"] += 1
+                        t["gap " + g] = t.get("gap " + g, 0) + 1
                         shown.append(("allowed before too: %s line %s" % (g, k), command))
                 elif kind == "body":
                     t["false alarm guards"] += rc == 2
@@ -554,7 +569,7 @@ def main(argv):
     if fn is judge:
         print("gaps: %d lines that a shell runs and no piece gives, of %d" % (total["serious"], total["ran"]))
         return 1 if total["errors"] or total["slow"] else 0
-    least = total["scripts"] * 6 // 10
+    least = total["scripts"] * (3 if os.environ.get("QUOTES") == "1" else 6) // 10         # with an odd quote more scripts run nothing
     if total["ran"] < least or not total["scripts"]:
         print("FAIL only %d lines ran, fewer than %d: this shows nothing" % (total["ran"], least))
         return 1

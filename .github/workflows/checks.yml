@@ -32,7 +32,10 @@ jobs:
       - name: Claude's Read and Grep tools, links and letter case
         if: ${{ !cancelled() }}
         run: python3 tests/test_file_tools.py
-      - name: credential-guard when its own reader fails, function by function
+      - name: A line with an open quote after a harmful one, all guards
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_open_quote.py
+      - name: Two guards when their own reader fails, function by function
         if: ${{ !cancelled() }}
         run: python3 tests/test_reader_faults.py
       - name: Judging in pieces

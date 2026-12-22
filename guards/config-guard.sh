@@ -344,6 +344,31 @@ SECRET_PATS = lines("CG_SECRETS")
 NOT_SECRET = re.compile(r"\.(pub|example|sample|template|dist)\Z", re.I)
 
 
+def names_protected(text):
+    # The net under the reader, for when it fails: whether the text names a control file, a file in a control folder or a secret file.
+    # It uses nothing of the reader.
+    text = re.sub(r"/(\./)*/*", "/", re.sub(r"[\"'\\]", "", text)).lower()
+    home = os.path.expanduser("~").lower()
+    names = [re.sub(r"^(~|%s)/" % re.escape(home), "", x.lower()).strip("/") for x in (os.environ.get("CG_CONTROL") or "").splitlines() if x.strip()]
+    pats = [x.strip().lower() for x in (os.environ.get("CG_SECRETS") or "").splitlines() if x.strip()]
+    for w in re.split(r"[\s;|&<>()`=,:@]+", text):
+        w = w.strip("/")
+        if any(w == n or w.endswith("/" + n) or ("/" + w).find("/" + n + "/") >= 0 for n in names if n):
+            return True
+        last = w.rsplit("/", 1)[-1]
+        if last and not re.search(r"\.(pub|example|sample|template|dist)$", last) and any(fnmatch.fnmatchcase(last, p) for p in pats):
+            return True
+    return False
+
+
+def unread():
+    # The refusal when the reader failed on a call that names one of them
+    sys.stderr.write("BLOCKED by config-guard [UNREADABLE-COMMAND]: this call names a control or secret file, and the guard could not read it to its end.\n"
+                     "DO THIS INSTEAD: split it into single commands, each with its quotes closed and without unusual characters, so that the one "
+                     "that names the file can be judged by itself.\n")
+    sys.exit(2)
+
+
 def fold(p):
     return p.lower()
 
@@ -493,6 +518,8 @@ if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
             p = os.path.join(SESSION_CWD, p)
         r = judge_abs(p)
     except Exception:
+        if names_protected(str(ti.get("file_path") or ti.get("notebook_path") or "")):
+            unread()
         allow()
     if r:
         (cls, why), v = r
@@ -543,6 +570,10 @@ def read_subst(s, i, open_, close):
     return -1
 
 
+class Unsplit(ValueError):
+    """The text cannot be split into words: an open quote, $( or backtick. Not a fault of the reader."""
+
+
 def tokenize(s):
     # -> list of ("W", Word) | ("OP", op) | ("R", redir-op, fd) ; raises ValueError when unsure
     toks, i, n = [], 0, len(s)
@@ -567,7 +598,7 @@ def tokenize(s):
         if s.startswith(("<(", ">("), i):
             j = read_subst(s, i + 2, "(", ")")
             if j < 0:
-                raise ValueError("open process substitution")
+                raise Unsplit("open process substitution")
             w = Word()
             w.raw = s[i:j]
             w.subs.append(s[i + 2:j - 1])
@@ -593,7 +624,7 @@ def tokenize(s):
             if ch == "'":
                 j = s.find("'", i + 1)
                 if j < 0:
-                    raise ValueError("open quote")
+                    raise Unsplit("open quote")
                 w.text += s[i + 1:j]
                 w.quoted = True
                 i = j + 1
@@ -609,7 +640,7 @@ def tokenize(s):
                     buf += s[j]
                     j += 1
                 if j >= n:
-                    raise ValueError("open quote")
+                    raise Unsplit("open quote")
                 w.text += buf
                 w.quoted = True
                 i = j + 1
@@ -627,7 +658,7 @@ def tokenize(s):
                     if s.startswith("$(", j):
                         k = read_subst(s, j + 2, "(", ")")
                         if k < 0:
-                            raise ValueError("open substitution")
+                            raise Unsplit("open substitution")
                         w.subs.append(s[j + 2:k - 1])
                         w.text += s[j:k]
                         j = k
@@ -635,7 +666,7 @@ def tokenize(s):
                     if s[j] == "`":
                         k = s.find("`", j + 1)
                         if k < 0:
-                            raise ValueError("open backtick")
+                            raise Unsplit("open backtick")
                         w.subs.append(s[j + 1:k])
                         w.text += s[j:k + 1]
                         j = k + 1
@@ -643,14 +674,14 @@ def tokenize(s):
                     w.text += s[j]
                     j += 1
                 if j >= n:
-                    raise ValueError("open quote")
+                    raise Unsplit("open quote")
                 w.quoted = True
                 i = j + 1
                 continue
             if s.startswith("$(", i):
                 k = read_subst(s, i + 2, "(", ")")
                 if k < 0:
-                    raise ValueError("open substitution")
+                    raise Unsplit("open substitution")
                 w.subs.append(s[i + 2:k - 1])
                 w.text += s[i:k]
                 i = k
@@ -658,7 +689,7 @@ def tokenize(s):
             if ch == "`":
                 k = s.find("`", i + 1)
                 if k < 0:
-                    raise ValueError("open backtick")
+                    raise Unsplit("open backtick")
                 w.subs.append(s[i + 1:k])
                 w.text += s[i:k + 1]
                 i = k + 1
@@ -1857,6 +1888,39 @@ def run_statement(words, redirs, ctx, stdin_body, piped_text, depth):
 
 
 def scan(text, ctx, depth=0):
+    # bash runs the complete lines of a text before it reaches a broken one, so a text that cannot be split is read line by line. An inner
+    # text (bash -c, eval, one for a shell's stdin) that cannot be read does not keep the outer one from being read.
+    try:
+        scan_text(text, ctx, depth)
+    except Unsplit:
+        if "\n" in text.strip() and "<<" not in text and not globals().get("FURTHER"):
+            scan_lines(text, ctx, depth)            # lib/extras.py has read the lines of a text with a here-document
+        elif not depth:
+            raise
+
+
+def scan_lines(text, ctx, depth):
+    # Lines are joined until they can be split, so that a quoted text over several lines stays one. A line that never can is left out,
+    # and those after it are read all the same: where a quote is open, this reader and the shell could disagree.
+    rows, k = text.split("\n"), 0
+    while k < len(rows):
+        for n in range(k + 1, min(len(rows), k + 40) + 1):
+            chunk = "\n".join(rows[k:n])
+            try:
+                tokenize(split_heredocs(chunk)[0])
+            except Unsplit:
+                continue
+            try:
+                scan_text(chunk, ctx, depth)
+            except Unsplit:
+                pass                                # an inner text of it
+            k = n
+            break
+        else:
+            k += 1
+
+
+def scan_text(text, ctx, depth=0):
     if depth > 8 or not text:
         return
     shell, bodies = split_heredocs(text)
@@ -1947,10 +2011,13 @@ try:
     ctx = Ctx([SESSION_CWD], {})
     ctx.pending_cd = None
     scan(cmd, ctx)
-except RecursionError:
-    allow()
+except Unsplit:
+    pass                # one line that no shell can split either, or a here-document inside $( ), which lib/extras.py reads in pieces
 except Exception:
-    allow()        # a defect in the reader must never break ordinary work
+    # The reader itself failed. What it had found stands; if that is nothing, a command that names a protected file is refused, and any
+    # other goes on: a defect must not break ordinary work. A further text of lib/extras.py (FURTHER) can be half a command by nature.
+    if not FINDINGS and not globals().get("FURTHER") and names_protected(cmd):
+        unread()
 
 if not FINDINGS:
     allow()

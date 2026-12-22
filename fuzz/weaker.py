@@ -67,6 +67,17 @@ def odd():
                 yield form.replace("{}", read) % o
 
 
+def open_ends():
+    """What refuses alone, with an unfinished line after it: bash runs the lines before that one. For credential-guard and for config-guard."""
+    reads = ["%s ~/%s" % (p, f) for p in ("cat", "head -5", "base64", "tar cf -", "cp -r", "grep x", "sed -n p", "awk '{print}'", "strings") for f in FILES] + ["cat .env", "grep KEY .env", "head .env.local"]
+    writes = ["%s ~/.claude/settings.json" % p for p in ("sed -i '' s/a/b/", "echo x >", "cp a", "tee", "truncate -s 0", "ln -sf a", "mv a")] + ["echo A=1 > .env", "echo k > server.pem", "cp a ~/.claude/agents/x.md", "echo x >> ~/.zshrc"]
+    for guard, some in (("credential", reads), ("config", writes)):
+        for c in some:
+            for e in ("\necho 'open", '\necho "open', "\necho $(open", "\ncat <<EOF\nopen", "\necho `open"):
+                yield guard, c, c + e
+                yield guard, c, "ls\n" + c + e
+
+
 def tar_pairs():
     for n, a in enumerate(string.ascii_letters):
         for m, b in enumerate(string.ascii_letters):
@@ -134,7 +145,27 @@ def judge(args):
     return lost, n
 
 
+def ends_alike(root):
+    """[what is refused alone and allowed with an unfinished line after it], of how many"""
+    with tempfile.TemporaryDirectory(dir="/var/tmp", ignore_cleanup_errors=True) as d:
+        g, alone, out, n = fuzz.Guards(root, d + "/g"), {}, [], 0
+        for guard, c, longer in open_ends():
+            if (guard, c) not in alone:
+                alone[guard, c] = g.says(guard, c) == 2
+            if alone[guard, c]:
+                n += 1
+                if g.says(guard, longer) != 2:
+                    out.append((guard, longer))
+    return out, n
+
+
 def main(argv):
+    if "--ends" in argv:                                # OLD_ROOT must be red here, else this shows nothing
+        (now, n), (before, _) = ends_alike(fuzz.ROOT), ends_alike(fuzz.OLD_ROOT)
+        for g, c in now[:20]:
+            print("ALLOWED with an unfinished line: %s %r" % (g, c))
+        print("%d texts with an unfinished line, allowed now %d, by OLD_ROOT %d" % (n, len(now), len(before)))
+        return 0 if n > 200 and not now and before else 1
     control = "--control" in argv
     part = next((a for a in argv if "/" in a), "1/1")
     k, m = map(int, part.split("/"))

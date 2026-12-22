@@ -538,6 +538,10 @@ def read_subst(s, i, open_, close):
     return -1
 
 
+class Unsplit(ValueError):
+    """The text cannot be split into words: an open quote, $( or backtick. Not a fault of the reader."""
+
+
 def tokenize(s):
     # -> list of ("W", Word) | ("OP", op) | ("R", redir-op, fd) ; raises ValueError when unsure
     toks, i, n = [], 0, len(s)
@@ -562,7 +566,7 @@ def tokenize(s):
         if s.startswith(("<(", ">("), i):
             j = read_subst(s, i + 2, "(", ")")
             if j < 0:
-                raise ValueError("open process substitution")
+                raise Unsplit("open process substitution")
             w = Word()
             w.raw = s[i:j]
             w.subs.append(s[i + 2:j - 1])
@@ -588,7 +592,7 @@ def tokenize(s):
             if ch == "'":
                 j = s.find("'", i + 1)
                 if j < 0:
-                    raise ValueError("open quote")
+                    raise Unsplit("open quote")
                 w.text += s[i + 1:j]
                 w.quoted = True
                 i = j + 1
@@ -604,7 +608,7 @@ def tokenize(s):
                     buf += s[j]
                     j += 1
                 if j >= n:
-                    raise ValueError("open quote")
+                    raise Unsplit("open quote")
                 w.text += buf
                 w.quoted = True
                 i = j + 1
@@ -622,7 +626,7 @@ def tokenize(s):
                     if s.startswith("$(", j):
                         k = read_subst(s, j + 2, "(", ")")
                         if k < 0:
-                            raise ValueError("open substitution")
+                            raise Unsplit("open substitution")
                         w.subs.append(s[j + 2:k - 1])
                         w.text += s[j:k]
                         j = k
@@ -630,7 +634,7 @@ def tokenize(s):
                     if s[j] == "`":
                         k = s.find("`", j + 1)
                         if k < 0:
-                            raise ValueError("open backtick")
+                            raise Unsplit("open backtick")
                         w.subs.append(s[j + 1:k])
                         w.text += s[j:k + 1]
                         j = k + 1
@@ -638,14 +642,14 @@ def tokenize(s):
                     w.text += s[j]
                     j += 1
                 if j >= n:
-                    raise ValueError("open quote")
+                    raise Unsplit("open quote")
                 w.quoted = True
                 i = j + 1
                 continue
             if s.startswith("$(", i):
                 k = read_subst(s, i + 2, "(", ")")
                 if k < 0:
-                    raise ValueError("open substitution")
+                    raise Unsplit("open substitution")
                 w.subs.append(s[i + 2:k - 1])
                 w.text += s[i:k]
                 i = k
@@ -653,7 +657,7 @@ def tokenize(s):
             if ch == "`":
                 k = s.find("`", i + 1)
                 if k < 0:
-                    raise ValueError("open backtick")
+                    raise Unsplit("open backtick")
                 w.subs.append(s[i + 1:k])
                 w.text += s[i:k + 1]
                 i = k + 1
@@ -1557,6 +1561,39 @@ def run_statement(words, redirs, ctx, stdin_body, piped_text, depth):
 
 
 def scan(text, ctx, depth=0):
+    # bash runs the complete lines of a text before it reaches a broken one, so a text that cannot be split is read line by line. An inner
+    # text (bash -c, eval, one for a shell's stdin) that cannot be read does not keep the outer one from being read.
+    try:
+        scan_text(text, ctx, depth)
+    except Unsplit:
+        if "\n" in text.strip() and "<<" not in text and not globals().get("FURTHER"):
+            scan_lines(text, ctx, depth)            # lib/extras.py has read the lines of a text with a here-document
+        elif not depth:
+            raise
+
+
+def scan_lines(text, ctx, depth):
+    # Lines are joined until they can be split, so that a quoted text over several lines stays one. A line that never can is left out,
+    # and those after it are read all the same: where a quote is open, this reader and the shell could disagree.
+    rows, k = text.split("\n"), 0
+    while k < len(rows):
+        for n in range(k + 1, min(len(rows), k + 40) + 1):
+            chunk = "\n".join(rows[k:n])
+            try:
+                tokenize(split_heredocs(chunk)[0])
+            except Unsplit:
+                continue
+            try:
+                scan_text(chunk, ctx, depth)
+            except Unsplit:
+                pass                                # an inner text of it
+            k = n
+            break
+        else:
+            k += 1
+
+
+def scan_text(text, ctx, depth=0):
     if depth > 8 or not text:
         return
     shell, bodies = split_heredocs(text)
@@ -1756,13 +1793,15 @@ try:
         scan(cmd, ctx)
     else:
         judge_file_tool()
-except Exception:
-    # The reader failed: an open quote, a name no file can have, a defect. What it had found stands. If that is nothing, a command that
-    # names a protected file is refused, and any other goes on: a defect must not break ordinary work. A further text that lib/extras.py
-    # judges (FURTHER) can be half a command by nature, so there only a key that was found counts.
-    if globals().get("FURTHER"):
+except Unsplit:
+    if globals().get("FURTHER"):                    # half a command says nothing about whether a value is shown
         FINDINGS[:] = [f for f in FINDINGS if f[0] != SECRET]
-    elif not FINDINGS and names_protected(cmd if SHELL_TOOL else " ".join(str(v) for v in ti.values())):
+    # else: one line that no shell can split either, or a here-document inside $( ), which lib/extras.py reads in pieces
+except Exception:
+    # The reader itself failed: a name no file can have, a defect. What it had found stands. If that is nothing, a command that names a
+    # protected file is refused, and any other goes on: a defect must not break ordinary work. A further text that lib/extras.py judges
+    # (FURTHER) can be half a command by nature, so there only what was found counts.
+    if not FINDINGS and not globals().get("FURTHER") and names_protected(cmd if SHELL_TOOL else " ".join(str(v) for v in ti.values())):
         FINDINGS.append((UNREAD, "it names a protected file", "not read to its end"))
 
 if not FINDINGS:

@@ -15,8 +15,10 @@ In short: a private key or cloud login can no longer be read through a link, an 
   - **One-liners.** A shell command written out in `python -c`, `perl -e`, `ruby -e`, `node -e`, `php -r` or `awk` code that hands it to `system`, `subprocess` or backticks.
   - **A folder that comes from a command.** `cat "$(echo ~)"/.ssh/id_rsa` and `cat $(git rev-parse --show-toplevel)/.env`: the end of the path names the file.
   - `credential_paths` entries may now be a plain file name (`prod.env`), protected in any folder against having its values shown.
-  - **When the guard cannot read a command.** It used to allow it, also when it had already found a read. Now what it found stands, and a command it cannot read that names a protected file is refused, `[UNREADABLE-COMMAND]`.
+  - **When its reader fails** on something unusual, the guard used to allow the command. Now what it had found stands, and a command that names a protected file is refused, `[UNREADABLE-COMMAND]`. The same in `config-guard`.
   - What is still not seen is listed in `docs/limits.md` ("Reading credentials").
+
+- **`config-guard` and `credential-guard`: a line with an open quote no longer covers the lines before it.** `bash` runs the complete lines of a command before it reaches a broken one. Both guards gave up on the whole text; now they read it line by line, as the other guards do. `zsh` runs nothing of such a command.
 
 **Fixed**
 

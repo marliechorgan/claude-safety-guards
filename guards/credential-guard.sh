@@ -1618,14 +1618,14 @@ def run_statement(words, redirs, ctx, stdin_body, piped_text, depth):
 
 def scan(text, ctx, depth=0):
     # bash runs the complete lines of a text before it reaches a broken one, so a text that cannot be split is read line by line. An inner
-    # text (bash -c, eval, one for a shell's stdin) that cannot be read does not keep the outer one from being read.
+    # text (bash -c, eval, one for a shell's stdin) that cannot be read does not keep the outer one from being read, when it is the command itself that is judged.
     try:
         scan_text(text, ctx, depth)
     except Unsplit:
         if "\n" in text.strip() and "<<" not in text and not globals().get("FURTHER"):
             scan_lines(text, ctx, depth)            # lib/extras.py has read the lines of a text with a here-document
-        elif not depth:
-            raise
+        elif not depth or globals().get("FURTHER"):
+            raise                                   # lib/extras.py has to notice that a text was not read to its end
 
 
 def scan_lines(text, ctx, depth):

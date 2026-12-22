@@ -5,9 +5,10 @@ A made-up home folder holds a made-up key and .env file, and links to them. Each
 guards/guard-run.sh as the separate guards do. Nothing in a file is read or printed by this test."""
 import json
 import os
-import subprocess
 import sys
 import tempfile
+
+import bounded
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -38,7 +39,7 @@ def main():
         ways = (("judge.py", [sys.executable, "-I", "-S", ROOT + "/guards/judge.py", "credential-guard.sh"]), ("guard-run.sh", ["bash", ROOT + "/guards/guard-run.sh", guard, "--hook-timeout", "600"]))
         for tool, given, want in rows:
             for way, args in ways:
-                p = subprocess.run(args, input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": given, "cwd": work}), text=True, capture_output=True, env=env, cwd=work)
+                p = bounded.run(args, input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": given, "cwd": work}), text=True, env=env, cwd=work)
                 if p.returncode != want:
                     bad += 1
                     print("FAIL %s, %s %s: exit %d, not %d %s" % (way, tool, json.dumps(given).replace(base, "$BASE"), p.returncode, want, p.stderr[:160].replace("\n", " ")))

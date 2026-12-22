@@ -4,9 +4,10 @@ it must refuse with such a line after it, also in an inner text for bash. All se
 import json
 import os
 import shlex
-import subprocess
 import sys
 import tempfile
+
+import bounded
 
 ROOT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUARDS = [g + "-guard.sh" for g in "command config egress git listen-bind icloud-walk credential".split()]
@@ -26,7 +27,7 @@ def main():
         env.pop("CLAUDE_SAFETY_CONFIG", None)
 
         def refused(command):
-            p = subprocess.run([sys.executable, "-I", "-S", ROOT + "/guards/judge.py"] + GUARDS, text=True, capture_output=True, env=env, cwd=d + "/work",
+            p = bounded.run([sys.executable, "-I", "-S", ROOT + "/guards/judge.py"] + GUARDS, text=True, env=env, cwd=d + "/work",
                                input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": d + "/work", "tool_input": {"command": command}}))
             return p.returncode == 2
         for name, put in AROUND.items():

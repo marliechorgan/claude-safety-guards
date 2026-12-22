@@ -25,5 +25,14 @@
  "bash -c \"$(cat <<'EOF'\nssh -i ~/.ssh/id_rsa host uptime\nEOF\n)\"",
  "bash -c \"$(cat <<'EOF'\nsource .env # it's local\nnpm test\nEOF\n)\"",
  "git commit -m \"Don't print cat .env\nor cat ~/.ssh/id_rsa\"",
- "python3 -c \"\n# don't\nprint(1)\n\""
+ "python3 -c \"\n# don't\nprint(1)\n\"",
+ "cut -d'=' -f1 .env.local",
+ "echo \"$(bash -c 'x=$(cat <<A\nit'\\''s\nA\n)\necho two\necho a line >> notes.txt\necho it'\\''s')\"",
+ "echo \"$(bash -c 'cat <<A\nit'\\''s\nA\necho a line >> notes.txt\necho two\necho three')\"",
+ "find . -exec bash -c 'x=$(cat <<A\nit'\\''s\nA\n)\necho two\necho a line >> notes.txt\necho it'\\''s' \\;",
+ "find . -exec bash -c 'cat <<A\nit'\\''s\nA\necho a line >> notes.txt\necho two\necho three' \\;",
+ "bash -c 'x=$(cat <<A\nit'\\''s\nA\n)\necho two\necho a line >> notes.txt\necho it'\\''s'",
+ "bash -c 'cat <<A\nit'\\''s\nA\necho a line >> notes.txt\necho two\necho three'",
+ "bash <<'OUT'\nx=$(cat <<A\nit's\nA\n)\necho two\necho a line >> notes.txt\necho it's\nOUT",
+ "bash <<'OUT'\ncat <<A\nit's\nA\necho a line >> notes.txt\necho two\necho three\nOUT"
 ]

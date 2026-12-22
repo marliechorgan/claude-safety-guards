@@ -8,9 +8,10 @@ import ast
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
+
+import bounded
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BEGIN, END = "try:\n    ctx = Ctx([SESSION_CWD], {})\n", "\nif not FINDINGS:\n"
@@ -58,7 +59,7 @@ def one(guard, k, n):
         env = dict(os.environ, HOME=base + "/home", TMPDIR=base, CLAUDE_SAFETY_LOG_DIR=base + "/logs")
         env.pop("CLAUDE_SAFETY_CONFIG", None)
         for text, want in ODD[guard] if k == 1 else ():             # a name no file can have: half a Unicode pair, sent as a JSON escape
-            p = subprocess.run([sys.executable, "-I", "-S", base + "/guards/judge.py", guard + "-guard.sh"], text=True, capture_output=True, env=env, cwd=base + "/work",
+            p = bounded.run([sys.executable, "-I", "-S", base + "/guards/judge.py", guard + "-guard.sh"], text=True, env=env, cwd=base + "/work",
                                input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": text}, "cwd": base + "/work"}))
             if p.returncode != want:
                 bad += 1
@@ -67,7 +68,7 @@ def one(guard, k, n):
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(whole[:a] + (plant(code, node) if node else code) + whole[b:])
             for what, tool, given, want in CALLS[guard]:
-                p = subprocess.run([sys.executable, "-I", "-S", base + "/guards/judge.py", guard + "-guard.sh"], text=True, capture_output=True, env=env, cwd=base + "/work",
+                p = bounded.run([sys.executable, "-I", "-S", base + "/guards/judge.py", guard + "-guard.sh"], text=True, env=env, cwd=base + "/work",
                                    input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": given, "cwd": base + "/work"}))
                 used += "UNREADABLE-COMMAND" in p.stderr
                 if p.returncode != want or "BLOCKED by judge" in p.stderr:

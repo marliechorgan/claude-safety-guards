@@ -140,29 +140,11 @@ A short secret in a short URL can still leave through `egress-guard`; long query
 
 **`.env` files can still be used.** Loading one is ordinary work, so only showing the values is refused. These are allowed: `source .env`, `--env-file .env`, `KEY=$(grep '^KEY=' .env | cut -d= -f2-)`, `export $(grep -v '^#' .env | xargs)`, copying the file, sending output to a file, listing the names alone (`cut -d= -f1`, `grep -oE '^[A-Z_]+='`, `awk -F= '{print $1}'`), looking for a name or counting (`grep -c`, `-l`, `-q`, `grep -o API_KEY`), and hiding every value (`sed 's/=.*/=x/'`). A `sed` that may hide only some of the values, such as one for upper-case names or for the lines with `KEY`, is refused: write it for everything after the `=`. To let an agent read them, set `protect_env_values` to `false` in your settings.
 
-The rule catches the ordinary ways of showing a value. Not stopped, for `.env` files:
-
-- a value loaded first and printed after (`KEY=$(grep …); echo "$KEY"`, `source .env; env`), a loop that prints each line, or a program that reads the file or the pipe itself (`python -c "print(open('.env').read())"`, `perl -ne print .env`, `cat .env | perl -pe 1`)
-- a copy under another name, read by a later command
-- a value handed to code in another language that prints it (`node -p`, `python3 -c`, `jq --arg`), to a program that names it in an error, or to a shell that traces what it does (`set -x`)
-- a search of a whole folder that happens to print a line of one (`grep -r KEY .`, or the Grep tool on a folder). This is on purpose: refusing it would stop ordinary searches of code. A search that names a `.env` file or pattern itself is refused (`grep -r KEY . --include='.env*'`)
-- file names handed on by another program (`find . -name '.env*' | xargs cat`)
-- an archive of the file or its folder, `git show HEAD:.env` and `git diff`
-- a value that runs over several lines, whose later lines the names-only commands still print
-- files with another kind of name (`prod.env`, `.envrc`, `secrets.yaml`): add the name to `credential_paths`
+The rule covers the ordinary ways of printing the file, not every way. A search of a whole project is allowed on purpose, even if it happens to print a line of a `.env` file: refusing it would stop ordinary searches of code. A search that names a `.env` file or pattern itself is refused. For files with another kind of name (`prod.env`, `.envrc`, `secrets.yaml`), add the name to `credential_paths`.
 
 A command that masks part of a value (`sed -E 's/=(.{4}).*/=\1…/'`) is refused, since the guard cannot tell how much is left.
 
-Not stopped, for keys and cloud credentials:
-
-- the Grep tool when it only lists file names or counts lines, which is its default: no line is shown, though a pattern can test a guess about what is in the file
-- printing a token (`gh auth token`, `aws configure export-credentials`) or an environment secret (`echo $GITHUB_TOKEN`, `env`)
-- a tool that prints a key as part of its job (`openssl rsa -in ~/.ssh/id_rsa`), and any other program that is given a key file and is not known as one that shows files (`git diff --no-index`, `gh gist create`, an editor, a script): giving a program a key is how keys are used
-- searching the home folder for key files (`find ~ -name id_rsa`), and copying, archiving or searching the whole home folder (`cp -r ~ /tmp/x`, `tar -C ~ -cf - .`, `grep -r KEY ~`)
-- one-liner code that opens a key itself (`python3 -c "open(…)"`, `perl -ne print ~/.ssh/id_rsa`), builds the command from pieces or keeps it in a variable, and a script file that reads one
-- a list of files piped into `xargs cat` or `cpio`, or read from a file (`tar -T list`)
-- a link or copy made by something other than `ln`, `cp` or `mv`; a symbolic link already on disk is followed, but a hard link or copy already on disk is not recognised
-- wallet folders and other token stores (`~/.netrc`, `~/.docker/config.json`, `~/.kube/config`): add them to `credential_paths`
+The rule covers the ordinary ways of reading or copying a key, not every way. It does not cover printing a token or an environment secret, searching for key files by name, programs that are given a key in order to use it, or code that opens a key itself. For other token stores (`~/.netrc`, `~/.docker/config.json`, `~/.kube/config`), add them to `credential_paths`.
 
 The Read and Grep tools have no override prefix: to let one read through, the user pastes the part needed or changes the setting.
 

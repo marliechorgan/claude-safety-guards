@@ -31,6 +31,7 @@ import os
 import random
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1156,6 +1157,7 @@ def run_faults():
             um.r_scope = broken
             got = um.plain_status("{rm,-rf,~/Documents}")[1]
             rc = um.main(["unmask.py", "--payload", fd])
+            signal.setitimer(signal.ITIMER_PROF, 0)     # main() starts its own time cap, which would end this test later
             sys.stderr = sys.__stderr__
             print("  planted %-16s status %-8s exit %s" % (what.__name__, got, rc))
             if got != "gave_up" or rc != 3:

@@ -60,7 +60,7 @@ import ast, fnmatch, json, os, re, shlex, sys, tempfile, time
 # shell runs would hide it, and bash 3.2, bash 5 and zsh do not read every construct alike, so a body is skipped only when
 # it is CERTAIN: every construct before it and around it is in HERE_CODE or HERE_QUOTED, the short list all three read the
 # same way. At the first thing that is not (doubt), nothing more is skipped, and here_more() gives further texts to
-# judge. The same goes for comments. The text itself is never changed. The same block is in every Bash guard.
+# judge. The same goes for comments. Nothing else in the text is changed. The same block is in every Bash guard.
 HERE_VAR = r"\$(?:[A-Za-z_]\w*|[0-9@*?$!#-](?![\w{\[])|\{[!#]?\w+(?:\[[\w@*]+\])?(?:(?::?[-=+?]|[:%#/^,])[\w./:@*,^%#+=-]*)?\})"
 HERE_SUM = r"\$\(\([\w +*/%<>-]*\)\)"
 HERE_CODE = re.compile(r"""(?P<blank>[ \t]+)|(?P<newline>\n)|(?P<joined>\\\n)|(?P<word>\\[!-~]|'[^']*'|\$'(?:[^'\\]|\\[^'])*'|"""
@@ -236,6 +236,16 @@ def here_documents(text):
     return docs, comments, min([i] + [w[0] for w in waiting])
 
 
+def here_uncommented(text):
+    """The text without the comments that are certain: an apostrophe in one would pair with a quote further on."""
+    out, k = "", 0
+    for at in sorted(here_documents(text)[1]) if "#" in text else ():
+        out, k = out + text[k:at], text.find("\n", at)
+        if k < 0:
+            return out
+    return out + text[k:]
+
+
 def here_more(text, docs, doubt):
     """What else to judge, beside the text without the bodies of `docs`: (lists of lines, each line a command of its own;
     whole programs). A quote in a body can pair with one in a later command and seem to quote it. So every line from where a
@@ -247,12 +257,13 @@ def here_more(text, docs, doubt):
             programs.append(text[start:end])
     first = text.find("<<", doubt) if doubt is not None else -1
     if first < 0 or "\n" not in text[first:]:
-        return [], programs
+        return [], [here_uncommented(p) for p in programs]
     line = text.rfind("\n", 0, doubt) + 1
     tail, before, k = text[line:], "", 0
     for d in docs:
         before, k = before + text[k:d[3]], d[5]
     before += text[k:line]
+    programs.append(re.sub(r"(?<!<)<<(?!<)", "< <", before))      # what comes before the doubt, whole
     plain, inside = [], []
     rows = [r.rstrip("\r") for r in tail.split("\n")] + [r for r in re.sub(r"\\\n", " ", tail).split("\n") if "\\\n" in tail]
     for row in dict.fromkeys(rows):
@@ -278,7 +289,7 @@ def here_more(text, docs, doubt):
             e = re.compile(r"^[ \t]*%s[ \t\r]*$" % re.escape(m.group(2)), re.M).search(text, start)
             flag = "-c" if name.startswith(("python", "pypy")) else "-r" if name.startswith("php") else "-e"
             programs.append("%s %s %s" % (name, flag, "'" + text[start:e.start() if e else len(text)].replace("'", "'\\''") + "'"))
-    return [(before + "\n".join(x)).replace("<<", "< <").split("\n") for x in (plain, inside) if x], programs
+    return [(before + "\n".join(x)).replace("<<", "< <").split("\n") for x in (plain, inside) if x], [here_uncommented(p) for p in programs]
 
 
 # The perl timeout idiom. macOS has no `timeout`, so scripts write perl -e 'alarm 30; exec @ARGV' CMD ARGS...,
@@ -2058,6 +2069,7 @@ def run_statement(words, redirs, ctx, stdin_body, piped_text, depth):
 def scan(text, ctx, depth=0):
     if depth > 8 or not text:
         return
+    text = here_uncommented(text)
     docs, _, doubt = here_documents(text)
     lists, programs = here_more(text, docs, doubt)
     for rows in lists + ([programs] if programs else []):

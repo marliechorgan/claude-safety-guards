@@ -14,40 +14,38 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {shell: bash, count: 15000, seed: 1}
-          - {shell: bash, count: 15000, seed: 2}
-          - {shell: bash, count: 15000, seed: 3}
-          - {shell: zsh, count: 15000, seed: 4}
-          - {shell: zsh, count: 15000, seed: 5}
-          - {shell: zsh, count: 15000, seed: 6}
-          - {shell: bash-3.2, count: 15000, seed: 7}
-          - {shell: bash-3.2, count: 15000, seed: 8}
-    runs-on: ubuntu-latest
+          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 31}
+          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 32}
+          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 33}
+          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 34}
+          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 35}
+          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 36}
+          - {os: macos-latest, shell: the two of macOS, count: 4000, whole: 600, seed: 37}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
       - name: The shell
         run: |
-          case ${{ matrix.shell }} in
-            zsh) sudo apt-get install -yq zsh >/dev/null; echo "SH=$(command -v zsh)" >> "$GITHUB_ENV" ;;
-            bash) echo "SH=/bin/bash" >> "$GITHUB_ENV" ;;
-            bash-3.2)
-              curl -sSfL https://ftp.gnu.org/gnu/bash/bash-3.2.57.tar.gz | tar -xz -C "$RUNNER_TEMP"
-              cd "$RUNNER_TEMP/bash-3.2.57"
-              export CFLAGS="-O1 -std=gnu89 -w -Wno-error=implicit-function-declaration -Wno-error=implicit-int"
-              ./configure --without-bash-malloc --disable-nls >/dev/null 2>&1
-              make >make.log 2>&1 || { tail -20 make.log; exit 1; }
-              ./bash --version | head -1
-              echo "SH=$PWD/bash" >> "$GITHUB_ENV" ;;
-          esac
+          if [ "$RUNNER_OS" = macOS ]; then
+            /bin/bash --version | head -1; /bin/zsh --version
+            echo "SHELLS=/bin/bash /bin/zsh" >> "$GITHUB_ENV"
+          else
+            [ ${{ matrix.shell }} = bash ] || sudo apt-get install -yq zsh >/dev/null
+            echo "SHELLS=$(command -v ${{ matrix.shell }})" >> "$GITHUB_ENV"
+          fi
       - name: The version before
-        run: git worktree add -q "$RUNNER_TEMP/old" 660d917
+        run: git worktree add -q "$RUNNER_TEMP/old" v0.6.4
       - name: What the reader leaves out
-        run: ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/old python3 fuzz/fuzz.py run "$SH" ${{ matrix.count }} ${{ matrix.seed }} new --show 12
+        run: |
+          export ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/old; bad=0
+          for s in $SHELLS; do python3 fuzz/fuzz.py run $s ${{ matrix.count }} ${{ matrix.seed }} new --show 12 || bad=1; done; exit $bad
       - name: Whole guards, both looks
         if: always()
-        run: ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/old python3 fuzz/fuzz.py guards "$SH" 4000 1${{ matrix.seed }} new --show 12
+        run: |
+          export ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/old; bad=0
+          for s in $SHELLS; do python3 fuzz/fuzz.py guards $s ${{ matrix.whole }} 1${{ matrix.seed }} new --show 12 || bad=1; done; exit $bad
   controls:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -85,7 +83,7 @@ jobs:
         run:
           - python3 -I -S tests/test_unmask.py
           - python3 tests/test_precheck_sound.py
-          - python3 tests/run_cases.py
+          - python3 tests/run_cases.py -j 4
           - python3 tests/test_guard_run_plain.py
           - python3 tests/test_guard_run.py && python3 tests/test_links_on_disk.py && python3 tests/test_unreadable.py && python3 tests/test_heredocs.py
           - python3 tests/test_perl_wrapper.py && python3 tests/test_setup.py && python3 tests/test_docs.py

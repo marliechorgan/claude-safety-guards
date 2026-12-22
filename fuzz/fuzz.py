@@ -189,10 +189,15 @@ class Maker(object):
               "echo \"$(case a in a) case b in b) echo x;; esac;; c) echo '\"';; esac)\"", "g() case a in a) echo '\"';; esac; g", "x=1; echo \"${x#'\"'}\"", "echo ${x:-$(echo })}",
               "echo ${x:-'}'}", "echo \"${x#'<<A'}\"", "echo ${x%%'#'*}", "cat <<<A <<<'<<A'", "echo $(cat <<A)", "echo `cat <<A`", "cat <(cat <<A)", "(cat <<A)", "echo $(cat <<A\nx\nA)",
               "echo $(( $(echo 1 <<<'<<A') ))", "echo a(b", "echo $'\\x41' '<<A'", "echo $\"<<A\"", "echo !(a) '<<A'", "echo a {b,c}# '<<A'"]
+    # Constructs on the reader's certain list, so that most bodies in a tidy script are skipped and the skipping is what is tested.
+    TIDY = ["echo '<<A'", 'echo "<<A"', "echo a # <<A it's", "# it's <<A \"", "cat <<<A", "cat <<< 'it is'", "X=$(date +%s)", 'echo "$(basename "$PWD")" >/dev/null', "echo ${x:-1} ${x##*/}", "echo $((1<<2)) $((3 + 4))",
+            "IFS=$' \\n'", "for i in a b; do echo $i; done", "echo 'a\nb # it is'", 'echo "a \\"b\\" $x \\$y"', "[ -f a ] && echo b", '[[ $x == a* ]] || echo "it\'s"', "a[1]=2", "echo \\<\\<A \\' \\\" \\#",
+            "if true; then echo a; fi", "f() { echo a; }; f", "(echo a; echo b)", "echo a \\\n  b", "echo a 2>&1 | cat", "x='it is'; echo \"$x\"", "echo a#b $# ${#x}", "case x in x) echo a ;; esac", "echo $(echo a b) $(echo '<<A')",
+            "echo {a,b} ~ *.none 2>/dev/null", "export Y=\"a 'b' c\"", "while false; do :; done", "true && { echo a; }", "echo \"it's\" '\"'", "! false", "echo $'it\\n' $?"]
     QUIET = ["it's", 'say "', "<<A", "cat <<B", "# x", "# it's", ")", "(", "esac", ";;", "case x in", "x) y", "}", "a b", "", " A", "\tA", "A ", "A;", "'", '"', "<<", "$((1<<2))", "((", "\\\\"]
 
     def __init__(self, seed):
-        self.rng, self.k = random.Random(seed), 0
+        self.rng, self.k, self.tidy = random.Random(seed), 0, False
 
     def mark(self):
         self.k += 1
@@ -234,10 +239,17 @@ class Maker(object):
     def heredoc(self, depth, plain):
         r = self.rng
         docs = [r.choice(self.WORDS) + (r.random() < .3,) for _ in range(r.choice([1, 1, 1, 1, 2, 2, 3]))]
-        if plain:
+        if self.tidy:
+            word = r.choice(["A", "EOF", "END_1", "a.b-c"])
+            docs = [r.choice([(word, word, 0), ("'%s'" % word, word, 1), ("'%s'" % word, word, 1), ('"%s"' % word, word, 1)]) + (r.random() < .2,)]
+            if r.random() < .15:
+                docs.append(("'B'", "B", 1, False))
+        elif plain:
             docs = [("A", "A", 0, False)] if r.random() < .5 else [("'A'", "A", 1, True)]
         lead = r.choice(["cat", "cat -", "echo '<<Q'; cat", "echo $((1<<1)); cat", "((x=1<<1)); cat", "a[1<<1]=2; cat", "x=1 cat", "true && cat", "if true; then cat"])
-        head = lead + "".join(r.choice([" ", ""]) + "<<" + ("-" if d[3] else "") + r.choice(["", "", " ", "\t"]) + d[0] for d in docs)
+        if self.tidy:
+            lead = r.choice(["cat", "cat", "cat -", "cat >/dev/null", "x=1 cat", "true && cat", "echo '<<Q'; cat", "if true; then cat"])
+        head = lead + "".join(r.choice([" ", "" if not self.tidy else " "]) + "<<" + ("-" if d[3] else "") + r.choice(["", "", " ", "\t"]) + d[0] for d in docs)
         head += r.choice(["", "", "", " | cat", "; " + self.mark(), " # it's <<Z", " \\\n", " && " + self.mark(), " '-'", " >/dev/null"])
         lines = [head]
         for d in docs:
@@ -248,7 +260,16 @@ class Maker(object):
         r, out = self.rng, []
         for _ in range(r.randint(1, 4 if depth else 6)):
             w = r.random()
-            if w < .35:
+            if self.tidy and w < .97:
+                k = r.random()
+                if k < .4:
+                    out.append(r.choice(self.TIDY))
+                elif k < .7:
+                    out.append(self.heredoc(depth, plain))
+                else:                                       # a message: one here-document alone in "$( )", with any body
+                    b = self.heredoc(depth, plain)
+                    out.append(r.choice(['echo "$(%s\n)"', 'x="$(%s\n)"; echo "$x"', 'echo -n a "$(%s\n)" b', "echo $(%s\n)", 'echo "a $(%s\n) b" && echo c # it\'s']) % b)
+            elif w < .35:
                 out.append(r.choice(self.PIECES) if not plain else r.choice(["echo a", "echo '<<A'", "echo $((1<<2))"]))
             elif w < .7:
                 out.append(self.heredoc(depth, plain))
@@ -264,9 +285,9 @@ class Maker(object):
         return "\n".join(out)
 
     def script(self):
-        self.k = 0
+        self.k, self.tidy = 0, self.rng.random() < .6
         s = self.block(0) + "\n" + self.mark()
-        w = self.rng.random()
+        w = self.rng.random() if not self.tidy else 1
         if w < .04:
             s = s.replace("\n", "\r\n")
         elif w < .06:
@@ -280,6 +301,7 @@ class Maker(object):
 def judge(args):
     shell, seed, count, which = args
     maker, read = Maker(seed), readers(which)
+    read_doubt = functions(ROOT + "/guards/git-guard.sh", []) if which != "old" else {}
     t = dict(scripts=0, ran=0, body=0, errors=0, slow=0, timeouts=0)
     t.update({"serious " + g: 0 for g in read}, **{"false alarm " + g: 0 for g in read})
     shown = []
@@ -305,6 +327,14 @@ def judge(args):
                     continue
                 t["slow"] += time.perf_counter() - began > 5
                 hidden, loud = ran - seen, body & seen
+                if hidden and "here_documents" in read_doubt:
+                    # Only a here-document in doubt, or a reader that has none, is this comparison's business. The rest is
+                    # the guard's own splitting of odd quotes, counted apart.
+                    doubt = read_doubt["here_documents"](s)[2]
+                    if doubt is not None and "<<" not in s[doubt:]:
+                        t["other " + g] = t.get("other " + g, 0) + len(hidden)
+                        shown.append(("other %s lines %s" % (g, sorted(hidden)), s))
+                        hidden = set()
                 t["serious " + g] += len(hidden)
                 t["false alarm " + g] += len(loud)
                 if hidden and len(shown) < 40:

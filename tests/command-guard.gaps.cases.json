@@ -7777,5 +7777,9 @@
   {"name": "here-document body: double-quoted end word", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<\"EOF\"\n`rm -rf ~/Documents`\nEOF"}}, "expect": "allow", "why": "nothing in this body runs"},
   {"name": "here-document body: escaped", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\n\\$(rm -rf ~/Documents)\nEOF"}}, "expect": "allow", "why": "nothing in this body runs"},
   {"name": "here-document body: escaped backticks", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\n\\`rm -rf ~/Documents\\`\nEOF"}}, "expect": "allow", "why": "nothing in this body runs"},
-  {"name": "here-document body: plain text", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\nrm -rf ~/Documents\nEOF"}}, "expect": "allow", "why": "nothing in this body runs"}
+  {"name": "here-document body: plain text", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\nrm -rf ~/Documents\nEOF"}}, "expect": "allow", "why": "nothing in this body runs"},
+  {"name": "a $( ) over lines that starts with echo: bare", "payload": {"tool_name": "Bash", "tool_input": {"command": "x=$(echo a\nrm -rf $HOME/Documents)"}}, "expect": "block", "why": "the second line is a command of its own"},
+  {"name": "a $( ) over lines that starts with echo: quoted", "payload": {"tool_name": "Bash", "tool_input": {"command": "echo \"$(echo a\nrm -rf $HOME/Documents)\""}}, "expect": "block", "why": "the same in double quotes"},
+  {"name": "a $( ) over lines that starts with echo: harmless", "payload": {"tool_name": "Bash", "tool_input": {"command": "x=$(echo a\necho b)"}}, "expect": "allow", "why": "two echoes"},
+  {"name": "a $( ) over lines that starts with echo: one line", "payload": {"tool_name": "Bash", "tool_input": {"command": "echo $(echo rm -rf $HOME/Documents)"}}, "expect": "allow", "why": "echo prints it"}
 ]

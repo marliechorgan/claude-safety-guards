@@ -61,8 +61,19 @@ jobs:
       - uses: actions/checkout@v4
       - name: Failure tests
         run: python3 tests/test_judge.py --faults
+  linux-odd-starts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+          path: base
+      - name: A hook started in odd conditions never becomes an allow
+        run: python3 test-kit/odd-starts.py base .
   macos:
-    needs: [linux, linux-faults]
+    needs: [linux, linux-faults, linux-odd-starts]
     strategy:
       fail-fast: false
       matrix:
@@ -107,7 +118,7 @@ jobs:
           name: answers-macos-latest-${{ strategy.job-index }}
           path: "*.jsonl"
   macos-faults:
-    needs: [linux, linux-faults]
+    needs: [linux, linux-faults, linux-odd-starts]
     runs-on: macos-latest
     timeout-minutes: 45
     steps:

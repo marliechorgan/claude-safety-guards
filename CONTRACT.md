@@ -15,6 +15,7 @@ Every guard in this plugin follows this contract, so the wrapper, the tests and 
 
 - Without `"onFailure": "block"`, Claude Code lets a command run when its hook passes the hook timeout, and a short command can be shaped to make a parser slow, so a timeout is a bypass anyone can force. A guard therefore judges in a child process and stops it after 5 s; a Bash command over 256 KB (262,144 bytes) is not read at all. Either way the guard **blocks** with class `TOO_COMPLEX` and a `DO THIS INSTEAD:` line (split the command, or ask the person to run it). No override applies.
 - Trade-off, in one line: this is the one place the guards fail closed, because a timeout is attacker-forceable while an honest command almost never comes near 5 s or 256 KB.
+- `guard-run.sh` reads at most 10 MB of a call. A longer one is refused as `[payload-too-large]`, so endless input cannot fill the disk. A tool result handed to `ingress-guard` is the exception: refusing it would lose it, so it goes through with a note that it was not scanned, and a `break` row is written.
 - A value a command builds in a variable (`a=$a$a`) is followed up to 256 KB per word; past that it is unknown, exactly as a `$(...)` result is, and all expansions in one command together may take in 16 MB before the command is refused as `TOO_COMPLEX`.
 - `ingress-guard` never blocks: past its budget it passes the result through with a note that it went unscanned.
 - Tests may lower the two limits with `CLAUDE_SAFETY_BUDGET_SECONDS` and `CLAUDE_SAFETY_MAX_INPUT_BYTES`; a value above the default is ignored, so the environment can never loosen a guard.
@@ -91,7 +92,7 @@ Every call also gets one row in a daily `calls-YYYY-MM-DD.jsonl`, whatever the v
 | Field | Meaning |
 |---|---|
 | `ts`, `guard`, `rc`, `tool`, `cwd`, `unattended` | As in `ledger.jsonl` |
-| `outcome` | `allow`, `block` (a guard's own reason), `refuse-time` (any `[TOO_COMPLEX]` refusal, the guard's or the wrapper's), `refuse-integrity` (guard missing or damaged, no payload, library incomplete), `ask`, `break`, or `stopped` (the wrapper was ended by `TERM`, `HUP` or `INT`, as a hook stopped at its timeout may be; how Claude Code stops one is not documented, and a `SIGKILL` cannot be recorded) |
+| `outcome` | `allow`, `block` (a guard's own reason), `refuse-time` (any `[TOO_COMPLEX]` refusal, the guard's or the wrapper's), `refuse-integrity` (guard missing or damaged, no payload, a payload over 10 MB, library incomplete), `ask`, `break`, or `stopped` (the wrapper was ended by `TERM`, `HUP` or `INT`, as a hook stopped at its timeout may be; how Claude Code stops one is not documented, and a `SIGKILL` cannot be recorded) |
 | `class` | The bracketed class of the reason (`DELETE`, `TOO_COMPLEX`, ...) when the outcome is not `allow` or `stopped` |
 | `session_id`, `tool_use_id`, `event` | From the hook payload, so a row can be joined to the session's transcript and the seven guards' rows for one call grouped |
 | `version`, `copy`, `guard_sha` | The release (`plugin.json`, or the `VERSION` file the managed installer writes), `plugin` or `managed`, and the first 12 hex digits of the SHA-256 of the guard file |

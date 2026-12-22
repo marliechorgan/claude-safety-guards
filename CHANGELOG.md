@@ -15,6 +15,15 @@
 - Commands a skill runs while it loads are judged. They never passed the hooks for tool calls. Claude Code 2.1.332 added the `PreSkillShellCommand` event for them, and the seven shell guards are wired to it. An older Claude Code ignores the entry in a plugin; in a settings file it also shows a warning at the start of a session, so `managed/install.sh` leaves it out unless it finds 2.1.332 or later, and says so.
 - `setup.sh selftest` sends each sample the way the hooks do and fails when a harmful sample is refused for another reason than the guard's own rule.
 
+## 0.6.5
+
+In short: two ways a command could go unjudged are closed. Upgrading is recommended for everyone.
+
+- **Security fix: every line the shell runs is judged, whatever the line before it looks like.** The seven shell guards skip the body of a here-document, because it is text handed to a program. They found it by its marks, and some ordinary code and quoted text has the same marks without being one, so lines after it could be skipped as well. All releases so far are affected. The guards now read here-documents as the shell does: where one starts, what ends it, and which of several it is.
+  - It works the other way too: some harmless here-documents that were refused are now allowed, such as two on one line.
+  - A body that a shell reads is still judged.
+  - The reader is the same text in all seven guards. `tests/test_heredocs.py` checks that and tests it row by row. 161 new cases: 91 commands that 0.6.4 lets through, and 70 harmless ones.
+- **A second look that breaks is a refusal, `[second-look-broke]`.** When the library that re-spells a command, or a guard judging the plain spelling, ended in an error, the first look's allow used to stand and the log got a `break` row. Now the command is refused and the row is still written. Nobody has looked for the disguise at that point. An ordinary command that never needs the second look is not affected. If it happens to every command, the message says how to repair or switch off the plugin.
 ## 0.6.4
 
 In short: five ways a command could get past a guard are closed, a busy machine no longer makes the guards refuse, and the README is a third of its length. Upgrading is recommended.

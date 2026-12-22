@@ -7,6 +7,7 @@ Swarm Protect: a Claude Code marketplace (`swarm-protect`) holding one plugin, `
 - `python3 tests/test_judge.py`: `guards/judge.py`, which the shipped hooks run, on every case and on every way it can fail. When a guard's shell part changes, bring `SETTINGS` in `judge.py` in line first, then the hash in the test. `python3 tests/plant_breaks.py` (macOS) plants a break for each of its tests and fails unless every one is caught; `python3 tests/test_shadow.py` covers `test-kit/shadow.py`.
 - `python3 tests/test_guard_run_plain.py`, `python3 tests/test_precheck_sound.py` and `python3 -I -S tests/test_unmask.py`: the wrapper's plain-spelling second pass, its shortcut (it must never skip a command `lib/unmask.py` rewrites: add a new word the library looks through to the shortcut in `guards/guard-run.sh` and in `guards/judge.py`) and the library itself.
 - `python3 tests/test_links_on_disk.py`: command-guard follows links that are already on disk, with and without a wildcard.
+- `python3 tests/test_heredocs.py`: the reader of here-documents is the same text in every Bash guard, and which lines it takes for a body.
 - `python3 tests/test_unreadable.py`: every guard refuses a call it cannot read.
 - `python3 tests/test_perl_wrapper.py`: the perl timeout idiom reader is the same text in every Bash guard and in `lib/unmask.py`, its grammar, and Monitor payloads.
 - `python3 tests/test_setup.py`: the doctor, the install self-test, the first-run replay and `setup.sh`.

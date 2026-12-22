@@ -16,6 +16,7 @@ python3 tests/test_guard_run_plain.py   # the wrapper's second look at the plain
 python3 tests/test_precheck_sound.py    # its shortcut skips no tested command the library rewrites
 python3 -I -S tests/test_unmask.py      # the library that re-spells a command plainly
 python3 tests/test_links_on_disk.py    # command-guard follows links already on disk, with and without a wildcard
+python3 tests/test_heredocs.py         # which lines are a here-document's body, the same reader in every guard
 python3 tests/test_unreadable.py       # every guard refuses a call it cannot read
 python3 tests/test_perl_wrapper.py      # the perl timeout idiom's one grammar, and Monitor payloads
 python3 tests/test_setup.py             # the doctor, the self-test and setup.sh

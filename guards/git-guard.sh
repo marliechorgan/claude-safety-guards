@@ -495,9 +495,9 @@ def here_runs(body):
             run, i = here_tick(body, i)
             found.append(run)
         elif not body.startswith("(", i):   # $(( 1 + $(cmd) )): go on inside it
-            j = here_close(body, i) or len(body) + 1
-            if re.search(r"\bcase\b|#|<<", body[i:j]):
-                j = len(body) + 1           # its end is not certain: the rest of the body is judged with it
+            j = here_close(body, i)
+            if not j or re.search(r"\bcase\b|#|<<", body[i:j]):
+                return found + [body[i:]]   # its end is not certain: the rest of the body is judged with it
             found.append(body[i:j - 1])
             i = j
 

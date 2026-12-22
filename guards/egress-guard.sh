@@ -1470,3 +1470,14 @@ msg.append("DO THIS INSTEAD: " + "; ".join(hint[c] for c in codes if c in hint) 
 sys.stderr.write("\n".join(msg) + "\n")
 sys.exit(2)
 PY
+RC=$?
+if [ "$JUDGE" != - ]; then
+  # extras.py says 10 when it allows. A 0 is not its answer: a damaged copy can end that way.
+  if [ "$RC" = 10 ]; then exit 0; fi
+  if [ "$RC" = 0 ]; then
+    echo "BLOCKED by egress-guard [library-incomplete]: the safety plugin's library 'extras.py' gave no answer, so this command cannot be judged and is refused." >&2
+    echo "DO THIS INSTEAD: stop and tell the user: the guards' files need repair (reinstall or update the plugin)." >&2
+    exit 2
+  fi
+fi
+exit "$RC"

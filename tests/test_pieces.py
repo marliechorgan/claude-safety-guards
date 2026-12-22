@@ -122,6 +122,10 @@ DOUBT = [
 MARK = "echo RAN"
 # (name, text, the number of the marked line, which bash 3.2, bash 5 or zsh runs)
 RUN = [
+    ("$'a\\' then a body", "echo $'a\\'\ncat <<A\n'; echo RAN\nA", 2),
+    ("$'a\\' then a # line", "echo $'a\\'\n# '; echo RAN", 1),
+    ("a case arm in \"$( )\", then a body", "echo \"$(case a in a) echo \" b\ncat <<A\n\"; echo RAN\nA\n;; esac)\"", 2),
+    ("a case arm in \"$( )\", then a # line", "echo \"$(case a in a) echo \" b\n# \"; echo RAN\n;; esac)\"", 1),
     ("word: escaped quote", "cat <<\"a\\\"b\"\nx\na\"b\necho RAN\nZ\na\\b\nx\nab", 3),
     ("word: ansi escape", "cat <<$'\\x45OF'\nx\nEOF\necho RAN\nZ\n\\x45OF", 3),
     ("word: $(..)", "cat <<$(foo)\nx\n$(foo)\necho RAN\nZ\n$", 3),
@@ -280,17 +284,18 @@ def driver():
         shutil.copy(os.path.join(ROOT, "lib", "unmask.py"), os.path.join(base, "lib"))
         with open(os.path.join(ROOT, "guards", "git-guard.sh"), encoding="utf-8") as fh:
             real = fh.read()
+        ending = real[real.rindex("\nPY\n") + 4:]
         launcher = real[real.index("JUDGE=-"):real.index("<<'PY'\n") + 7]
         env = {"HOME": os.path.join(base, "home"), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TMPDIR": base,
                "CLAUDE_SAFETY_LOG_DIR": os.path.join(base, "logs")}
 
-        def ask(command, plant="", copy=True, wrapper=False, stub=True, bare=False, path=None, limits=None):
+        def ask(command, plant="", copy=True, wrapper=False, stub=True, bare=False, path=None, limits=None, hook=None):
             with open(guard, "w", encoding="utf-8") as fh:
-                fh.write("#!/bin/bash\nHOOK_INPUT=\"$(cat)\"\n" + (launcher.replace("JUDGE=\"", "UNUSED=\"") if bare else launcher) + STUB % plant + "PY\n# guard-end\n" if stub else real)
+                fh.write("#!/bin/bash\nHOOK_INPUT=\"$(cat)\"\n" + (launcher.replace("JUDGE=\"", "UNUSED=\"") if bare else launcher) + STUB % plant + "PY\n" + (ending or "# guard-end\n") if stub else real)
             os.chmod(guard, 0o755)
             if copy:
                 shutil.copy(os.path.join(ROOT, "lib", "extras.py"), lib)
-            args = ["bash", os.path.join(ROOT, "guards", "guard-run.sh"), guard] if wrapper else ["bash", guard]
+            args = ["bash", os.path.join(ROOT, "guards", "guard-run.sh"), guard] + (["--hook-timeout", hook] if hook else []) if wrapper else ["bash", guard]
             p = subprocess.run(args, input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": base,
                                                        "tool_input": {"command": command}}),
                                capture_output=True, text=True, env=dict(env, PATH=path or env["PATH"], **(limits or {})), cwd=base, timeout=60)
@@ -330,14 +335,16 @@ def driver():
         ways = (("through the wrapper", dict(wrapper=True)), ("through the wrapper with no temporary folder", dict(wrapper=True, path=no_folder)),
                 ("started directly", {}))
         # any other cut leaves another last line as well (checked below), and the last line is what the launcher looks at
-        cuts = [("whole", len(rows))] + [("missing", None), ("empty", 0)] + [("cut after line %d" % n, n) for n in
+        cuts = [("whole", len(rows)), ("only the end line", ["# guard-end", ""]),
+                ("without its last part but with the end line", rows[:rows.index('if __name__ == "__main__":')] + ["# guard-end", ""])]
+        cuts += [("missing", None), ("empty", 0)] + [("cut after line %d" % n, n) for n in
                                                                               (1, len(rows) // 2, rows.index('if __name__ == "__main__":'), len(rows) - 3, len(rows) - 2)]
         for what, n in cuts:
             if n is None:
                 os.remove(lib)
             else:
                 with open(lib, "w", encoding="utf-8") as fh:
-                    fh.write("\n".join(rows[:n]) + ("" if n == len(rows) else "\n" if n else ""))
+                    fh.write("\n".join(n) if isinstance(n, list) else "\n".join(rows[:n]) + ("" if n == len(rows) else "\n" if n else ""))
             for way, how in ways:
                 got = ask(opening + "ls", copy=False, **how)
                 check("extras.py %s, %s" % (what, way), got[0] == (0 if what == "whole" else 2), got)
@@ -345,6 +352,21 @@ def driver():
                 check("extras.py %s, a plain command %s" % (what, way), got[0] == 0, got)
         shown = [n for n in range(len(rows) - 1) if [x for x in rows[:n] if x][-1:] == ["# guard-end"]]
         check("no cut before the end leaves the end line last", shown == [], shown)
+
+        # the time the wrapper passes down: 5 s for the whole command and 2 to spare taken off what the hook has, and never 0
+        shutil.copy(os.path.join(ROOT, "lib", "extras.py"), lib)
+        told = os.path.join(base, "told")
+        for hook, want in (("600", "588"), ("30", "18"), ("10", "2"), ("7", "1"), ("2", "1"), ("1", "1")):
+            for way, path in (("", None), (" with no temporary folder", no_folder)):
+                ask(opening + "ls", "open(%r, 'w').write(os.environ.get('CLAUDE_SAFETY_CLOCK_SECONDS', 'unset'))" % told, wrapper=True, path=path, hook=hook)
+                with open(told, encoding="utf-8") as fh:
+                    got = fh.read()
+                check("a hook of %s s passes down %s%s" % (hook, want, way), got == want, got)
+        for given, want in (("0", 1.0), ("-3", 1.0), ("", 20.0), ("x", 20.0), ("7", 7.0), ("9999", 600.0)):
+            os.environ["CLAUDE_SAFETY_CLOCK_SECONDS"] = given
+            got = extras.seconds("CLAUDE_SAFETY_CLOCK_SECONDS", 20.0, 600.0)
+            check("%r seconds left is read as %s" % (given, want), got == want, got)
+        del os.environ["CLAUDE_SAFETY_CLOCK_SECONDS"]
 
         # the real git-guard: overrides and the log
         for f in os.listdir(os.path.join(base, "logs")):

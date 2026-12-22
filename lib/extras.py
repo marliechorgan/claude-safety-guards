@@ -20,6 +20,7 @@ import sys
 # may be read wrongly. A # may start a comment or not, which matters when a command can follow it on the line.
 MISREAD = re.compile(r"""<<|(?:[$<>]\(|`|\$\{).*?['"`#\\\n]|\#[^\n#;|&]*[;|&]""", re.S)
 MAX_PIECES = 40000
+ALLOWED = 10                                    # how this file ends when it allows. The launcher refuses a 0: a damaged file ends that way
 FEW = 60                                        # as many lines are judged one at a time when the guard lost its place
 ROOM = 200000                                   # characters of one text: a guard refuses a command of 256 KB
 # A command each guard refuses whatever its settings. Put after a text the guard has allowed, it must be refused. If it is not, the
@@ -171,14 +172,17 @@ def here_documents(text, quotes=None):
 
 def here_after(text, doubt, reach):
     """Where reading may start afresh after a doubt: on the next line, if the doubtful lines close by every count there is, so that
-    whatever they mean they are over. None when they do not, or hold a <<."""
+    whatever they mean they are over. None when they do not, or hold a << or the word case, whose ) pairs with nothing. A quote
+    after a backslash ends '...' but not $'...', so the quotes must be even with such ones and without."""
     at, end = text.rfind("\n", 0, doubt) + 1, max(doubt, reach)
     for _ in range(30):                     # they may close a few lines further down
         end = text.find("\n", end)
         part = text[at:end]
-        if end < 0 or "<<" in part:
+        if end < 0 or "<<" in part or re.search(r"\bcase\b", part):
             return None
+        unescaped = re.sub(r"\\.", "", part, flags=re.S)
         if (not part.endswith("\\") and not ticks(part) and all(part.count(a) == part.count(b) for a, b in ("()", "[]", "{}"))
+                and not any(x.count(q) % 2 for x in (part, unescaped) for q in "'\"")
                 and closed(part)[1]):
             return end + 1
         end += 1
@@ -611,17 +615,19 @@ class Judge(object):
     def start(self):
         rc = self.whole()
         if rc:
-            sys.exit(rc)
+            sys.exit(rc if rc != ALLOWED else 1)
         try:
             self.data = json.loads(self.raw.decode("utf-8", "replace"))
             command = (self.data.get("tool_input") or {}).get("command") if self.data.get("tool_name") in ("Bash", "Monitor") else None
             if not isinstance(command, str) or not MISREAD.search(command):
-                return
+                sys.exit(ALLOWED)
             sys.stdout.flush()
             pid = os.fork()
             if not pid:
                 self.child(command)
             self.wait(pid)
+        except SystemExit:
+            raise
         except BaseException as e:
             self.stop("%s: %s" % (type(e).__name__, str(e)[:80]))
 
@@ -639,7 +645,7 @@ class Judge(object):
         signal.setitimer(signal.ITIMER_REAL, 0)
         if os.WIFSIGNALED(status):
             self.stop("it takes too long" if os.WTERMSIG(status) in (signal.SIGXCPU, signal.SIGKILL) else "signal %d" % os.WTERMSIG(status))
-        os._exit(2 if os.WEXITSTATUS(status) else 0)
+        os._exit(2 if os.WEXITSTATUS(status) else ALLOWED)
 
     def child(self, command):
         try:
@@ -659,12 +665,12 @@ class Judge(object):
 
 
 def seconds(name, default, most):
-    """A limit from the environment: never above `most`, and the default when it is not a number."""
+    """A limit from the environment: never above `most`, 1 when nothing is left, and the default when it is not a number."""
     try:
-        v = float(os.environ.get(name) or default)
+        v = float(os.environ.get(name, default))
     except ValueError:
         return default
-    return min(v, most) if v > 0 else default
+    return min(v, most) if v > 0 else 1.0
 
 
 if __name__ == "__main__":

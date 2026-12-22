@@ -726,7 +726,7 @@ if [ -z "$WORK" ]; then
     exit 2
   fi
   _extras_whole "$CALL"
-  export CLAUDE_SAFETY_CLOCK_SECONDS="$((LIMIT - 2))"
+  export CLAUDE_SAFETY_CLOCK_SECONDS="$((LIMIT > 7 ? LIMIT - 7 : 1))"
   printf '%s' "$CALL" | "$GUARD" "$@"
   RC=${PIPESTATUS[1]}
   case "$RC" in 0) ;; 2) GR_FINAL=1 _record block 2 ;; *) GR_FINAL=1 _record break "$RC" ;; esac
@@ -773,8 +773,9 @@ if [ -f "$UNMASK" ]; then
   fi
 fi
 _extras_whole "${PAYLOAD_TEXT:-#}"
-# How long the guard may take by the clock for judging in pieces, so that it refuses before this hook is stopped.
-export CLAUDE_SAFETY_CLOCK_SECONDS="$((LIMIT - 2))"
+# How long the guard may take by the clock for judging in pieces, so that it refuses before this hook is stopped. That count starts
+# after the whole command, which may have taken 5 seconds.
+export CLAUDE_SAFETY_CLOCK_SECONDS="$((LIMIT > 7 ? LIMIT - 7 : 1))"
 # The braces keep bash's own notice of a background job that died (the library, killed from outside) off stderr.
 # It runs in the background and is waited for, so a stop signal is handled at once (_stopped), not after it.
 { "$GUARD" "$@" < "$WORK/in" > "$WORK/out" 2> "$WORK/err" & GPID=$!; wait "$GPID"; RC=$?; } 2>/dev/null

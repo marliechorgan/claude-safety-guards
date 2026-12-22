@@ -9,6 +9,8 @@ In short: two ways a command could go unjudged are closed. Upgrading is recommen
   - A body that a shell reads is still judged.
   - The reader is the same text in all seven guards. `tests/test_heredocs.py` checks that and tests it row by row. 161 new cases: 91 commands that 0.6.4 lets through, and 70 harmless ones.
 - **A second look that breaks is a refusal, `[second-look-broke]`.** When the library that re-spells a command, or a guard judging the plain spelling, ended in an error, the first look's allow used to stand and the log got a `break` row. Now the command is refused and the row is still written. Nobody has looked for the disguise at that point. An ordinary command that never needs the second look is not affected. If it happens to every command, the message says how to repair or switch off the plugin.
+- The tests take less time: cases are judged several at once (`tests/run_cases.py -j N`), and on GitHub a newer push replaces the older one's run. No test was dropped.
+
 ## 0.6.4
 
 In short: five ways a command could get past a guard are closed, a busy machine no longer makes the guards refuse, and the README is a third of its length. Upgrading is recommended.

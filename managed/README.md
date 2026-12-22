@@ -42,24 +42,13 @@ Everything below is `root:wheel` and not writable by you.
 | `/Library/Application Support/ClaudeCode/claude-safety/config.json` | The config baked in at install time (`~/.config/claude-safety/config.json` if you have one, else the plugin's `config.example.json`) |
 | `/Library/Application Support/ClaudeCode/claude-safety/VERSION` | The release, which the managed copy's log rows name |
 
-The plugin's own hooks stay wired, but each one **stands down** when the managed copy will judge
-the call the same way, so a shell command runs seven guards, not fourteen (measured on one busy Mac:
-about 2.7 s of processor time per command for the managed copy alone, about 4.6 s for both). The
-plugin copy stands down for a call only when all of this holds, checked from root-owned files
-(any check it cannot make means the plugin copy runs):
-
-- the managed guard, `guard-run.sh`, `unmask.py` and `safety-config.py` are root-owned, not
-  writable by anyone else, and byte for byte the plugin's;
-- a root-owned managed settings file wires the managed launcher for this guard on this event and
-  tool, changed before the session began, and no managed file sets `disableAllHooks`;
-- the plugin's settings file (`config.json`) holds the same settings as the managed copy's, and the
-  session's `HOME` and `TMPDIR` are the launcher's.
-
-**What this loses:** a plugin update, or a change to your settings file, no longer adds a second,
-stricter check by itself. Until you run `./install.sh` again, the files differ, so the plugin copy
-runs again beside the managed one and a call needs both to allow it, as before. So tightening a
-guard in the plugin still takes effect at once; loosening one still needs a re-install. Each
-stand-down is logged as `stood-down` in the plugin's `calls-*.jsonl`.
+With the plugin on as well, both copies judge every call and a call needs both to allow it. That
+costs about twice the processor time (measured on one busy Mac: 4.6 s per command for both, 2.7 s
+for the managed copy alone). To run only the managed copy, check that it works
+(`./install.sh --verify`, then `/status` names the managed settings file as the source), then turn the plugin off:
+`claude plugin disable safety@swarm-protect`. Neither copy ever stands down by itself: Claude Code
+ignores this file when your organisation's server or a device-management profile sends a policy, and
+then only the plugin's hooks run.
 The managed copies log to `~/.local/state/claude-safety/managed/`, apart from the plugin's own log,
 so neither set of counts doubles.
 

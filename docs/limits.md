@@ -10,6 +10,7 @@ An agent that can write and run code can in principle do anything your user acco
 
 - **Override it.** Claude can re-run many blocked commands with the prefix `CLAUDE_GUARD_OVERRIDE='why' `, and the reason is logged. It writes the commands, so this is a logged speed bump, not a lock. It is never accepted for protected folders, disks, backups or the agent's own rules, nor for anything when `CLAUDE_SAFETY_UNATTENDED=1` is set. See [Settings](install.md#settings).
 - **Switch the plugin off,** if it is determined to: a plugin's hooks live in your settings. The macOS [managed install](../managed/) closes that. See [layer 5](layers.md).
+- **A policy from your organisation can replace the managed install.** Claude Code uses one source of managed settings: when your organisation's server or a device-management profile sends a policy, it ignores the settings file this package installs, hooks included. `/status` shows which source is active. Keep the plugin on there, or ask for these hooks to be added to that policy.
 
 ## Cloud, database and deploy commands
 

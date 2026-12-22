@@ -1,0 +1,322 @@
+name: everything
+# One run that shows what a release needs, item by item, for both ways the guards are started: guards/judge.py (what the hooks run) and
+# guards/guard-run.sh (one program for each guard, for hooks wired by hand and the way back). The last job is red unless every other
+# job ended in success: a skipped or cancelled job is not a pass.
+on:
+  push:
+    branches: [ci/release-round]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: everything
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash      # with pipefail: a check that fails before a | is a failure
+env:
+  LAST: v0.6.5
+  KEPT_RUN: "51032834132"      # a run of ci/compare on the same last release, whose answers fuzz/reuse.py may take over
+jobs:
+  checks:
+    name: 0 the project's own checks
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+        run:
+          - python3 -I -S tests/test_unmask.py && python3 tests/test_precheck_sound.py && python3 tests/test_shadow.py
+          - python3 tests/run_cases.py
+          - python3 tests/test_guard_run_plain.py && python3 tests/test_guard_run.py && python3 tests/test_links_on_disk.py && python3 tests/test_unreadable.py && python3 tests/test_pieces.py && python3 tests/test_perl_wrapper.py && python3 tests/test_setup.py && python3 tests/test_docs.py
+          - python3 tests/test_judge.py
+          - python3 test-kit/probe.py --guard guards/command-guard.sh --guard guards/config-guard.sh --guard guards/egress-guard.sh --guard guards/git-guard.sh --guard guards/listen-bind-guard.sh --guard guards/icloud-walk-guard.sh --guard guards/credential-guard.sh
+        include:
+          - {os: ubuntu-latest, run: python3 tests/plant_breaks.py}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: ${{ matrix.run }}
+  same-code:
+    name: 1 the guards' Python is the last release's
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: This branch is the release commit and nothing else but tests
+        run: |
+          C=$(cat fuzz/RELEASE); echo "release commit $C"
+          git merge-base --is-ancestor "$C" HEAD
+          git diff --stat "$C" HEAD
+          git diff --quiet "$C" HEAD -- . ':!fuzz' ':!.github/workflows'
+      - run: |
+          git worktree add -q "$RUNNER_TEMP/old" "$LAST"
+          python3 fuzz/same_code.py . "$RUNNER_TEMP/old"
+  old-against-new:
+    name: 2 nothing the last release refuses is allowed
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+        part: [1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 8/8]
+        kind: [cases]
+        include:
+          - {os: macos-latest, part: 1/8, kind: unattended}
+          - {os: ubuntu-latest, part: 1/8, kind: unattended}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    env:
+      MADE: ${{ matrix.os == 'macos-latest' && 400 || 3000 }}
+      WORKERS: ${{ matrix.os == 'macos-latest' && 2 || 4 }}
+      PART: ${{ matrix.part }}
+      KIND: ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {ref: "${{ env.LAST }}", path: base}
+      - name: The last release's own answers to the same cases, where an earlier run has kept them
+        if: runner.os == 'macOS'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir kept
+          gh run download "$KEPT_RUN" -R "$GITHUB_REPOSITORY" -p "$KIND-macos-latest-*" -D kept || echo "no kept answers: all are judged afresh"
+          python3 fuzz/reuse.py take base kept "$KIND" "$PART" "$MADE" old.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Answers of the last release, of judge.py and of guard-run.sh, every case of this part
+        run: |
+          for side in "base guard-run old" ". judge new-judge" ". guard-run new-run"; do
+            set -- $side
+            python3 test-kit/compare-runners.py run $1 --runner $2 --out $3.jsonl --part "$PART" --disguised "$MADE" $([ "$KIND" = cases ] || echo --unattended) --workers "$WORKERS" --seconds 6000 | tee $3.txt
+            grep -q " 0 left in this part" $3.txt
+          done
+      - name: The sample judged again gives the kept answers
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: python3 fuzz/reuse.py check old.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Every difference, the last release against judge.py
+        if: ${{ !cancelled() }}
+        run: python3 test-kit/compare-runners.py diff old.jsonl new-judge.jsonl --show 400 --least 250
+      - name: Every difference, the last release against guard-run.sh
+        if: ${{ !cancelled() }}
+        run: python3 test-kit/compare-runners.py diff old.jsonl new-run.jsonl --show 400 --least 250
+      - name: The two ways refuse the same
+        if: ${{ !cancelled() }}
+        run: python3 test-kit/compare-runners.py diff new-run.jsonl new-judge.jsonl --show 100 --least 250 --same
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.kind }}-${{ matrix.os }}-${{ strategy.job-index }}
+          path: "*.jsonl*"
+  planted-loss:
+    name: 2 the comparison sees a planted loss
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: git worktree add -q "$RUNNER_TEMP/old" "$LAST"
+      - run: python3 fuzz/planted_loss.py . "$RUNNER_TEMP/old"
+      - if: ${{ !cancelled() }}
+        run: python3 fuzz/planted_judge.py . "$RUNNER_TEMP/old"
+  random:
+    name: 3 random scripts against real shells
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, calls: 1500, seed: 101}
+          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, calls: 1500, seed: 102}
+          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, calls: 1500, seed: 103}
+          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, calls: 1500, seed: 104}
+          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, calls: 1500, seed: 105}
+          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, calls: 1500, seed: 106}
+          - {os: macos-latest, shell: both, count: 4000, whole: 1000, calls: 400, seed: 107}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: The shell, and the version before
+        run: |
+          git worktree add -q "$RUNNER_TEMP/old" "$LAST"
+          if [ "$RUNNER_OS" = macOS ]; then
+            /bin/bash --version; /bin/zsh --version
+            echo "SHELLS=/bin/bash /bin/zsh" >> "$GITHUB_ENV"
+          else
+            [ ${{ matrix.shell }} = bash ] || sudo apt-get install -yq zsh >/dev/null
+            echo "SHELLS=$(command -v ${{ matrix.shell }})" >> "$GITHUB_ENV"
+          fi
+          { echo "ROOT=$PWD"; echo "OLD_ROOT=$RUNNER_TEMP/old"; } >> "$GITHUB_ENV"
+      - name: Whole judge.py calls, a line the shell runs that the last release refuses and this allows
+        run: |
+          [ -n "$SHELLS" ] || exit 1
+          bad=0
+          for s in $SHELLS; do JUDGE=1 python3 fuzz/fuzz.py guards $s ${{ matrix.calls }} 3${{ matrix.seed }} --show 12 || bad=1; done; exit $bad
+      - name: With one guard's refusals dropped from the calls that goes red
+        if: ${{ !cancelled() }}
+        run: |
+          [ -n "$SHELLS" ] || exit 1
+          for s in $SHELLS; do JUDGE=1 python3 fuzz/fuzz.py dropped $s 480 4${{ matrix.seed }} || exit 1; done
+      - name: Whole guards, each on its own, the same question
+        if: ${{ !cancelled() }}
+        run: |
+          [ -n "$SHELLS" ] || exit 1
+          bad=0
+          for s in $SHELLS; do python3 fuzz/fuzz.py guards $s ${{ matrix.whole }} 1${{ matrix.seed }} --show 12 || bad=1; done; exit $bad
+      - name: With one guard's refusals dropped that goes red
+        if: ${{ !cancelled() }}
+        run: |
+          [ -n "$SHELLS" ] || exit 1
+          for s in $SHELLS; do python3 fuzz/fuzz.py dropped $s 480 2${{ matrix.seed }} || exit 1; done
+      - name: Each planted break in the pieces is seen
+        if: ${{ !cancelled() }}
+        run: |
+          [ -n "$SHELLS" ] || exit 1
+          for s in $SHELLS; do python3 fuzz/fuzz.py controls $s || exit 1; done
+      - name: Gaps (counted; red only on an error, a slow script or too few markers)
+        if: ${{ !cancelled() }}
+        run: |
+          [ -n "$SHELLS" ] || exit 1
+          bad=0
+          for s in $SHELLS; do python3 fuzz/fuzz.py run $s ${{ matrix.count }} ${{ matrix.seed }} --show 8 || bad=1; done; exit $bad
+  rows:
+    name: 4 the reviewers' rows
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          git worktree add -q "$RUNNER_TEMP/old" "$LAST"
+          [ "$RUNNER_OS" = macOS ] || sudo apt-get install -yq zsh >/dev/null
+          { echo "ROOT=$PWD"; echo "OLD_ROOT=$RUNNER_TEMP/old"; } >> "$GITHUB_ENV"
+      - run: JUDGE=1 python3 fuzz/accept.py /bin/bash "$(command -v zsh)"
+      - if: ${{ !cancelled() }}
+        run: python3 fuzz/accept.py /bin/bash "$(command -v zsh)"
+  damaged:
+    name: 5 damaged and planted files, settings, kills, memory, odd starts
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: git worktree add -q "$RUNNER_TEMP/old" "$LAST"
+      - run: python3 fuzz/damaged.py .
+      - if: ${{ !cancelled() }}
+        run: python3 fuzz/files.py . copies
+      - if: ${{ !cancelled() }}
+        run: python3 fuzz/files.py . settings
+      - name: Both go red on the last release, which has neither protection
+        if: ${{ !cancelled() }}
+        run: |
+          for what in copies settings; do
+            if python3 fuzz/files.py "$RUNNER_TEMP/old" $what > out.txt 2>&1; then cat out.txt; echo "$what: NOT SEEN"; exit 1; fi
+            grep -c "^WRONG" out.txt
+          done
+      - name: A plain command costs what it did
+        if: ${{ !cancelled() }}
+        run: python3 fuzz/files.py . start "$RUNNER_TEMP/old"
+      - name: The failures judge.py has to refuse
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_judge.py --faults
+      - name: judge.py or a child of it killed at 360 moments
+        if: ${{ !cancelled() }}
+        run: python3 fuzz/killed.py .
+      - name: Less and less memory
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: python3 fuzz/memory.py .
+      - name: Both go red on a program that allows when its child dies or memory runs out
+        if: ${{ !cancelled() }}
+        run: |
+          python3 fuzz/plant_allows.py . "$RUNNER_TEMP/allows"
+          for what in killed.py memory.py; do
+            [ "$RUNNER_OS" = Linux ] || [ $what = killed.py ] || continue
+            if python3 fuzz/$what "$RUNNER_TEMP/allows" > out.txt 2>&1; then cat out.txt; echo "$what: NOT SEEN"; exit 1; fi
+            cat out.txt
+            grep -E "wrong: \[|for want of memory: \[" out.txt
+          done
+      - name: Odd starts
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: python3 test-kit/odd-starts.py "$RUNNER_TEMP/old" .
+  ordinary:
+    name: 6 ordinary commands, all seven guards
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          git worktree add -q "$RUNNER_TEMP/old" "$LAST"
+          { echo "ROOT=$PWD"; echo "OLD_ROOT=$RUNNER_TEMP/old"; } >> "$GITHUB_ENV"
+      - run: JUDGE=1 python3 fuzz/ordinary.py
+      - if: ${{ !cancelled() }}
+        run: python3 fuzz/ordinary.py
+  longest:
+    name: 7 the longest honest scripts
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          git worktree add -q "$RUNNER_TEMP/old" "$LAST"
+          { echo "ROOT=$PWD"; echo "OLD_ROOT=$RUNNER_TEMP/old"; } >> "$GITHUB_ENV"
+      - run: JUDGE=1 python3 fuzz/longest.py .
+      - if: ${{ !cancelled() }}
+        run: python3 fuzz/longest.py .
+      - name: For information, very long and odd texts
+        if: ${{ !cancelled() }}
+        run: |
+          python3 fuzz/longtime.py . || echo "see above"
+          python3 fuzz/fuzz.py time
+  installer:
+    name: 8 the managed installer, stopped after every step
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: From nothing and from three older releases, side by side; and once with a fault planted, which must be seen
+        run: |
+          for v in v0.6.1 v0.6.4 v0.6.5; do git worktree add -q "$RUNNER_TEMP/$v" $v; done
+          python3 fuzz/installer.py . fresh > fresh.txt 2>&1 & a=$!
+          python3 fuzz/installer.py . v0.6.1 "$RUNNER_TEMP/v0.6.1" > v0.6.1.txt 2>&1 & b=$!
+          python3 fuzz/installer.py . v0.6.4 "$RUNNER_TEMP/v0.6.4" > v0.6.4.txt 2>&1 & c=$!
+          python3 fuzz/installer.py . v0.6.5 "$RUNNER_TEMP/v0.6.5" > v0.6.5.txt 2>&1 & d=$!
+          python3 fuzz/installer.py . v0.6.5 "$RUNNER_TEMP/v0.6.5" --control > planted.txt 2>&1 & e=$!
+          bad=0
+          for p in $a $b $c $d $e; do wait $p || bad=1; done
+          for f in fresh v0.6.1 v0.6.4 v0.6.5 planted; do echo "=== $f"; cat $f.txt; done
+          exit $bad
+  verdict:
+    name: 9 every job finished and is green
+    needs: [checks, same-code, old-against-new, planted-loss, random, rows, damaged, ordinary, longest, installer]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 fuzz/verdict.py

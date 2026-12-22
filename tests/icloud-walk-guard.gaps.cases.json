@@ -366,5 +366,7 @@
   {"name": "here-document body: escaped", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\n\\$(find ~ -name x)\nEOF"}}, "expect": "allow", "why": "nothing in this body runs", "env": {"CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"}},
   {"name": "here-document body: escaped backticks", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\n\\`find ~ -name x\\`\nEOF"}}, "expect": "allow", "why": "nothing in this body runs", "env": {"CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"}},
   {"name": "here-document body: plain text", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\nfind ~ -name x\nEOF"}}, "expect": "allow", "why": "nothing in this body runs", "env": {"CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"}},
-  {"name": "here-document body: quoted here-string", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<< '$(find ~ -name x)'"}}, "expect": "allow", "why": "nothing in this body runs", "env": {"CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"}}
+  {"name": "here-document body: quoted here-string", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<< '$(find ~ -name x)'"}}, "expect": "allow", "why": "nothing in this body runs", "env": {"CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"}},
+  {"name": "plain word 1", "payload": {"tool_name": "Bash", "tool_input": {"command": "grep -r token '>' $HOME/Documents"}}, "expect": "block", "why": "read as the shell reads it", "env": {"CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"}},
+  {"name": "plain word 2", "payload": {"tool_name": "Bash", "tool_input": {"command": "grep -r token src > $HOME/Documents/out.txt"}}, "expect": "allow", "why": "read as the shell reads it", "env": {"CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"}}
 ]

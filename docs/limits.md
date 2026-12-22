@@ -16,6 +16,10 @@ An agent that can write and run code can in principle do anything your user acco
 
 `aws`, `kubectl`, `terraform`, `psql`, `redis-cli`, `vercel` and the like are not read for what they would destroy. Nor are commands that kill processes.
 
+## Commands a skill runs while it loads
+
+A skill can hold commands that run before Claude sees it (`` !`command` `` in its file). They do not pass the hooks for tool calls, so the guards do not judge them. Read a skill before you install it.
+
 ## Speed
 
 - Claude Code runs the guards side by side, so a shell command waits roughly 0.15 to 0.2 seconds (129 to 224 ms for five guards on an M-series Mac, measured before two more guards were added).

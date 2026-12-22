@@ -739,7 +739,7 @@ _extras_whole() {
   local extras="${GUARD%/*}/../lib/extras.py"
   [ "${GUARD##*/}" != ingress-guard.sh ] && [ -e "$extras" ] || return 0
   case "$1" in
-    *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'*) _unmask_intact "$extras" && return 0 ;;
+    *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'* | *[\'\"\\][\<\>\;\&\|\(\)]* | *[\'\"\\][0-9][\<\>]*) _unmask_intact "$extras" && return 0 ;;
     *) return 0 ;;
   esac
   echo "BLOCKED by guard-run [library-incomplete]: the safety plugin's library 'extras.py' is empty or cut off, so this" \

@@ -1,7 +1,10 @@
 # Changelog
 
-## 0.7.0
+## 0.6.6
 
+In short: three ways a command could be judged wrongly are closed. Upgrading is recommended for everyone.
+
+- **Security fix: a quoted operator could hide what follows it.** In `git push '>' --force` the shell passes `>` on as a word. `git-guard` and `egress-guard` took it for a redirection, and lost what came after it. Now such a command is judged once more with that word made plain. Whatever 0.6.5 refuses is still refused.
 - The guards run their settings reader from its text on every call. Python kept a compiled copy of it in `lib/__pycache__`, and a copy put there by something else would have run in its place. 0.6.5 did this for commands judged in pieces only.
 - **A call is refused, `[settings-changed]`, when the safety settings change or go away while it is judged.** Three guards read the settings themselves and quietly used the built-in ones when the file or its reader had gone, as an update in the middle of a call can cause. A folder you had added to the protected list was then not protected for that call. Running the command again is enough.
 

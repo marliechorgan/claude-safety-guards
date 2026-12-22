@@ -46,7 +46,7 @@ export SAFETY_CFG_LIB
 # Only a command that is easily misread is judged once more in pieces (lib/extras.py). Any other runs as it always has.
 JUDGE=-
 case "$HOOK_INPUT" in
-  *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'*) JUDGE="$(dirname "$0")/../lib/extras.py" ;;
+  *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'* | *[\'\"\\][\<\>\;\&\|\(\)]* | *[\'\"\\][0-9][\<\>]*) JUDGE="$(dirname "$0")/../lib/extras.py" ;;
 esac
 if [ "$JUDGE" != - ] && [ "$(tail -n 1 "$JUDGE" 2>/dev/null)" != "# guard-end" ]; then
   echo "BLOCKED by icloud-walk-guard [library-incomplete]: the safety plugin's library 'extras.py' is missing, empty or cut off, so this command cannot be judged and is refused." >&2

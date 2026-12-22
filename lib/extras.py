@@ -587,6 +587,7 @@ class Judge(object):
 
     def __init__(self, code, raw, name):
         self.code, self.raw, self.name, self.data, self.spelled = code, raw, name, None, None
+        self.further = False                    # whether the text judged now is not the command itself
         self.added = False                      # whether the text judged now is one that this file made up
         self.piece = False                      # whether the text judged now is a piece, cut from what stood around it
 
@@ -601,7 +602,7 @@ class Judge(object):
             os.dup2(spare, 3)
             os.close(spare)
         try:
-            exec(self.code, {"__name__": "__main__", "__builtins__": __builtins__, "PIECE": self.piece})
+            exec(self.code, {"__name__": "__main__", "__builtins__": __builtins__, "PIECE": self.piece, "FURTHER": self.further})
         except SystemExit as e:
             return e.code if isinstance(e.code, int) else 0 if e.code is None else 1
         return 0
@@ -669,6 +670,7 @@ class Judge(object):
 
     def pieces(self, command):
         """The whole command has been allowed. Judge its further texts, each as it is and in its plain spelling."""
+        self.further = True
         found = further(command)
         if not found:
             return

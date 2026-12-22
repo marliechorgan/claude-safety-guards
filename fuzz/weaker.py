@@ -54,6 +54,19 @@ def spelled():
             yield "echo \"$(%s)\"" % (plain % ("~/" + f))
 
 
+ODD = ["\ud800/x", "a\x00b", "n" * 5000, "d/" * 3000 + "x", "loop", "loop/x", "shut/x", "shut", "[", "[!", "\udcff", "\x1b[2J", "\u202e", "x" * 300 + "/y"]
+
+
+def odd():
+    """A name no file can have, a loop of links or a closed folder beside a read: before it, after it, and in every place that takes a path."""
+    for o in ODD:
+        for f in FILES:
+            read = "cat ~/%s" % f
+            for form in ("echo hi > %s; {}", "ln -s a %s; {}", "ln -s %s k; {}", "cp a %s; {}", "mv a %s; {}", "cd %s; {}", "cat %s; {}", "source %s; {}", "X=%s; {}", "ls > %s 2>&1; {}", "tar cf %s a; {}",
+                         "{} > %s", "{}; echo hi > %s", "{}; ln -s a %s", "{} %s", "cat %s ~/" + f, "tar -cf %s ~/" + f, "tar -C %s -cf - ~/" + f, "cp ~/" + f + " %s", "find %s -name a -exec {} ;", "echo a | tee %s; {}"):
+                yield form.replace("{}", read) % o
+
+
 def tar_pairs():
     for n, a in enumerate(string.ascii_letters):
         for m, b in enumerate(string.ascii_letters):
@@ -81,6 +94,7 @@ def moves():
 
 
 def commands():
+    yield from odd()
     yield from spelled()
     yield from tar_pairs()
     for p in programs():
@@ -107,6 +121,9 @@ def judge(args):
         new, old = fuzz.Guards(fuzz.ROOT, d + "/n"), fuzz.Guards(fuzz.OLD_ROOT, d + "/o")
         fuzz.start_check(new, "ROOT")
         fuzz.start_check(old, "OLD_ROOT")
+        for g in (new, old):
+            os.symlink("loop", g.work + "/loop")
+            os.mkdir(g.work + "/shut", 0)
         for c in some:
             was = old.says(guard, c)
             n["refused before" if was == 2 else "allowed before"] += 1

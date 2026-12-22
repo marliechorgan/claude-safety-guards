@@ -9,6 +9,7 @@ Swarm Protect: a Claude Code marketplace (`swarm-protect`) holding one plugin, `
 - `python3 tests/test_links_on_disk.py`: command-guard follows links that are already on disk, with and without a wildcard.
 - `python3 tests/test_pieces.py`: a command that is easily misread is judged once more in pieces (`lib/extras.py`), and every way that can go wrong refuses.
 - `python3 tests/test_file_tools.py`: credential-guard on Claude's Read and Grep tools, with links on disk and other letter case, through both runners.
+- `python3 tests/test_reader_faults.py`: each function of credential-guard's reader is made to fail in turn; a read of a key or a `.env` file must still be refused.
 - `python3 tests/test_unreadable.py`: every guard refuses a call it cannot read.
 - `python3 tests/test_perl_wrapper.py`: the perl timeout idiom reader is the same text in every Bash guard and in `lib/unmask.py`, its grammar, and Monitor payloads.
 - `python3 tests/test_setup.py`: the doctor, the install self-test, the first-run replay and `setup.sh`.

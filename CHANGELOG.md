@@ -15,6 +15,7 @@ In short: a private key or cloud login can no longer be read through a link, an 
   - **One-liners.** A shell command written out in `python -c`, `perl -e`, `ruby -e`, `node -e`, `php -r` or `awk` code that hands it to `system`, `subprocess` or backticks.
   - **A folder that comes from a command.** `cat "$(echo ~)"/.ssh/id_rsa` and `cat $(git rev-parse --show-toplevel)/.env`: the end of the path names the file.
   - `credential_paths` entries may now be a plain file name (`prod.env`), protected in any folder against having its values shown.
+  - **When the guard cannot read a command.** It used to allow it, also when it had already found a read. Now what it found stands, and a command it cannot read that names a protected file is refused, `[UNREADABLE-COMMAND]`.
   - What is still not seen is listed in `docs/limits.md` ("Reading credentials").
 
 **Fixed**

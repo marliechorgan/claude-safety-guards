@@ -353,6 +353,7 @@ def fold(p):
 
 # ---------------------------------------------------------------- what is a credential file
 PRIV, CLOUD, OTHER, SECRET = "PRIVATE-KEY", "CLOUD-CREDENTIALS", "CREDENTIAL-FILE", "SECRET-FILE"
+UNREAD = "UNREADABLE-COMMAND"      # the reader failed on a text that names one of them
 # Used only when lib/safety-config.py cannot be read; keep in step with its credential_paths default.
 DEFAULT_PATHS = [
     "~/.ssh/*", "!~/.ssh/config", "!~/.ssh/config.d", "!~/.ssh/*known_hosts*", "!~/.ssh/authorized_keys",
@@ -833,7 +834,10 @@ def places(text, ctx):
 
 
 def link_key(p):
-    return fold(os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p)))
+    try:
+        return fold(os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p)))
+    except (OSError, ValueError):               # a name no file can have, such as half a Unicode pair
+        return fold(p)
 
 
 def classify_linked(path, ctx):
@@ -1658,6 +1662,8 @@ def scan(text, ctx, depth=0):
 
 # ---------------------------------------------------------------- dispatch
 HINTS = {
+    UNREAD: "split it into single commands, each with its quotes closed and without unusual characters, so that the one that names the "
+            "file can be judged by itself",
     PRIV: "never print or copy a private key; to check or use a key, ssh/ssh-add/ssh-keygen -l -f <key> work without showing it, "
           "and the .pub file can be read freely",
     CLOUD: "do not read cloud credential files; use the provider CLI with the configured profile (aws s3 ls, aws sts get-caller-identity) "
@@ -1675,6 +1681,8 @@ def block(findings, override_refused=False):
     msg = ["BLOCKED by credential-guard [%s]: this %s would %s: %s." % (
         "/".join(classes), "command" if SHELL_TOOL else TOOL + " call",
         "show the values in a secrets file" if classes == [SECRET] else "read or copy a credential file", detail)]
+    if classes == [UNREAD]:
+        msg = ["BLOCKED by credential-guard [%s]: this %s names a protected file, and the guard could not read it to its end." % (UNREAD, "command" if SHELL_TOOL else TOOL + " call")]
     if override_refused:
         msg.append("The CLAUDE_GUARD_OVERRIDE prefix was refused: this is an unattended run, so nobody is present to mean it.")
     tail = "; ".join(HINTS[c] for c in classes)
@@ -1709,6 +1717,33 @@ def judge_path(path, ctx):
         add(r[0], r[1], TOOL)
 
 
+def names_protected(text):
+    # The net under the reader, for when it fails: whether the text names a protected file, or the folder of one, in any plain spelling.
+    # It uses nothing of the reader, and a word too many costs little here: such a command could not be read at all.
+    raw = (os.environ.get("CG_PATHS") or "").splitlines() if os.environ.get("CG_PATHS_SET") == "1" else DEFAULT_PATHS
+    raw = [x.strip().lower() for x in raw if x.strip()]
+    keep, spare = [x for x in raw if x[0] != "!"], [x[1:].rsplit("/", 1)[-1] for x in raw if x[0] == "!"]
+    text = re.sub(r"/(\./)*/*", "/", re.sub(r"[\"'\\]", "", text)).lower()
+    words = [w.rstrip("/") for w in re.split(r"[\s;|&<>()`=,:@]+", text)]
+    home = os.path.expanduser("~").lower()
+    for e in keep:
+        folder, _, name = e.rpartition("/")
+        folder = re.sub(r"^(~|%s)/?" % re.escape(home), "", folder)
+        for w in words:
+            last = w.rsplit("/", 1)[-1]
+            if not folder:
+                hit = last[:1] == name[:1] and fnmatch.fnmatchcase(last, name)
+            elif w == folder or w.endswith("/" + folder):
+                return True                     # the folder itself
+            else:
+                at = ("/" + w).rfind("/" + folder + "/")
+                last = ("/" + w)[at + len(folder) + 2:].split("/")[0] if at >= 0 else ""
+                hit = bool(last) and fnmatch.fnmatchcase(last, name)
+            if hit and not any(fnmatch.fnmatchcase(last, s) for s in spare):
+                return True
+    return False
+
+
 override = None
 m = re.match(r"^\s*CLAUDE_GUARD_OVERRIDE=(?:'([^']*)'|\"([^\"]*)\"|(\S+))\s+", cmd)
 if m:
@@ -1721,10 +1756,14 @@ try:
         scan(cmd, ctx)
     else:
         judge_file_tool()
-except RecursionError:
-    allow()
 except Exception:
-    allow()        # a defect in the reader must never break ordinary work
+    # The reader failed: an open quote, a name no file can have, a defect. What it had found stands. If that is nothing, a command that
+    # names a protected file is refused, and any other goes on: a defect must not break ordinary work. A further text that lib/extras.py
+    # judges (FURTHER) can be half a command by nature, so there only a key that was found counts.
+    if globals().get("FURTHER"):
+        FINDINGS[:] = [f for f in FINDINGS if f[0] != SECRET]
+    elif not FINDINGS and names_protected(cmd if SHELL_TOOL else " ".join(str(v) for v in ti.values())):
+        FINDINGS.append((UNREAD, "it names a protected file", "not read to its end"))
 
 if not FINDINGS:
     allow()

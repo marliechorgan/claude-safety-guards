@@ -1,0 +1,19 @@
+name: second-look
+on:
+  push:
+    branches: [ci/second-look]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    strategy:
+      fail-fast: false
+      matrix:
+        workers: [2, 8, 24]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash ci/trapwindow.sh 3000
+        continue-on-error: true
+      - run: python3 ci/repeat.py 3000 ${{ matrix.workers }}

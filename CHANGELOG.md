@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.5
+
+In short: a command that is easily misread is now judged a second time in pieces, so that nothing on one line can hide the next. Upgrading is recommended for everyone.
+
+- **Security fix: some ordinary shell could hide the lines after it.** The seven shell guards read a command as a whole. Text that a here-document hands to a program, and quotes inside a `$( )`, could make them lose their place, and a dangerous command on a later line was then allowed. All releases so far are affected.
+  - The guards' own code still judges the whole command, exactly as in 0.6.4. Nothing it refuses is allowed now.
+  - If that allows, and the command holds something that is easily misread, the same code judges its lines once more, each closed in itself (`lib/extras.py`). Any refusal counts. An error, a limit, a damaged file or a line that cannot be read is a refusal too.
+  - After each text the guard has to recognise a check line that it always refuses. If it does not, it lost its place, and the lines are judged in smaller groups, down to one.
+  - Text in a here-document is left out only when it is certain that no shell runs it. Files, scripts, commit messages and pull request texts written that way are still allowed, also when they name a dangerous command.
+- **What this costs.** An ordinary call takes no longer. One with a `$( )`, a here-document or the like takes about 60 to 110 ms more processor time for the pieces, measured on a Mac. Without the stand-down check below, every call takes about 50 ms less than in 0.6.4. The time for the pieces is limited in processor time, so a busy machine is no reason to refuse. A script of 40 KB typed as one command takes `command-guard` about 2 seconds, and a much longer one can be refused. Harmless commands that 0.6.4 refused by mistake, such as two here-documents on one line, are still refused. In a harmless command that is easily misread, a dangerous command inside quotes can now be refused as well.
+- An unexpected error in `lib/unmask.py` counts as "could not check", so the command is refused.
+- **A second look that breaks is a refusal, `[second-look-broke]`.** When the library that re-spells a command, or a guard judging the plain spelling, ended in an error, the first look's allow used to stand and the log got a `break` row. Now the command is refused and the row is still written. Nobody has looked for the disguise at that point. An ordinary command that never needs the second look is not affected. If it happens to every command, the message says how to repair or switch off the plugin.
+- **A call over 10 MB is refused, `[payload-too-large]`.** The wrapper used to save whatever it was sent, without a limit, so endless input could fill the disk until the hook was stopped. A tool result of that size that comes back from the web still goes through, with a note that it was not scanned.
+- **No copy of the guards stands down for another.** The plugin copy did when the same managed copy was installed. That shows the file is there, not that Claude Code uses it: a policy sent by an organisation's server or by device management replaces it, and then nothing judged the call. With both on, both judge; `managed/README.md` says how to run only one.
+
 ## 0.6.4
 
 In short: five ways a command could get past a guard are closed, a busy machine no longer makes the guards refuse, and the README is a third of its length. Upgrading is recommended.

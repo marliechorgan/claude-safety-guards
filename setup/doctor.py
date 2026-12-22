@@ -191,9 +191,9 @@ def check(rows):
             problems.append("TWICE  %s runs %d times on %s %s: %s" % (
                 guard, len(srcs), event, "|".join(tools), "  AND  ".join(srcs)))
     if {r["layer"] for r in rows} == {"session", "managed"}:
-        notes.append("guards run from the managed settings and from one other place: that is the designed setup. "
-                     "Where the plugin copy is the same guard, wrapper, library and settings as the managed copy, it "
-                     "stands down and only the managed copy runs; otherwise both run and a call needs both to allow it")
+        notes.append("guards run from the managed settings and from one other place: both judge every call, and a call "
+                     "needs both to allow it. To save the time of the second, turn the plugin off once the managed "
+                     "copy is shown to work (managed/README.md)")
     # A wrapper told it has longer than the hook really waits (a hand copy whose timeout was lowered).
     for r in rows:
         told, real = r.get("told"), r.get("timeout")
@@ -241,6 +241,17 @@ def check(rows):
             elif reads_unmask and os.path.getsize(unmask) == 0:
                 problems.append("MISSING  library %s is empty; %s refuses every command it would read "
                                 "with it" % (unmask, runner))
+        # A guard hands a command with a $( ), a here-document or the like to lib/extras.py. Without that file it refuses them all.
+        extras = os.path.normpath(os.path.join(os.path.dirname(r["path"]), "..", "lib", "extras.py"))
+        try:
+            with open(r["path"], encoding="utf-8", errors="replace") as fh:
+                uses_extras = "lib/extras.py" in fh.read()
+        except OSError:
+            uses_extras = False
+        if uses_extras and extras not in done and not (os.path.isfile(extras) and os.path.getsize(extras)):
+            done.add(extras)
+            problems.append("MISSING  library %s is not there or empty; the guards refuse every command that holds a $( ), a "
+                            "here-document or the like" % extras)
     return problems, notes
 
 

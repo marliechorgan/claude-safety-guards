@@ -119,6 +119,39 @@ class GuardRunTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("no-payload", r.stderr)
 
+    # --- a call larger than the wrapper reads (10 MB): finite inputs, one byte over and just under ---
+    LIMIT = 10 * 1024 * 1024
+
+    def big(self, size):
+        head, tail = '{"tool_name": "Write", "tool_input": {"content": "', '"}}'
+        return head + "x" * (size - len(head) - len(tail)) + tail
+
+    def test_a_call_over_the_limit_is_refused(self):
+        guard = self.guard("#!/bin/bash\nwc -c >&2\nexit 0\n")
+        r = self.run_wrapper([guard], payload="x" * (self.LIMIT + 1))
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+        self.assertIn("BLOCKED by guard-run [payload-too-large]", r.stderr)
+        self.assertIn("DO THIS INSTEAD:", r.stderr)
+        self.assertEqual(self.activity()[-1][2], "absent")
+
+    def test_a_call_just_under_the_limit_reaches_the_guard_whole(self):
+        guard = self.guard("#!/bin/bash\nwc -c >&2\nexit 0\n")
+        r = self.run_wrapper([guard], payload=self.big(self.LIMIT))
+        self.assertEqual((r.returncode, r.stderr.strip()), (0, str(self.LIMIT)))
+
+    def test_a_large_call_to_a_missing_guard_is_cut_and_refused(self):
+        r = self.run_wrapper([os.path.join(self.base, "nope.sh")], payload="x" * (self.LIMIT * 2))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("[guard-absent]", r.stderr)
+
+    def test_a_large_result_is_never_lost(self):
+        guard = self.guard("#!/bin/bash\ncat > /dev/null\nexit 2\n", name="ingress-guard.sh")
+        r = self.run_wrapper([guard], payload="x" * (self.LIMIT + 1))
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertIn("not scanned", json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(self.activity()[-1][2], "break")
+        self.assertIn("over 10 MB", self.ledger()[-1]["reason"])
+
     def test_gate_no_argument(self):
         self.assert_absent([])
 
@@ -362,145 +395,15 @@ class CallLogTest(unittest.TestCase):
         self.assertEqual((self.calls()[0]["copy"], self.calls()[0]["version"]), ("plugin", plugin_version))
 
 
-# --- one copy runs: the plugin copy stands down when the managed copy judges the call the same way ----------
-@unittest.skipUnless(sys.platform == "darwin", "the managed copy is macOS only")
-class OneCopyTest(unittest.TestCase):
-    """A fake managed install in a temp folder, owned by this user, with the wrapper's three constants pointed at it.
-    Every case but one changes one thing the proof rests on, and the plugin guard must then run."""
-
-    def setUp(self):
-        self.base = os.path.realpath(tempfile.mkdtemp(prefix="one-copy-"))
-        self.home = os.path.join(self.base, "home")
-        self.mh = os.path.join(self.base, "ClaudeCode")
-        self.root = os.path.join(self.mh, "claude-safety")
-        self.plugin = os.path.join(self.base, "plugin")
-        self.logs = os.path.join(self.base, "logs")
-        self.ran = os.path.join(self.base, "guard-ran")
-        for d in (self.home, os.path.join(self.root, "guards"), os.path.join(self.root, "lib"),
-                  os.path.join(self.plugin, "guards"), os.path.join(self.plugin, "lib")):
-            os.makedirs(d)
+# --- both copies run: no copy stands down for another ---------------------------------------------------------
+class NoStandDownTest(unittest.TestCase):
+    def test_the_wrapper_never_looks_for_a_managed_copy(self):
+        # An installed managed copy is not proof that Claude Code runs it: a policy from an organisation's server or from
+        # device management takes the place of the managed settings file, and then this copy is the only one that judges.
         with open(WRAPPER, encoding="utf-8") as fh:
-            wrapper = fh.read()
-        for a, b in (('MANAGED_HOME="/Library/Application Support/ClaudeCode"', 'MANAGED_HOME="%s"' % self.mh),
-                     ("MANAGED_OWNER=0", "MANAGED_OWNER=%d" % os.getuid()),
-                     ('MANAGED_PY="/Library/Developer/CommandLineTools/usr/bin/python3"', 'MANAGED_PY="%s"' % sys.executable)):
-            self.assertEqual(wrapper.count(a), 1, a)
-            wrapper = wrapper.replace(a, b)
-        guard = '#!/bin/bash\ncat > /dev/null\necho ran >> "%s"\nexit 0\n' % self.ran
-        lib = os.path.join(os.path.dirname(HERE), "lib")
-        for top in (self.plugin, self.root):
-            self.write(os.path.join(top, "guards", "guard-run.sh"), wrapper, 0o755)
-            self.write(os.path.join(top, "guards", "g.sh"), guard, 0o755)
-            for name in ("unmask.py", "safety-config.py"):
-                shutil.copy(os.path.join(lib, name), os.path.join(top, "lib", name))
-        self.write(os.path.join(self.root, "managed-guard"), '#!/bin/bash -p\nexec env -i HOME="%s" true\n' % self.home, 0o755)
-        self.write(os.path.join(self.root, "config.json"), '{"egress_allowed_hosts": ["example.net"]}\n')
-        os.makedirs(os.path.join(self.home, ".config", "claude-safety"))
-        self.write(os.path.join(self.home, ".config", "claude-safety", "config.json"), '{"egress_allowed_hosts": ["example.net"]}\n')
-        self.settings({"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [
-            {"type": "command", "command": os.path.join(self.root, "managed-guard"), "args": ["g.sh", "--hook-timeout", "30"]}]}]}})
-        self.transcript = os.path.join(self.base, "transcript.jsonl")
-        self.write(self.transcript, "")
-        self.env = {"HOME": self.home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": os.confstr(65537),
-                    "CLAUDE_SAFETY_LOG_DIR": self.logs}
-
-    def tearDown(self):
-        shutil.rmtree(self.base, ignore_errors=True)
-
-    def write(self, path, text, mode=0o644):
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.chmod(path, mode)
-
-    def settings(self, d, name="managed-settings.json", age=3600):
-        path = os.path.join(self.mh, name)
-        self.write(path, json.dumps(d))
-        old = os.stat(path).st_mtime - age          # changed before the session began
-        os.utime(path, (old, old))
-        return path
-
-    def hooks_off(self):
-        os.makedirs(os.path.join(self.mh, "managed-settings.d"))
-        self.settings({"disableAllHooks": True}, name="managed-settings.d/zz.json")
-
-    def call(self, tool="Bash", wrapper=None, env=None):
-        payload = json.dumps({"session_id": "s", "tool_use_id": "t", "transcript_path": self.transcript,
-                              "hook_event_name": "PreToolUse", "tool_name": tool, "cwd": self.base,
-                              "tool_input": {"command": "ls"}})
-        if os.path.exists(self.ran):
-            os.remove(self.ran)
-        p = subprocess.run([BASH, wrapper or os.path.join(self.plugin, "guards", "guard-run.sh"),
-                            os.path.join(os.path.dirname(wrapper) if wrapper else os.path.join(self.plugin, "guards"), "g.sh")],
-                           input=payload, capture_output=True, text=True, env=dict(self.env, **(env or {})), cwd=self.base,
-                           timeout=60)
-        self.assertEqual((p.returncode, p.stderr), (0, ""))
-        return os.path.exists(self.ran)
-
-    def test_stands_down_when_the_managed_copy_is_the_same(self):
-        self.assertFalse(self.call(), "the plugin guard ran although the managed copy is the same")
-        import time
-        for _ in range(100):
-            rows = []
-            for f in glob.glob(os.path.join(self.logs, "calls-*.jsonl")):
-                rows += [json.loads(line) for line in lines(f)]
-            if rows:
-                break
-            time.sleep(0.1)
-        self.assertEqual([r["outcome"] for r in rows], ["stood-down"])
-
-    def test_runs_when_anything_differs(self):
-        cases = {
-            "managed guard differs": lambda: self.write(os.path.join(self.root, "guards", "g.sh"), "#!/bin/bash\nexit 0\n", 0o755),
-            "managed wrapper differs": lambda: self.write(os.path.join(self.root, "guards", "guard-run.sh"), "#!/bin/bash\nexit 0\n", 0o755),
-            "managed library differs": lambda: self.write(os.path.join(self.root, "lib", "unmask.py"), "# guard-end\n"),
-            "managed library missing": lambda: os.remove(os.path.join(self.root, "lib", "unmask.py")),
-            "managed guard writable by its group": lambda: os.chmod(os.path.join(self.root, "guards", "g.sh"), 0o775),
-            "managed folder writable by others": lambda: os.chmod(os.path.join(self.root, "guards"), 0o777),
-            "managed guard is a link": lambda: (os.remove(os.path.join(self.root, "guards", "g.sh")),
-                                                os.symlink(os.path.join(self.plugin, "guards", "g.sh"), os.path.join(self.root, "guards", "g.sh"))),
-            "settings wire another guard": lambda: self.settings({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-                {"type": "command", "command": os.path.join(self.root, "managed-guard"), "args": ["other.sh"]}]}]}}),
-            "settings wire another tool": lambda: self.settings({"hooks": {"PreToolUse": [{"matcher": "Write", "hooks": [
-                {"type": "command", "command": os.path.join(self.root, "managed-guard"), "args": ["g.sh"]}]}]}}),
-            "settings wire another event": lambda: self.settings({"hooks": {"PostToolUse": [{"matcher": "Bash", "hooks": [
-                {"type": "command", "command": os.path.join(self.root, "managed-guard"), "args": ["g.sh"]}]}]}}),
-            "settings wire another launcher": lambda: self.settings({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-                {"type": "command", "command": os.path.join(self.base, "managed-guard"), "args": ["g.sh"]}]}]}}),
-            "settings changed after the session began": lambda: self.settings(json.load(open(os.path.join(self.mh, "managed-settings.json"))), age=-5),
-            "a managed file switches hooks off": self.hooks_off,
-            "no managed settings": lambda: os.remove(os.path.join(self.mh, "managed-settings.json")),
-            "plugin settings stricter": lambda: self.write(os.path.join(self.home, ".config", "claude-safety", "config.json"), "{}\n"),
-            "launcher's home is another": lambda: self.write(os.path.join(self.root, "managed-guard"),
-                                                             '#!/bin/bash -p\nexec env -i HOME="/Users/someone" true\n', 0o755),
-        }
-        for name, change in cases.items():
-            with self.subTest(change=name):
-                self.tearDown()
-                self.setUp()
-                self.assertFalse(self.call(), "precondition: the unchanged copy stands down")
-                change()
-                self.assertTrue(self.call(), "the plugin guard must run when: " + name)
-
-    def test_runs_when_the_environment_differs_from_the_launchers(self):
-        # a temp folder or home that is not the launcher's, or settings the managed copy does not use (an empty file)
-        for env in ({"TMPDIR": self.base}, {"HOME": self.base}, {"CLAUDE_SAFETY_CONFIG": self.transcript}):
-            with self.subTest(env=sorted(env)):
-                self.assertTrue(self.call(env=env))
-
-    def test_runs_for_a_payload_without_event_or_transcript(self):
-        self.transcript = os.path.join(self.base, "no-such-transcript.jsonl")
-        self.assertTrue(self.call())
-
-    def test_runs_when_not_owned_by_the_managed_owner(self):
-        path = os.path.join(self.plugin, "guards", "guard-run.sh")
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read().replace("MANAGED_OWNER=%d" % os.getuid(), "MANAGED_OWNER=0")
-        for top in (self.plugin, self.root):
-            self.write(os.path.join(top, "guards", "guard-run.sh"), text, 0o755)
-        self.assertTrue(self.call(), "files owned by the user are not proof")
-
-    def test_the_managed_copy_itself_never_stands_down(self):
-        self.assertTrue(self.call(wrapper=os.path.join(self.root, "guards", "guard-run.sh")))
+            text = fh.read()
+        for word in ("/Library/Application Support/ClaudeCode", "managed-settings", "stood-down"):
+            self.assertNotIn(word, text)
 
 
 if __name__ == "__main__":

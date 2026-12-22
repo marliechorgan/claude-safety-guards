@@ -38,7 +38,17 @@ fi
 
 # The payload goes on fd 3 (a large command must not hit the argument-size limit);
 # the program comes on stdin.
-EGRESS_ALLOWED="$ALLOWED" python3 -I -S - 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
+# Only a command that is easily misread is judged once more in pieces (lib/extras.py). Any other runs as it always has.
+JUDGE=-
+case "$HOOK_INPUT" in
+  *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'*) JUDGE="$(dirname "$0")/../lib/extras.py" ;;
+esac
+if [ "$JUDGE" != - ] && [ "$(tail -n 1 "$JUDGE" 2>/dev/null)" != "# guard-end" ]; then
+  echo "BLOCKED by egress-guard [library-incomplete]: the safety plugin's library 'extras.py' is missing, empty or cut off, so this command cannot be judged and is refused." >&2
+  echo "DO THIS INSTEAD: stop and tell the user: the guards' files need repair (reinstall or update the plugin)." >&2
+  exit 2
+fi
+EGRESS_ALLOWED="$ALLOWED" python3 -I -S "$JUDGE" "$0" 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
 import json, os, re, shlex, sys, time
 
 # ---- Budget: the one place a guard fails closed (CONTRACT.md, "Time and size budget") ----
@@ -1460,3 +1470,14 @@ msg.append("DO THIS INSTEAD: " + "; ".join(hint[c] for c in codes if c in hint) 
 sys.stderr.write("\n".join(msg) + "\n")
 sys.exit(2)
 PY
+RC=$?
+if [ "$JUDGE" != - ]; then
+  # extras.py says 10 when it allows. A 0 is not its answer: a damaged copy can end that way.
+  if [ "$RC" = 10 ]; then exit 0; fi
+  if [ "$RC" = 0 ]; then
+    echo "BLOCKED by egress-guard [library-incomplete]: the safety plugin's library 'extras.py' gave no answer, so this command cannot be judged and is refused." >&2
+    echo "DO THIS INSTEAD: stop and tell the user: the guards' files need repair (reinstall or update the plugin)." >&2
+    exit 2
+  fi
+fi
+exit "$RC"

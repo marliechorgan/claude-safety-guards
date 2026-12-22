@@ -10,6 +10,7 @@ An agent that can write and run code can in principle do anything your user acco
 
 - **Override it.** Claude can re-run many blocked commands with the prefix `CLAUDE_GUARD_OVERRIDE='why' `, and the reason is logged. It writes the commands, so this is a logged speed bump, not a lock. It is never accepted for protected folders, disks, backups or the agent's own rules, nor for anything when `CLAUDE_SAFETY_UNATTENDED=1` is set. See [Settings](install.md#settings).
 - **Switch the plugin off,** if it is determined to: a plugin's hooks live in your settings. The macOS [managed install](../managed/) closes that. See [layer 5](layers.md).
+- **A policy from your organisation can replace the managed install.** Claude Code uses one source of managed settings: when your organisation's server or a device-management profile sends a policy, it ignores the settings file this package installs, hooks included. `/status` shows which source is active. Keep the plugin on there, or ask for these hooks to be added to that policy.
 
 ## Cloud, database and deploy commands
 
@@ -39,6 +40,8 @@ Variables, quoting, wrappers, `sh -c` and command substitution are followed by t
 - A command that cannot be split into words at all (one line with an unclosed quote or `$(`) gets the first verdict only, since bash and zsh refuse to run it.
 - Brace expansion stops at 4,096 words and a script handed to a shell is read up to 256 KB; when a loop or brace product or a script is too large to read in the work it allows, the command is refused as `[TOO_COMPLEX]`, not allowed, and so is one with a NUL character or a hook payload over 8 MiB.
 - One-liners in other languages (`python -c`, `perl -e`, and the rest) are not read by it, except the perl timeout idiom above, which it reads as the command it runs; they stay with the guards' own reading, described below.
+- If the library or a guard crashes while judging the plain spelling, the command is refused and the log gets a `break` row.
+- A command that is easily misread is judged a second time in pieces ([the rule](../CONTRACT.md#judged-in-pieces)), so a harmless one can be refused when a part of it, even inside quotes, is word for word a command a guard refuses. Two here-documents on one line are refused if the second holds such a line.
 - A missing `lib/unmask.py` switches the second look off without a message, as a wrapper deployed without it would behave; an empty or cut-short file is refused instead.
 - Keep the plugin folder among your `control_files` (the default list holds `~/.claude/plugins`), so the agent's own rules and the guards, library included, are not written by it.
 

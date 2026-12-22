@@ -4185,7 +4185,7 @@ def _plain_status(command):
     except (Bail, RecursionError, MemoryError):
         return "", "gave_up"
     except Exception:
-        return "", ("gave_up" if state["gave_up"] else "unsure")
+        return "", "gave_up"        # a fault in here: nobody has read the command, so it is never "nothing to see"
     if state["gave_up"]:
         return text, "gave_up"
     if text:
@@ -4240,10 +4240,8 @@ def main(argv):
             pass
         sys.stdout.write(line)
         sys.stdout.flush()
-    except (RecursionError, MemoryError):
-        return 3            # too deep or too big to read: gave up, never "nothing to see"
     except BaseException:
-        pass
+        return 3            # too deep, too big, or a fault in here: gave up, never "nothing to see"
     return 0
 
 

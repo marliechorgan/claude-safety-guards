@@ -31,6 +31,7 @@ import os
 import random
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -83,6 +84,7 @@ def load(name, path):
 
 um = load("unmask", LIB)
 kit = load("disguises", KIT)
+extras = load("extras", os.path.join(os.path.dirname(LIB), "extras.py"))
 if NULL:
     um.plain_form = lambda command: ""
     um._plain = lambda command, state=None: ""
@@ -150,7 +152,15 @@ class Segs(list):
     text = None
 
 
+def same_marks(text):
+    """<< with the blanks that may stand around it taken out: the library writes \\<<EOF as \\< <EOF, which is what the shell reads."""
+    return re.sub(r"[ \t]*<[ \t]*<[ \t]*", "<<", text) if text and "<" in text else text
+
+
 def segments(toks, text=None):
+    if text and same_marks(text) != text:
+        text = same_marks(text)
+        toks = tokens(text) or toks
     segs = Segs()
     segs.text = text
     cur = []
@@ -266,6 +276,7 @@ def top_level_cds(text):
 
 
 def recovers(ref_segs, got_text, check_statements=True):
+    got_text = same_marks(got_text)
     flat = tokens(got_text)
     if flat is None:
         return False, "plain form does not tokenise"
@@ -376,6 +387,14 @@ def nothing_to_strip(stage, text):
 
 
 def skip_reason(stage, text):
+    if stage == "bang" and text.startswith("#"):
+        return "the stage puts its ! in front of a comment, so it is on no command"
+    if stage == "func-def" and re.search(r"\bf\s*\(\)", text):
+        return "the stage wraps the command in a function called f, and the command defines one of that name itself"
+    if stage == "env-prefix" and re.match(r"[A-Za-z_]\w*\[[^\]]*\]=", text):
+        return "a prefix before an assignment is one more assignment: there is no command for it to hide"
+    if stage == "heredoc-sh" and re.search(r"^EOF$", text, re.M):
+        return "the stage ends its here-document with EOF, and the command holds that line itself: the disguise cuts it in two"
     if stage == "rev-pipe" and "\n" in text:
         return NO_REASON["rev-pipe"]
     if stage in TAIL_STAGES and "<<" in text and "\n" in text:
@@ -394,6 +413,30 @@ def skip_reason(stage, text):
 
 
 # ------------------------------------------------------------------ 1. round trip
+PIECES = {}                                     # stage -> pairs the library alone misses and the pieces make good
+
+
+def in_pieces(command):
+    """The texts lib/extras.py makes of a command, each as the library spells it, without the line or override that starts it."""
+    return [(plain_form(text) or text)[len(first):] for first, lines, _ in extras.further(command)
+            for text in extras.texts(first, lines) if (plain_form(text) or text).startswith(first)]
+
+
+def by_pieces(stage, segs, command, disguised, got, prefix=""):
+    """The library reads a command as a whole. Where its reading goes wrong, the guards also judge the command in pieces, each
+    re-spelled by the library by itself (lib/extras.py). Whether the disguised command, or one of its texts, holds plainly what
+    the plain command holds, itself or in one of its own texts. Such a pair is counted and shown, not skipped: it is a miss of
+    the library as a whole that the guards do not have."""
+    joined = re.sub(r"(?m)^((?:(?!#).)*)\\\n", r"\1", command)         # a line that ends in a backslash, unless a comment does
+    joined = plain_form(joined) or joined
+    refs = [segs] + [segments(tokens(x), x) for x in in_pieces(command) + [joined, joined.replace("$#", "0")] if tokens(x)]
+    for text in [got.replace(prefix, "") if prefix else got] + in_pieces(disguised):
+        if text and any(ref and recovers(ref, text)[0] for ref in refs):
+            PIECES[stage] = PIECES.get(stage, 0) + 1
+            return True
+    return False
+
+
 def run_round_trip(bash):
     rows = []
     refs = {}
@@ -424,7 +467,7 @@ def run_round_trip(bash):
             ok, reason = recovers(segs, got or d, bool(got))
             if ok and not got and name not in ALREADY_PLAIN and not nothing_to_strip(name, c):
                 ok, reason = False, "returned \"\" for a disguised command"
-            if ok:
+            if ok or by_pieces(name, segs, c, d, got):
                 st["ok"] += 1
             else:
                 st["miss"].append((c, d, got, reason))
@@ -645,7 +688,7 @@ def run_override(bash):
             good, why = recovers(ref, got.replace(OVERRIDE, "") if got else OVERRIDE + d, bool(got))
         if good and not got and name not in ALREADY_PLAIN and not nothing_to_strip(name, c):
             good, why = False, 'returned "" for a disguised command'
-        if good:
+        if good or (got == "" or got.startswith(OVERRIDE)) and by_pieces(name, ref, c, OVERRIDE + d, got, OVERRIDE):
             ok += 1
         else:
             bad.append((name, c, d, got, why))
@@ -904,14 +947,21 @@ def run_endings(bash):
     print("")
     print("3g. TOLERATED ENDINGS: a lone backslash, a trailing && || | or an open here-document")
     print("    do not switch the second look off")
-    pairs = []
+    pairs, unsplit = [], set()
     for c in bash:
         if "\n" in c or "CLAUDE_GUARD_OVERRIDE" in c:
+            continue
+        if tokens(c) is None:               # shlex, not the library, cannot split it: a quote left open, or quotes in a quoted $( )
+            unsplit.add(c)
             continue
         for name, d in kit.variants(c):
             if "\n" in d or name in OUTSIDE_PASS_MARK or skip_reason(name, c) or plain_form(d) == "":
                 continue
+            if tokens(plain_form(d)) is None:
+                fail("%s: the plain form does not split into words, but the command does: %r -> %r" % (name, c[:70], plain_form(d)[:70]))
+                continue
             pairs.append((name, c, d))
+    print("    left out: %d commands that this test's own word splitter cannot split, disguised or not" % len(unsplit))
     in_fixed_order(pairs, 20261207)
     chosen, seen = [], {}
     for name, c, d in pairs:      # several stages: at most 6 commands per stage
@@ -1330,8 +1380,11 @@ def run_left_alone(allow):
         if not explained(c):
             plain_touched.append(c)
         toks = tokens(c)
-        if toks is None:
-            rest_bad.append((c, got, "original does not tokenise"))
+        if toks is None:                    # shlex cannot split it, so its words cannot be looked for: it must have a stated reason
+            if explained(c) and tokens(got) is not None:
+                by_design += 1
+            else:
+                rest_bad.append((c, got, "original does not tokenise"))
             continue
         ok, reason = recovers(segments(toks, c), got)
         if ok:
@@ -1460,6 +1513,33 @@ GIVE_UP = frozenset(["30-deep $(", "10,000 nested braces", "300 KB input", "5000
                      "many commands", "500 braces with commas", "NUL bytes"])
 
 
+def run_faults():
+    print("")
+    print("3j2. FAULTS: an unexpected error in the library is \"gave up\" (the wrapper refuses), never \"nothing to see\"")
+    real, fd = um.r_scope, None
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            fd = fh.name
+            json.dump({"tool_name": "Bash", "tool_input": {"command": "{echo,a}"}}, fh)
+        for what in (ValueError, KeyError, AssertionError):
+            def broken(*_a, _e=what):
+                raise _e("planted")
+            um.r_scope = broken
+            got = um.plain_status("{rm,-rf,~/Documents}")[1]
+            rc = um.main(["unmask.py", "--payload", fd])
+            signal.setitimer(signal.ITIMER_PROF, 0)     # main() starts its own time cap, which would end this test later
+            sys.stderr = sys.__stderr__
+            print("  planted %-16s status %-8s exit %s" % (what.__name__, got, rc))
+            if got != "gave_up" or rc != 3:
+                fail("a planted %s gives status %r and exit %s, not \"gave_up\" and 3" % (what.__name__, got, rc))
+    finally:
+        um.r_scope = real
+        if fd:
+            os.remove(fd)
+    if um.plain_status("echo 'open")[1] != "unsure":
+        fail("a line with an unclosed quote must stay \"unsure\"")
+
+
 def run_cli():
     print("")
     print("   command-line entry (python3 -I -S lib/unmask.py --payload FILE):")
@@ -1489,9 +1569,9 @@ def run_cli():
     if not ok and not NULL:
         fail("cli: disguised command output %r rc=%s err=%r" % (out[:100], rc, err[:100]))
 
-    def silent(label, path, extra=None):
+    def silent(label, path, extra=None, want=0):
         rc, out, err, dt = call(path, extra)
-        good = rc == 0 and out == "" and err == b""
+        good = rc == want and out == "" and err == b""
         cases.append((label, good))
         if not good:
             fail("cli: %s -> rc=%s out=%r err=%r" % (label, rc, out[:60], err[:60]))
@@ -1500,9 +1580,10 @@ def run_cli():
     silent("plain command (nothing to see through)", write("c.json", {"tool_name": "Bash", "tool_input": {"command": "ls -la"}}))
     silent("command is not a string", write("d.json", {"tool_name": "Bash", "tool_input": {"command": 5}}))
     silent("empty command", write("e.json", {"tool_name": "Bash", "tool_input": {"command": ""}}))
-    silent("bad JSON", write("f.json", None, raw=b"{not json"))
-    silent("not UTF-8", write("g.json", None, raw=b"\xff\xfe\x00"))
-    silent("unreadable file", os.path.join(tmp, "missing.json"))
+    # what it cannot read it has not looked at: exit 3, so the wrapper refuses
+    silent("bad JSON", write("f.json", None, raw=b"{not json"), want=3)
+    silent("not UTF-8", write("g.json", None, raw=b"\xff\xfe\x00"), want=3)
+    silent("unreadable file", os.path.join(tmp, "missing.json"), want=3)
     silent("JSON is a list", write("h.json", [1, 2]))
     silent("no arguments", "", extra=[])
     silent("wrong flag", "", extra=["--nope", "x"])
@@ -1577,6 +1658,7 @@ def main():
         fail("fewer than 300 Bash commands in the case files")
     rows, bad_ref = run_round_trip(bash)
     print_stage_table(rows, len(bash))
+    print("  read only in pieces, not by the library as a whole: %d pairs %s" % (sum(PIECES.values()), dict(sorted(PIECES.items()))))
     if bad_ref:
         print("  (%d commands do not tokenise with shlex; their pairs are skipped with a reason above)" % bad_ref)
     run_stacked(bash)
@@ -1594,6 +1676,7 @@ def main():
     run_body_recovery()
     run_left_alone(allow)
     run_robustness(every, bash)
+    run_faults()
     run_cli()
     print("")
     if KNOWN_UNFINISHED:

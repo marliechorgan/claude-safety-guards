@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.5
+
+In short: two ways a command could go unjudged are closed. Upgrading is recommended for everyone.
+
+- **Security fix: every line the shell runs is judged, whatever the line before it looks like.** The seven shell guards skip the body of a here-document, because it is text handed to a program. They found it by its marks, and some ordinary code and quoted text has the same marks without being one, so lines after it could be skipped as well. All releases so far are affected. The guards now read here-documents as the shell does: where one starts, what ends it, and which of several it is.
+  - It works the other way too: some harmless here-documents that were refused are now allowed, such as two on one line.
+  - A body that a shell reads is still judged.
+  - The reader is the same text in all seven guards. `tests/test_heredocs.py` checks that and tests it row by row. 161 new cases: 91 commands that 0.6.4 lets through, and 70 harmless ones.
 ## 0.6.4
 
 In short: five ways a command could get past a guard are closed, a busy machine no longer makes the guards refuse, and the README is a third of its length. Upgrading is recommended.

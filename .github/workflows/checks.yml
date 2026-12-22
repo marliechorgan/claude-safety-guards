@@ -19,6 +19,8 @@ jobs:
         run: python3 tests/test_links_on_disk.py
       - name: Calls a guard cannot read
         run: python3 tests/test_unreadable.py
+      - name: Where a here-document starts and ends
+        run: python3 tests/test_heredocs.py
       - name: Guard wrapper
         run: python3 tests/test_guard_run.py
       - name: The wrapper's second look at the plain spelling

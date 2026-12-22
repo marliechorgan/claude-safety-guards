@@ -237,12 +237,13 @@ class Answers(Bench):
         for text in ("not json", "[1, 2]", '{"tool_name": "Bash"', '"x"', '{"tool_name":"Bash","tool_input":[]}', '{}'):
             with self.subTest(payload=text):
                 self.assertEqual(self.judge(text).returncode, max(self.old(text, g).returncode for g in SHELL))
-        # a byte that is not UTF-8, a raw NUL (bash drops it before the guard reads) and a repeated key
+        # a byte that is not UTF-8, and a repeated key; a raw NUL is not JSON, so that call cannot be read
         raw = payload("git reset --hard", note="x@@y").encode()
-        for data in (raw.replace(b"@@", b"\xff"), raw.replace(b"@@", b"\0"), raw + b"\n\n",
+        for data in (raw.replace(b"@@", b"\xff"), raw + b"\n\n",
                      b'{"tool_name":"Read",' + raw[1:]):
             with self.subTest(payload=data):
                 self.refused(self.judge(data), "BLOCKED by git-guard")
+        self.refused(self.judge(raw.replace(b"@@", b"\0")), "[UNREADABLE]")
 
 
 class Rows(Bench):
@@ -453,14 +454,34 @@ class Broken(Bench):
                 self.assertEqual({(r["outcome"], r["second_look"], r["via"]) for r in self.calls(7)},
                                  {("refuse-integrity" if said == "library-incomplete" else "refuse-time", "refused", "plain")})
                 self.allowed(self.judge(payload("ls -la")))             # plain words never need it
-        # one that breaks by itself: the first answer stands and the break is on record, as with guard-run.sh
+        # one that breaks by itself: refused, and the break is on record for each guard
         self.copy()
         self.fresh_logs()
         self.library("def plain_result(command): raise RuntimeError('planted')\nif __name__ == '__main__': plain_result('')")
-        self.allowed(self.judge(payload("{echo,hi}")))
-        self.assertEqual(self.old(payload("{echo,hi}"), "git-guard").returncode, 0)
-        self.assertEqual({r["second_look"] for r in self.calls(8)}, {"broke"})
-        self.assertEqual({r["reason"][:48] for r in self.ledger()}, {"the plain-spelling library broke: exit 1; Traceb"})
+        self.refused(self.judge(payload("{echo,hi}")), "[second-look-broke]", "ended in an error (exit 1)", BACK)
+        self.assertEqual({(r["outcome"], r["second_look"], r["class"]) for r in self.calls(7)}, {("block", "broke", "second-look-broke")})
+        broke = [r["reason"][:48] for r in self.ledger() if r["verdict"] == "break"]
+        self.assertEqual(broke, ["the plain-spelling library broke: exit 1; Traceb"] * 7)
+        self.allowed(self.judge(payload("ls -la")))
+
+    def test_a_guard_that_breaks_on_the_plain_spelling(self):
+        # It allows the command as written and never says what it thinks of the plain one: nobody looked, so no allow.
+        ends = {"raises": "raise RuntimeError('planted')", "exits 152": "os._exit(152)", "nonsense": "print('planted')",
+                "ended at the processor limit": "os.kill(os.getpid(), signal.SIGXCPU)", "killed": "os.kill(os.getpid(), 9)"}
+        for name, end in ends.items():
+            with self.subTest(end=name):
+                self.copy()
+                self.fresh_logs()
+                self.body("egress-guard", "import json, os, signal\nc = json.load(os.fdopen(3))['tool_input']['command']\n"
+                                          "if c.startswith('{'): raise SystemExit(0)\n" + end)
+                p = self.judge(payload("{echo,hi}"))
+                self.refused(p, "BLOCKED by egress-guard [second-look-broke]", BACK)
+                self.assertEqual([(r["guard"], r["second_look"]) for r in self.calls(7) if r["outcome"] != "allow"],
+                                 [("egress-guard.sh", "broke")])
+                self.assertEqual([(r["guard"], r["verdict"]) for r in self.ledger()],
+                                 [("egress-guard.sh", "break"), ("egress-guard.sh", "block")])
+                # and it hides nobody: another guard's rule still speaks
+                self.refused(self.judge(payload("{git,reset,--hard}")), "BLOCKED by git-guard [reset-hard]", "[second-look-broke]")
 
     def test_the_settings_reader(self):
         for name, plant in (("missing", lambda: os.unlink(self.path("lib/safety-config.py"))),
@@ -488,7 +509,7 @@ class Broken(Bench):
             "settings read": ("        self.settings = self.settings_on_disk()\n", True),
             "first guard started": ("            self.pump(0)                                # note the time", False),
             "all guards started": ("        while self.advance():\n", False),
-            "second look": ("            x.kid = self.start(lib.text[0]", False),
+            "second look": ("            x.kid = self.start(self.plain_call", False),
             "decided": ("        code, out, err = call.answer()\n    except Stopped", False),
         }
         settings = os.path.join(self.base, "own.json")
@@ -691,11 +712,23 @@ class Around(Bench):
     def test_closed_output(self):
         # Nobody is reading: the answer is the exit code.
         text = os.path.join(self.base, "payload")
-        for cmd, rc in (("git reset --hard", 2), ("ls", 0)):
+        run = "exec " + " ".join("'%s'" % a for a in self.argv()) + " < '%s' " % text
+        for cmd, rc in (("git reset --hard", 2), (DISGUISED, 2), ("{git,reset,--hard}", 2), ("ls", 0), ('echo "hi"', 0)):
             with open(text, "w") as fh:
                 fh.write(payload(cmd))
-            line = " ".join("'%s'" % a for a in self.argv()) + " < '%s' >&- 2>&-" % text
-            self.assertEqual(subprocess.run(["bash", "-c", line], env=self.env, cwd=self.cwd).returncode, rc, cmd)
+            for shut in ("", "2>&-", ">&-", ">&- 2>&-"):
+                with self.subTest(command=cmd, closed=shut):
+                    p = subprocess.run(["bash", "-c", run + shut], env=self.env, cwd=self.cwd, capture_output=True, text=True)
+                    self.assertEqual(p.returncode, rc, p.stderr)
+                    if rc and "2>" not in shut:
+                        self.assertIn("BLOCKED by ", p.stderr)
+        self.assertEqual({r["outcome"] for r in self.calls(20 * 7)}, {"allow", "block"}, "no guard broke for want of a stream")
+        # an ask that nobody can read is a refusal
+        self.copy()
+        self.body("egress-guard", "print('{\"hookSpecificOutput\": {\"permissionDecision\": \"ask\"}}')")
+        run = "exec " + " ".join("'%s'" % a for a in self.argv(["egress-guard"])) + " < '%s' " % text
+        for shut, rc in (("", 0), (">&-", 2)):
+            self.assertEqual(subprocess.run(["bash", "-c", run + shut], env=self.env, capture_output=True).returncode, rc, shut)
         p = subprocess.run(["bash", "-c", " ".join("'%s'" % a for a in self.argv()) + " <&-"], env=self.env, capture_output=True)
         self.assertEqual(p.returncode, 2, "no input at all")
 
@@ -723,11 +756,12 @@ class Around(Bench):
                 self.refused(self.judge(payload("git reset --hard"), env={name: told}))
 
     def test_the_library_is_given_the_same_work(self):
+        # (It works between two looks at the clock: macOS does not end a process that does nothing but read the clock.)
         # Run by itself it stops after 1 s of processor time, too little on a slow processor. One that works for 2 s answers;
         # one without end is ended at the limit, also when a budget in the environment keeps the guards to the clock.
         self.copy()
         spin = "\nreal = plain_result\ndef plain_result(command):\n    import time\n    start = time.process_time()\n" \
-               "    while time.process_time() - start < 2: pass\n    return real(command)\n# guard-end\n"
+               "    while time.process_time() - start < 2: sum(range(200000))\n    return real(command)\n# guard-end\n"
         self.edit("lib/unmask.py", lambda t: t.rstrip("\n") + spin)
         self.refused(self.judge(payload(DISGUISED)), "Judged as (disguise removed)")
         self.edit("lib/unmask.py", lambda t: t.replace("- start < 2:", "- start < 1e9:"))

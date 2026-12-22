@@ -7,15 +7,16 @@ For people changing the guards or checking them. To report a way round one, see 
 ## Run the tests
 
 ```bash
-python3 tests/run_cases.py              # every guard against its test cases
 python3 tests/test_judge.py             # judge.py: every case, the same log rows as guard-run.sh, every way it can fail
-python3 tests/plant_breaks.py           # macOS: each planted break in judge.py is caught by its test
+python3 tests/plant_breaks.py           # each planted break in judge.py is caught by its test
 python3 tests/test_shadow.py            # test-kit/shadow.py reports a planted disagreement
 python3 tests/test_guard_run.py         # guard-run.sh, the wrapper for one guard
+python3 tests/run_cases.py              # every guard against its test cases (-j 8: eight at a time)
 python3 tests/test_guard_run_plain.py   # the wrapper's second look at the plain spelling
 python3 tests/test_precheck_sound.py    # its shortcut skips no tested command the library rewrites
 python3 -I -S tests/test_unmask.py      # the library that re-spells a command plainly
 python3 tests/test_links_on_disk.py    # command-guard follows links already on disk, with and without a wildcard
+python3 tests/test_heredocs.py         # which lines are a here-document's body, the same reader in every guard
 python3 tests/test_unreadable.py       # every guard refuses a call it cannot read
 python3 tests/test_perl_wrapper.py      # the perl timeout idiom's one grammar, and Monitor payloads
 python3 tests/test_setup.py             # the doctor, the self-test and setup.sh
@@ -25,7 +26,7 @@ python3 test-kit/probe.py --guard guards/command-guard.sh --guard guards/config-
 
 The last line should end `0 HOLES | 0 OVER-BLOCKS`. Probe one guard alone and it reports holes in the classes other guards own; that is expected (see [test-kit/README.md](../test-kit/README.md)). The full case run takes a few minutes and prints only at the end.
 
-Nothing in a test case is ever run: the guards read each command as text. All of these except `test_guard_run_plain.py` also run on every push, on macOS and Linux.
+Nothing in a test case is ever run: the guards read each command as text. All of these also run on every push, on macOS and Linux.
 
 ## What's in the repo
 
@@ -63,20 +64,22 @@ python3 test-kit/compare-runners.py diff old.jsonl new.jsonl
 
 ## Try a release on real calls
 
-`test-kit/shadow.py` judges real calls with another copy of the plugin and only records. Add this hook to your own settings beside the ones that decide, with the folder of the copy you are trying:
+`test-kit/shadow-hook.sh` has another copy of the plugin judge some of your real calls, and only records. It never decides a call. To keep the cost down it judges one call in ten, and any call the live guards refused; while the machine is busy (a load of 80 or more) it notes the call as skipped.
+
+It needs a folder nobody edits, holding `guards/`, `lib/` and `test-kit/` of the release you are trying. Then add a hook of your own beside the ones that decide:
 
 ```json
 {"matcher": "Bash|Monitor",
  "hooks": [{"type": "command", "async": true,
-            "command": "python3 -I -S \"$HOME/src/swarm-protect/test-kit/shadow.py\" hook command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh"}]}
+            "command": "sh \"$HOME/shadow-copy/test-kit/shadow-hook.sh\" \"$HOME/.local/state/claude-safety/ledger.jsonl\" \"$HOME/.local/state/swarm-shadow\" command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh"}]}
 ```
 
-Then compare with the log of the guards that decided. It exits 1 when a call they blocked was allowed by the new copy:
+The first path is the log of the guards that decide, the second the folder for its own lines: the call's id, the answer, and a keyed hash. No text of a command is kept. Compare the two with:
 
 ```bash
-python3 test-kit/shadow.py report ~/.local/state/claude-safety/ledger.jsonl
+python3 test-kit/shadow.py report ~/.local/state/claude-safety/ledger.jsonl --shadow ~/.local/state/swarm-shadow
 ```
 
-It never decides a call and keeps no command text. Live blocks it never saw are counted apart: they are not agreement. Neither is a call that was killed before it was answered. Remove the hook afterwards; `setup.sh doctor` reports it until you do.
+It exits 1 when a call refused live was allowed by the new copy, and says so when fewer than 2,000 calls were compared. Calls that were skipped, killed, or refused live but not judged are counted apart: they are not agreement. Remove the hook afterwards; `setup.sh doctor` reports it until you do.
 
 How a guard must behave (exit codes, messages, time budget, logging) is in [CONTRACT.md](../CONTRACT.md).

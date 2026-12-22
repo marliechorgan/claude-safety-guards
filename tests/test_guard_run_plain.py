@@ -344,7 +344,12 @@ class PlainPassTest(unittest.TestCase):
                 self.assertEqual(self.guard_runs(), 1, "the guard must run once")
 
     # --- the library is not trusted -------------------------------------------------
-    def test_library_failures_give_todays_behaviour(self):
+    def broke(self, p, what):
+        self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+        self.assertIn("BLOCKED by stub-guard [second-look-broke]: " + what, p.stderr)
+        self.assertIn("DO THIS INSTEAD:", p.stderr)
+
+    def test_library_failures(self):
         good = {"tool_name": "Bash", "tool_input": {"command": "rm -rf ~/x"}, "cwd": "/tmp"}
         mark = os.path.join(self.base, "library-reached")
         touch = "open(%r, 'a').write('x')\n" % mark
@@ -371,25 +376,27 @@ class PlainPassTest(unittest.TestCase):
             self.set_library(None if text is None else touch + text)
             with self.subTest(library=name):
                 p = self.run_wrapper(bash_payload("{rm,-rf,~/x}"))
-                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "allow-run-1\n", "note-1\n"))
+                if breaks:
+                    self.broke(p, "working out what it would run ended in an error (exit ")
+                else:
+                    self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "allow-run-1\n", "note-1\n"))
                 self.assertEqual(self.guard_runs(), 1)
                 self.assertEqual(os.path.exists(mark), text is not None, "the library was reached exactly when it exists")
                 rows = self.ledger()
                 if breaks:
-                    self.assertEqual(len(rows), 1, rows)
-                    self.assertEqual((rows[0]["verdict"], rows[0]["guard"]), ("break", "stub-guard.sh"))
+                    self.assertEqual([r["verdict"] for r in rows], ["break", "block"], rows)
+                    self.assertEqual(rows[0]["guard"], "stub-guard.sh")
                     self.assertTrue(rows[0]["reason"].startswith("the plain-spelling library broke:"), rows[0]["reason"])
                     self.assertNotIn("via", rows[0])
-                    self.assertEqual(self.activity()[-1][1:], ["stub-guard.sh", "break", "0"])
+                    self.assertEqual([a[1:] for a in self.activity()], [["stub-guard.sh", "break", "0"], ["stub-guard.sh", "block", "0"]])
                 else:
                     self.assertEqual(rows, [])
 
     def test_library_that_crashes_is_recorded_with_its_message(self):
         self.set_library("import sys\nsys.stderr.write('boom in the library\\n')\nraise SystemExit(7)\n")
-        p = self.run_wrapper(bash_payload("{rm,-rf,~/x}"))
-        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "allow-run-1\n", "note-1\n"))
+        self.broke(self.run_wrapper(bash_payload("{rm,-rf,~/x}")), "working out what it would run ended in an error (exit 7)")
         rows = self.ledger()
-        self.assertEqual((len(rows), rows[0]["verdict"], rows[0]["rc"]), (1, "break", 7))
+        self.assertEqual([(r["verdict"], r["rc"]) for r in rows], [("break", 7), ("block", 2)], rows)
         self.assertIn("boom in the library", rows[0]["reason"])
 
     # --- the library giving up is a refusal, not "nothing to see" ------------------------
@@ -418,13 +425,21 @@ class PlainPassTest(unittest.TestCase):
         self.assertEqual(self.guard_runs(), 1)
         self.assertEqual(self.ledger(), [])
 
-    def test_library_exit_1_is_allowed_as_today(self):
-        self.set_library("raise SystemExit(1)\n")
-        p = self.run_wrapper(bash_payload("{echo,hi}"))
+    def test_library_that_raises_or_is_killed_is_refused(self):
+        self.set_library("import os\nos.kill(os.getpid(), 9)\n")
+        p = self.run_wrapper(bash_payload("{rm,-rf,~/x}"))
+        self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+        self.assertIn("was stopped before it finished", p.stderr)
+        for f in glob.glob(os.path.join(self.base, "*.log")) + glob.glob(os.path.join(self.logs, "*")):
+            os.remove(f)
+        self.set_library("raise ValueError('x')\n")
+        # a command made only of plain words never asks the library, so a broken one does not stop it
+        p = self.run_wrapper(bash_payload("ls -la"))
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "allow-run-1\n", "note-1\n"))
-        self.assertEqual(self.guard_runs(), 1)
+        self.assertFalse(self.consulted())
+        self.broke(self.run_wrapper(bash_payload("{echo,hi}")), "working out what it would run ended in an error (exit 1)")
         rows = self.ledger()
-        self.assertEqual([(r["verdict"], r["rc"]) for r in rows], [("break", 1)], rows)
+        self.assertEqual([(r["verdict"], r["rc"]) for r in rows], [("break", 1), ("block", 2)], rows)
         self.assertTrue(rows[0]["reason"].startswith("the plain-spelling library broke"), rows[0]["reason"])
 
     def test_library_exit_3_after_first_block_changes_nothing(self):
@@ -564,18 +579,17 @@ class PlainPassTest(unittest.TestCase):
         self.assertEqual(q.returncode, 2)
         self.assertTrue(q.stderr.startswith(PREFIX + "rm -rf ~/x\n"), q.stderr)
 
-    def test_second_run_that_breaks_leaves_first_result(self):
-        p = self.run_wrapper(bash_payload("{echo,BOOM}"))
-        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "allow-run-1\n", "note-1\n"))
+    def test_second_run_that_breaks_is_refused(self):
+        self.broke(self.run_wrapper(bash_payload("{echo,BOOM}")), "this guard ended in an error on what the command would run (exit 1)")
         self.assertEqual(self.guard_runs(), 2)
         rows = self.ledger()
-        self.assertEqual(len(rows), 1)
+        self.assertEqual([r["verdict"] for r in rows], ["break", "block"], rows)
         self.assertEqual((rows[0]["verdict"], rows[0]["rc"], rows[0]["guard"]), ("break", 1, "stub-guard.sh"))
         self.assertIn("stub broke (run 2)", rows[0]["reason"])
         self.assertIn("plain-spelling", rows[0]["reason"])
         self.assertEqual(rows[0]["subject"], "{echo,BOOM}")
-        self.assertNotIn("via", rows[0], "the second run did not decide")
-        self.assertEqual(self.activity()[-1][1:], ["stub-guard.sh", "break", "0"])
+        self.assertNotIn("via", rows[0], "the break row is the broken run's")
+        self.assertEqual([a[1:] for a in self.activity()], [["stub-guard.sh", "break", "0"], ["stub-guard.sh", "block", "0"]])
 
     def test_second_run_json_deny_and_ask(self):
         # A plain spelling the guard answers with a JSON deny is a block (exit 0 passes through).

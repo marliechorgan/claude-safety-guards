@@ -24,7 +24,7 @@ timeout and its failure setting (onFailure). It flags:
             Claude Code can stop waiting before the wrapper has decided; or a hook that runs
             judge.py sets a timeout under 600, Claude Code's default, which makes a busy moment
             a refusal.
-  SHADOW    a hook runs test-kit/shadow.py, which records and never blocks. It protects nothing, so
+  SHADOW    a hook runs test-kit/shadow-hook.sh, which records and never blocks. It protects nothing, so
             its guards are not counted as wired.
 
 Exit 0 when guards are wired and nothing is flagged, 1 otherwise. Standard library only.
@@ -120,7 +120,7 @@ def wirings(hooks, source, layer, home, plugin_root=None):
                         if not os.path.isfile(t) and os.path.isfile(flat):
                             t = flat
                     rows.append({"guard": base, "path": t, "wrapper": wrapper, "runner": runner, "event": event,
-                                 "shadow": any(os.path.basename(t) == "shadow.py" for t in toks),
+                                 "shadow": any(os.path.basename(t) in ("shadow.py", "shadow-hook.sh") for t in toks),
                                  "matcher": group.get("matcher") or "*", "source": source,
                                  "layer": layer, "timeout": h.get("timeout"),
                                  "told": toks[toks.index("--hook-timeout") + 1]

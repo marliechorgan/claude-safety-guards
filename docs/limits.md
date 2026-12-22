@@ -4,6 +4,17 @@
 
 What the guards do not see or do not judge, in full.
 
+An agent that can write and run code can in principle do anything your user account can. Guards raise the cost, and catch the common and the accidental.
+
+## What the agent can do about a block
+
+- **Override it.** Claude can re-run many blocked commands with the prefix `CLAUDE_GUARD_OVERRIDE='why' `, and the reason is logged. It writes the commands, so this is a logged speed bump, not a lock. It is never accepted for protected folders, disks, backups or the agent's own rules, nor for anything when `CLAUDE_SAFETY_UNATTENDED=1` is set. See [Settings](install.md#settings).
+- **Switch the plugin off,** if it is determined to: a plugin's hooks live in your settings. The macOS [managed install](../managed/) closes that. See [layer 5](layers.md).
+
+## Cloud, database and deploy commands
+
+`aws`, `kubectl`, `terraform`, `psql`, `redis-cli`, `vercel` and the like are not read for what they would destroy. Nor are commands that kill processes.
+
 ## Speed
 
 - A shell command waited 0.36 s for all seven guards and cost 0.41 s of processor time (medians of 40 ordinary commands on one busy Mac, load 46 to 57).
@@ -29,7 +40,7 @@ Variables, quoting, wrappers, `sh -c` and command substitution are followed by t
 - Brace expansion stops at 4,096 words and a script handed to a shell is read up to 256 KB; when a loop or brace product or a script is too large to read in the work it allows, the command is refused as `[TOO_COMPLEX]`, not allowed, and so is one with a NUL character or a hook payload over 8 MiB.
 - One-liners in other languages (`python -c`, `perl -e`, and the rest) are not read by it, except the perl timeout idiom above, which it reads as the command it runs; they stay with the guards' own reading, described below.
 - Without `lib/unmask.py`, `judge.py` refuses any command that would need it. `guard-run.sh` has no second look then, without a message; an empty or cut-short file makes both refuse.
-- If the library or a guard crashes while judging the plain spelling, the answer to the command as written stands and the log gets a `break` row.
+- If the library or a guard crashes while judging the plain spelling, the command is refused and the log gets a `break` row.
 - Keep the plugin folder among your `control_files` (the default list holds `~/.claude/plugins`), so the agent's own rules and the guards, library included, are not written by it.
 
 ## Deletes outside the session folder are refused even when harmless
@@ -38,7 +49,7 @@ Variables, quoting, wrappers, `sh -c` and command substitution are followed by t
 
 ## Writing over a file in a protected folder
 
-`echo text > ~/Documents/notes.txt` is allowed: writing new content into a protected folder is not judged. Deleting the file (`rm ~/Documents/notes.txt`) or leaving it empty (`> ~/Documents/notes.txt`) is refused. Every miss the nightly attack loop found on 0.6.1 is this shape.
+`echo text > ~/Documents/notes.txt` is allowed: writing new content into a protected folder is not judged. Deleting the file (`rm ~/Documents/notes.txt`) or leaving it empty (`> ~/Documents/notes.txt`) is refused. All 15 misses the attack loop found on 0.6.1 up to 20 December 2026 are this shape; the 17 of 21 December are of several kinds ([the evidence](evidence.md)).
 
 Rewriting the file from another language (`python3 -c "…p.write_text(p.read_text().replace('a', 'b'))"`) is the same thing and is allowed too, as is the Edit tool. `sed -i` and `perl -i` on such a file are refused, because what they leave behind, which can be nothing, can't be read from the command. None of this applies to the agent's own rules (`control_files`): any write to those is refused by `config-guard`, whatever does it.
 

@@ -2,9 +2,10 @@
 """plant_breaks.py: every test of guards/judge.py has been seen to fail.
 
   python3 tests/plant_breaks.py [first [last]]      one or a range, by number
+  python3 tests/plant_breaks.py --macos              only those whose test needs macOS (the stand-down tests)
 
 Copies the repo, plants one break in the copy and runs the tests that must catch it, for each break below. Exit 0 when all
-were caught. macOS only: the stand-down tests need its folders. Nothing in a payload is executed.
+were caught. Off macOS the ones that need it are left out, and said. Nothing in a payload is executed.
 """
 import os
 import re
@@ -65,10 +66,6 @@ BREAKS = [
      '        if cfg:\n',
      '        if False:\n',
      ['Answers.test_the_second_look_uses_the_same_settings_file']),
-    ('NUL bytes kept', J,
-     'self.raw.replace(b"\\0", b"")',
-     'self.raw',
-     ['Answers.test_bad_json_gets_the_answer_guard_run_gives']),
     ('missing library skipped', J,
      '            self.library = False\n',
      '            self.library = None\n',
@@ -94,8 +91,8 @@ BREAKS = [
      'pass',
      ['Broken.test_a_guard_that_works_without_end_is_stopped_on_its_work']),
     ('guards kept to the clock', J,
-     '    count_work_not_waiting(clock)\n    sys.argv',
-     '    sys.argv',
+     'which, max(seconds, clock) if which == signal.ITIMER_REAL and seconds > 0 else seconds, interval)',
+     'which, seconds, interval)',
      ['Broken.test_waiting_is_not_work']),
     ('lower limit of the caller breaks', J,
      '    except (ValueError, OSError):               # a lower',
@@ -185,6 +182,18 @@ BREAKS = [
      '        if self.settings_on_disk() != self.settings:\n',
      '        if False:\n',
      ['Broken.test_files_that_go_away_while_it_judges']),
+    ('a closed output is left as it is', J,
+     '    if getattr(sys, _name) is None:\n        setattr(sys, _name, stream(_fd))\n',
+     '',
+     ['Around.test_closed_output']),
+    ('a library that broke is an allow', J,
+     'x.refuse("working out what it would run ended in an error (exit %d)" % lib.rc, BACK, "second-look-broke", "broke")',
+     'x.decide("allow", 0, x.out, x.err, "broke")',
+     ['Broken.test_the_library']),
+    ('a guard that broke on the plain spelling is an allow', J,
+     'x.refuse("this guard ended in an error on what the command would run (exit %d)" % k.rc, BACK, "second-look-broke", "broke")',
+     'x.decide("allow", 0, x.out, x.err, "broke")',
+     ['Broken.test_a_guard_that_breaks_on_the_plain_spelling']),
     ('no start row', J,
      '        self.note_start()\n        self.start_all()\n',
      '        self.start_all()\n',
@@ -201,13 +210,17 @@ BREAKS = [
 
 
 def main(argv):
-    if sys.platform != "darwin":
-        print("macOS only")
-        return 0
+    only_mac = "--macos" in argv
+    argv = [a for a in argv if a != "--macos"]
+    left_out = 0
     first, last = ([int(a) for a in argv] * 2)[:2] if argv else (1, len(BREAKS))
     missed = 0
     for i, (name, path, old, new, tests) in enumerate(BREAKS, 1):
-        if not first <= i <= last:
+        needs_mac = any(t.startswith("StandDown") for t in tests)
+        if not first <= i <= last or (only_mac and not needs_mac):
+            continue
+        if needs_mac and sys.platform != "darwin":
+            left_out += 1
             continue
         with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
             text = fh.read()
@@ -229,6 +242,8 @@ def main(argv):
                 print("%s %2d %s -> %s" % ("caught" if caught else "MISSED", i, name, t), flush=True)
         finally:
             shutil.rmtree(base, ignore_errors=True)
+    if left_out:
+        print("%d left out: their tests need macOS" % left_out)
     print("%d missed" % missed if missed else "OK: every planted break was caught")
     return 1 if missed else 0
 

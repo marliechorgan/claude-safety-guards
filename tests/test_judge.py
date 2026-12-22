@@ -724,11 +724,12 @@ class Around(Bench):
                 self.refused(self.judge(payload("git reset --hard"), env={name: told}))
 
     def test_the_library_is_given_the_same_work(self):
+        # (It works between two looks at the clock: macOS does not end a process that does nothing but read the clock.)
         # Run by itself it stops after 1 s of processor time, too little on a slow processor. One that works for 2 s answers;
         # one without end is ended at the limit, also when a budget in the environment keeps the guards to the clock.
         self.copy()
         spin = "\nreal = plain_result\ndef plain_result(command):\n    import time\n    start = time.process_time()\n" \
-               "    while time.process_time() - start < 2: pass\n    return real(command)\n# guard-end\n"
+               "    while time.process_time() - start < 2: sum(range(200000))\n    return real(command)\n# guard-end\n"
         self.edit("lib/unmask.py", lambda t: t.rstrip("\n") + spin)
         self.refused(self.judge(payload(DISGUISED)), "Judged as (disguise removed)")
         self.edit("lib/unmask.py", lambda t: t.replace("- start < 2:", "- start < 1e9:"))

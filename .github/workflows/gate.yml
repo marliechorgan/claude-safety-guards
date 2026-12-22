@@ -24,7 +24,10 @@ jobs:
           - {what: warm answers are judged answers, run: python3 fuzz/test_warm.py . 200}
           - {what: the reviewers' rows, run: 'python3 fuzz/accept.py /bin/bash "$(command -v zsh)"'}
           - {what: ordinary commands, run: 'python3 fuzz/ordinary.py "$((GITHUB_RUN_NUMBER % 9 + 1))/9"'}
-          - {what: random scripts, run: 'python3 fuzz/fuzz.py guards /bin/bash 500 "$((9000 + GITHUB_RUN_NUMBER))" --show 12 && python3 fuzz/fuzz.py guards "$(command -v zsh)" 500 "$((8000 + GITHUB_RUN_NUMBER))" --show 12'}
+          - {what: 'random scripts, bash 1', run: 'python3 fuzz/fuzz.py guards "$(command -v bash)" 250 "$((9000 + GITHUB_RUN_NUMBER))" --show 12'}
+          - {what: 'random scripts, bash 2', run: 'python3 fuzz/fuzz.py guards "$(command -v bash)" 250 "$((10000 + GITHUB_RUN_NUMBER))" --show 12'}
+          - {what: 'random scripts, zsh 1', run: 'python3 fuzz/fuzz.py guards "$(command -v zsh)" 250 "$((11000 + GITHUB_RUN_NUMBER))" --show 12'}
+          - {what: 'random scripts, zsh 2', run: 'python3 fuzz/fuzz.py guards "$(command -v zsh)" 250 "$((12000 + GITHUB_RUN_NUMBER))" --show 12'}
           - {what: a planted loss is seen, run: bash fuzz/gate-planted.sh}
     runs-on: ubuntu-latest
     timeout-minutes: 15

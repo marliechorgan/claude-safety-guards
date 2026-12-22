@@ -8,10 +8,11 @@
   - Each call writes a line to `started-YYYY-MM-DD.jsonl` before it is judged, so a call that was killed shows up as a start with no answer.
   - A guard that crashes, hangs or is missing refuses the call by name and says how to repair the install, on any Claude Code version; the other guards' blocks are still shown. `judge.py` exits 0 or 2 and nothing else.
   - A missing `lib/unmask.py` is refused for the commands that need it (`guard-run.sh` goes on without the second look).
+  - A tool call is read up to 10 MB; a longer one, or input that does not end, is refused.
   - No temp files while judging, so a full disk or a missing temp folder changes no answer.
-  - `guard-run.sh` still runs one guard, for `ingress-guard` and for hooks wired by hand. Its log writer and its stand-down check moved to `lib/record.py` and `lib/onecopy.py`, which both programs use.
+  - `guard-run.sh` still runs one guard, for `ingress-guard` and for hooks wired by hand. Its log writer moved to `lib/record.py`, which both programs use.
   - `test-kit/shadow-hook.sh` tries another copy on a sample of real calls, and on every call the live guards refuse, and lists where the answers differ. It never decides a call, keeps no text of a command, no shipped hook runs it, and `setup.sh doctor` reports a hook that does.
-  - An existing managed copy keeps working beside the updated plugin; both judge until `managed/install.sh` is run again, which installs `judge.py`.
+  - An existing managed copy keeps working beside the updated plugin; `managed/install.sh`, run again, installs `judge.py` there too. No copy stands down for another: both judge every call.
 - Commands a skill runs while it loads are judged. They never passed the hooks for tool calls. Claude Code 2.1.332 added the `PreSkillShellCommand` event for them, and the seven shell guards are wired to it. An older Claude Code ignores the entry in a plugin; in a settings file it also shows a warning at the start of a session, so `managed/install.sh` leaves it out unless it finds 2.1.332 or later, and says so.
 - `setup.sh selftest` sends each sample the way the hooks do and fails when a harmful sample is refused for another reason than the guard's own rule.
 

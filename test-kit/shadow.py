@@ -8,6 +8,8 @@
 can never decide a call. It writes to FOLDER/seen-YYYY-MM-DD.jsonl (mode 600) a "begin" line before and an "end" line after:
 the call's id, how it was chosen, judge.py's exit code, each guard that refused with its class, and a hash of the redacted
 command and folder, keyed with a random key kept in FOLDER/key (mode 600). No text of the command is kept, plain or redacted.
+The line also says where the settings came from: a hook in your own settings is not told a plugin's data folder, so settings
+kept only there are not seen, and a difference may be theirs.
 
 `report` compares those calls with the ledger.jsonl of the guards that decided, on the call's id where the ledger has one,
 else on the same keyed hash within two minutes. A ledger holds refusals, so a call with no row there was let through. It
@@ -73,10 +75,30 @@ def add(folder, row):
 
 
 def refusals(text, guards):
-    """[[guard, class]] in judge.py's message. Only names it was given, so no text of the call can get into a line."""
+    """[[guard, class]] in judge.py's message. Only guards it was given, and only a class written in their own files, so no
+    text of the call can get into a line."""
+    words = set()
+    for name in ["judge.py"] + [os.path.basename(g) for g in guards]:
+        try:
+            with open(os.path.join(ROOT, "guards", name), encoding="utf-8") as fh:
+                words |= set(re.findall(r"[A-Za-z_-]+", fh.read()))
+        except OSError:
+            pass
     known = {os.path.basename(g).replace(".sh", "") for g in guards} | {"judge"}
     found = {(name, cls) for others, first, cls in REFUSED.findall(text) for name in others.split(", ") + [first]}
-    return sorted([n, c] for n, c in found if n in known)
+    return sorted([n, c if c in words else "other"] for n, c in found if n in known)
+
+
+def settings_from():
+    """(where the settings come from, the variable that keeps them in force): judge.py runs without CLAUDE_PLUGIN_DATA here,
+    so that nothing is logged there, and settings found through it are handed over by name."""
+    given, data = os.environ.get("CLAUDE_SAFETY_CONFIG"), os.environ.get("CLAUDE_PLUGIN_DATA")
+    if given and os.path.isfile(given):
+        return "given", {}
+    if data and os.path.isfile(os.path.join(data, "config.json")):
+        return "plugin data", {"CLAUDE_SAFETY_CONFIG": os.path.join(data, "config.json")}
+    home = os.path.isfile(os.path.expanduser("~/.config/claude-safety/config.json"))
+    return ("home" if home else "built-in"), {}
 
 
 def hook(folder, call, how, guards):
@@ -86,9 +108,10 @@ def hook(folder, call, how, guards):
     row = {"id": re.sub("[^A-Za-z0-9_-]", "", call)[:80], "how": how}
     add(folder, dict(row, what="begin"))
     start = time.monotonic()
+    where, keep = settings_from()
     p = subprocess.run([sys.executable, "-I", "-S", os.path.join(ROOT, "guards", "judge.py")] + guards, input=raw,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                       env=dict(os.environ, CLAUDE_SAFETY_LOG_DIR="/dev/null/none", CLAUDE_PLUGIN_DATA="/dev/null/none"))
+                       env=dict(os.environ, CLAUDE_SAFETY_LOG_DIR="/dev/null/none", CLAUDE_PLUGIN_DATA="/dev/null/none", **keep))
     ms = int((time.monotonic() - start) * 1000)
     why = refusals(p.stderr.decode("utf-8", "replace"), guards) if p.returncode else []
     try:
@@ -98,7 +121,7 @@ def hook(folder, call, how, guards):
         row["key"] = keyed(secret(folder, True), lib["redact"](ti.get("command") or "", 120), str(data.get("cwd") or ""))
     except Exception:
         pass                    # without the hash the id still matches
-    add(folder, dict(row, what="end", exit=p.returncode, refused=why, asked=bool(p.stdout), ms=ms))
+    add(folder, dict(row, what="end", exit=p.returncode, refused=why, asked=bool(p.stdout), ms=ms, settings=where))
 
 
 def rows(pattern):
@@ -180,6 +203,9 @@ def report(ledgers, folder, show):
     how = [s.get("how") for s in ends.values()]
     print("compared %d calls: %d sampled, %d picked up because a live guard refused them" % (
         compared, how.count("sampled"), how.count("refused")))
+    used_settings = sorted({s.get("settings", "?") for s in ends.values()})
+    print("settings used here: %s%s" % (", ".join(used_settings), "" if used_settings == ["given"] else
+          " (name the live guards' file in CLAUDE_SAFETY_CONFIG, or a difference may only be other settings)"))
     if compared < ENOUGH:
         print("TOO FEW TO JUDGE BY: %d compared, fewer than %d" % (compared, ENOUGH))
     print("agreements: %d allowed by both, %d refused by both" % (both_allow, both_refuse))

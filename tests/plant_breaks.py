@@ -2,10 +2,9 @@
 """plant_breaks.py: every test of guards/judge.py has been seen to fail.
 
   python3 tests/plant_breaks.py [first [last]]      one or a range, by number
-  python3 tests/plant_breaks.py --macos              only those whose test needs macOS (the stand-down tests)
 
 Copies the repo, plants one break in the copy and runs the tests that must catch it, for each break below. Exit 0 when all
-were caught. Off macOS the ones that need it are left out, and said. Nothing in a payload is executed.
+were caught. Some read input without end, so this is for a CI machine. Nothing in a payload is executed.
 """
 import os
 import re
@@ -15,13 +14,16 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-J, R, O = "guards/judge.py", "lib/record.py", "lib/onecopy.py"
-# name, file, text to replace, replacement, tests that must fail
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import bounded  # noqa: E402
+
+J, R = "guards/judge.py", "lib/record.py"
+# name, file, text to replace, replacement (or a list of each), tests that must fail
 BREAKS = [
     ('compiled copies kept and read by the guards', J,
      'sys.dont_write_bytecode, sys.pycache_prefix = True, "/dev/null/none"',
      'sys.dont_write_bytecode, sys.pycache_prefix = False, None',
-     ['Around.test_nothing_is_left_behind']),
+     ['Around.test_nothing_is_left_behind', 'Around.test_a_compiled_copy_beside_a_library_is_not_read']),
     ('breaks let through', J,
      'if x.verdict in ("block", "absent", "break")]',
      'if x.verdict in ("block", "absent")]',
@@ -122,22 +124,6 @@ BREAKS = [
      '            tempfile.tempdir = "/tmp" ',
      '            raise ',
      ['Around.test_no_room_on_disk']),
-    ('libraries imported, compiled copies read', J,
-     '    space = {"__name__": name[:-3], "__file__": path, "__builtins__": __builtins__}\n    exec(compile(text, path, "exec"), space)\n    return space\n',
-     '    import importlib.util as u\n    s = u.spec_from_file_location(name[:-3], path)\n    m = u.module_from_spec(s)\n    s.loader.exec_module(m)\n    return vars(m)\n',
-     ['Around.test_a_compiled_copy_beside_a_library_is_not_read', 'Around.test_nothing_is_left_behind']),
-    ('any one wired guard is enough', O,
-     'if not set(names) <= set(wired):',
-     'if not set(names) & set(wired):',
-     ['StandDown.test_only_when_the_managed_copy_judges_with_the_same_files']),
-    ('libraries not compared', O,
-     '    for f in sorted(python_files(mine_lib) | python_files(their_lib)):\n',
-     '    for f in ():\n',
-     ['StandDown.test_only_when_the_managed_copy_judges_with_the_same_files']),
-    ('the managed copy stands down', O,
-     'if not os.path.isdir(root) or os.path.realpath(here) == os.path.realpath(os.path.join(root, "guards")):',
-     'if not os.path.isdir(root):',
-     ['StandDown.test_the_managed_copy_never_stands_down']),
     ('no redaction', R,
      '        text = re.sub(pat, rep, text, flags=re.S)\n',
      '        pass\n',
@@ -182,10 +168,27 @@ BREAKS = [
      '        if self.settings_on_disk() != self.settings:\n',
      '        if False:\n',
      ['Broken.test_files_that_go_away_while_it_judges']),
-    ('a closed output is left as it is', J,
-     '    if getattr(sys, _name) is None:\n        setattr(sys, _name, stream(_fd))\n',
-     '',
+    ('a closed output is left as it is', J,     # two layers, in this process and in each child: both go
+     ['        setattr(sys, _name, stream(_fd))\n',
+      '            sys.stdin, sys.stdout, sys.stderr = stream(0), stream(1), stream(2)     # its own, whatever this process had\n'],
+     ['', ''],
      ['Around.test_closed_output']),
+    ('an import comes before the descriptors are made good', J,
+     'import atexit\nimport os\nimport sys\n',
+     'import atexit\nimport os\nimport sys\nimport tempfile\n',
+     ['Kept.test_the_descriptors_are_made_good_before_any_other_import']),
+    ('whatever is on descriptor 0 is the call, to its end', J,
+     '        raw = self.read_call()\n',
+     '        raw = open(0, "rb", closefd=False).read()\n',
+     ['Endless.test_closed_or_a_device_is_no_input', 'Endless.test_input_without_end']),
+    ('any length of call is read', J,
+     'MOST_BYTES = 10 << 20 ',
+     'MOST_BYTES = 10 << 40 ',
+     ['Endless.test_input_without_end', 'Endless.test_a_long_call_is_judged_up_to_the_limit']),
+    ('no pipe is read', J,
+     'if 0 in CLOSED or not (stat.S_ISFIFO(kind) or stat.S_ISSOCK(kind) or stat.S_ISREG(kind)):',
+     'if 0 in CLOSED or not stat.S_ISREG(kind):',
+     ['Endless.test_the_ways_a_call_does_come']),
     ('a library that broke is an allow', J,
      'x.refuse("working out what it would run ended in an error (exit %d)" % lib.rc, BACK, "second-look-broke", "broke")',
      'x.decide("allow", 0, x.out, x.err, "broke")',
@@ -210,21 +213,18 @@ BREAKS = [
 
 
 def main(argv):
-    only_mac = "--macos" in argv
-    argv = [a for a in argv if a != "--macos"]
-    left_out = 0
+    if not os.environ.get("CI"):
+        print("for a CI machine only: some breaks use memory until they are stopped")
+        return 1
     first, last = ([int(a) for a in argv] * 2)[:2] if argv else (1, len(BREAKS))
     missed = 0
     for i, (name, path, old, new, tests) in enumerate(BREAKS, 1):
-        needs_mac = any(t.startswith("StandDown") for t in tests)
-        if not first <= i <= last or (only_mac and not needs_mac):
-            continue
-        if needs_mac and sys.platform != "darwin":
-            left_out += 1
+        if not first <= i <= last:
             continue
         with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
             text = fh.read()
-        if old not in text:
+        pairs = [(old, new)] if isinstance(old, str) else list(zip(old, new))
+        if not all(a in text for a, _ in pairs):
             missed += 1
             print("MISSED %2d %s: the text to break is not in %s" % (i, name, path))
             continue
@@ -233,17 +233,16 @@ def main(argv):
             copy = os.path.join(base, "repo")
             shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".git", "__pycache__", "base", "*.jsonl"))
             with open(os.path.join(copy, path), "w", encoding="utf-8") as fh:
-                fh.write(text.replace(old, new, 1))
+                for a, b in pairs:
+                    text = text.replace(a, b, 1)
+                fh.write(text)
             for t in tests:
-                p = subprocess.run([sys.executable, os.path.join(copy, "tests", "test_judge.py"), "--faults", t],
-                                   capture_output=True, text=True, timeout=400)
+                p = bounded.run([sys.executable, os.path.join(copy, "tests", "test_judge.py"), "--faults", t], text=True, timeout=400)
                 caught = p.returncode != 0 and re.search(r"^Ran 1 test", p.stderr, re.M)
                 missed += not caught
                 print("%s %2d %s -> %s" % ("caught" if caught else "MISSED", i, name, t), flush=True)
         finally:
             shutil.rmtree(base, ignore_errors=True)
-    if left_out:
-        print("%d left out: their tests need macOS" % left_out)
     print("%d missed" % missed if missed else "OK: every planted break was caught")
     return 1 if missed else 0
 

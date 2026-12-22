@@ -120,7 +120,7 @@ def call_row(r, verdict, reason, data):
            "override": cmd.lstrip().startswith("CLAUDE_GUARD_OVERRIDE=")}
     if r.get("via"):
         row["via"] = r["via"]
-    if outcome not in ("allow", "stopped", "stood-down"):
+    if outcome not in ("allow", "stopped"):
         found = re.search(r"\[([A-Za-z_-]+)\]", reason)
         row["class"] = found.group(1) if found else ""
     return row
@@ -128,7 +128,7 @@ def call_row(r, verdict, reason, data):
 
 def record(r):
     """Write the rows for one verdict. r holds:
-    verdict      allow | block | ask | break | absent | stopped | stood-down. An "allow" whose stdout denied is a block.
+    verdict      allow | block | ask | break | absent | stopped. An "allow" whose stdout denied is a block.
     rc, out, err the exit code, stdout and stderr the verdict came from; prefix is put before the reason
     data         the hook payload, parsed
     guard, as    the guard's file, and the name to record in its place when the runner itself decided
@@ -154,7 +154,7 @@ def record(r):
     call = call_row(r, verdict, reason, data)
     try:
         os.makedirs(logdir, exist_ok=True)
-        if verdict not in ("allow", "stopped", "stood-down"):
+        if verdict not in ("allow", "stopped"):
             ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
             subject = ti.get("command") or ti.get("file_path") or ti.get("url") or ti.get("path") or ""
             row = {"ts": call["ts"], "guard": call["guard"], "verdict": verdict, "rc": call["rc"], "tool": call["tool"],

@@ -24,6 +24,8 @@ import bounded
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 GUARDS = ["git-guard", "listen-bind-guard"]
+with open(os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as _fh:
+    VERSION = json.load(_fh)["version"]
 WORD = "zq81word"               # stands in for the text of a command: it must never be found in the shadow folder
 
 
@@ -42,7 +44,7 @@ class ShadowTest(unittest.TestCase):
     def setUp(self):
         self.base = tempfile.mkdtemp(prefix="shadow-tests-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None)
         self.copy, self.logs, self.out = (os.path.join(self.base, d) for d in ("new", "logs", "shadow"))
-        for d in ("guards", "lib", "test-kit"):
+        for d in ("guards", "lib", "test-kit", ".claude-plugin"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(self.copy, d), ignore=shutil.ignore_patterns("__pycache__"))
         self.env = {"HOME": self.base, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": self.base,
                     "CLAUDE_SAFETY_LOG_DIR": self.logs, "SHADOW_TEST_LOAD": "7.5", "SHADOW_TEST_WAIT": "0"}
@@ -230,7 +232,14 @@ class ShadowTest(unittest.TestCase):
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
         with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text[:text.rindex("<<'PY'\n") + 7] + "raise SystemExit(0)\nPY\n")
+            start = text.rindex("<<'PY'\n") + 7
+            fh.write(text[:start] + "raise SystemExit(0)" + text[text.index("\nPY\n", start):])
+
+    def live_row(self, call, version, guard="git-guard.sh", outcome="allow"):
+        """A row as the live guards write it, without running them."""
+        with open(os.path.join(self.logs, "calls-2099-01-01.jsonl"), "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "guard": guard, "outcome": outcome, "tool": "Bash",
+                                 "tool_use_id": call, "version": version, "ms": {"total": 1500}}) + "\n")
 
     def without_ids(self):
         """The live ledger as an older release wrote it: no call id and no outcome."""
@@ -251,10 +260,11 @@ class ShadowTest(unittest.TestCase):
         for ledger in (self.ledger, self.without_ids()):
             rc, out = self.report(ledger)
             self.assertEqual(rc, 0, out)
-            self.assertIn("compared 3 calls: 2 sampled, 1 picked up", out)
+            self.assertIn("compared 3 calls, both sides version", out)
+            self.assertIn("2 sampled, 1 picked up", out)
             self.assertIn("agreements: 1 allowed by both, 2 refused by both", out)
             self.assertIn("TOO FEW TO JUDGE BY: 3 compared, fewer than 2000", out)
-            self.assertIn("0 refused live and not judged here", out)
+            self.assertIn("  0 refused live and not judged here", out)
 
     def test_a_planted_disagreement_is_reported(self):
         self.let_through()
@@ -268,7 +278,9 @@ class ShadowTest(unittest.TestCase):
 
     def test_the_rest_of_the_report(self):
         self.assertEqual(self.report()[0], 1, "nothing compared is not agreement")
-        self.hook(self.payload("git reset --hard", SAMPLED[0]))                         # refused here, no live row
+        self.hook(self.payload("git reset --hard", SAMPLED[0]))                         # refused here, allowed live
+        self.live_row(SAMPLED[0], VERSION)
+        self.hook(self.payload("git status", SAMPLED[2]))                               # the live log does not know it
         self.live("git stash clear", OTHERS[0])                                         # refused live, never seen here
         self.hook(self.payload("git status", SAMPLED[1]), env={"SHADOW_TEST_LOAD": "99"})
         with open(glob.glob(self.out + "/seen-*.jsonl")[0], "a", encoding="utf-8") as fh:
@@ -276,7 +288,32 @@ class ShadowTest(unittest.TestCase):
         rc, out = self.report()
         self.assertEqual(rc, 0, out)
         self.assertIn("ALLOWED LIVE, REFUSED IN SHADOW: 1\n  %s live: allowed | shadow: git-guard [reset-hard]" % SAMPLED[0], out)
-        self.assertIn("no answer: 1 skipped on a busy machine, 1 killed in shadow, 0 killed live, 1 refused live and not judged here", out)
+        for line in ("  1 skipped, the machine was busy", "  1 killed in shadow", "  0 killed live", "  1 with no answer in the live log",
+                     "  1 refused live and not judged here", "live, the slowest guard: median 1.50 s", "not yet, 1 compared"):
+            self.assertIn(line, out)
+
+    def test_only_the_same_version_is_compared(self):
+        self.let_through()
+        self.hook(self.payload("git reset --hard", SAMPLED[0]))
+        self.hook(self.payload("git status", SAMPLED[1]))
+        for call in SAMPLED[:2]:
+            self.live_row(call, "0.6.1")
+        rc, out = self.report()
+        self.assertEqual(rc, 1)
+        self.assertEqual(out, "NOTHING COMPARED: the live guards are version 0.6.1 and this copy is %s. Install %s as the live version "
+                              "first; the trial counts from then on.\n" % (VERSION, VERSION))
+        self.both(("git status", SAMPLED[2]))
+        rc, out = self.report()
+        self.assertIn("compared 1 calls, both sides version %s" % VERSION, out)
+        self.assertIn("  2 judged live by another version (0.6.1)", out)
+
+    def test_a_refusal_lost_behind_another_guards_is_reported(self):
+        self.let_through()
+        self.both(("git reset --hard; python3 -m http.server --bind 0.0.0.0", SAMPLED[0]))
+        rc, out = self.report()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("BOTH REFUSED, A LIVE GUARD'S REFUSAL MISSING: 1\n", out)
+        self.assertIn("NOT MET, 1 lost", out)
 
     def test_a_call_killed_live_is_not_an_answer(self):
         self.both(("git status", SAMPLED[0]))
@@ -285,7 +322,7 @@ class ShadowTest(unittest.TestCase):
         self.hook(self.payload("git status", SAMPLED[1]))
         rc, out = self.report()
         self.assertIn("compared 1 calls", out)
-        self.assertIn("1 killed live", out)
+        self.assertIn("  1 killed live", out)
 
 
 if __name__ == "__main__":

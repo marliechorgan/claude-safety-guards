@@ -3,7 +3,8 @@
 copies    a compiled copy planted for lib/unmask.py, lib/safety-config.py, lib/extras.py or lib/record.py is never run, and a call leaves none
 settings  the settings file is edited, replaced or moved away while git-guard judges `ls`: refused. Untouched, or the same text in a new
           file: allowed. The change is planted at the start of the guard's own Python, which both runners run
-start     what a plain `ls` costs against OLD_ROOT, started through guard-run.sh: at most half as much again, or 30 ms
+start     what a plain `ls` costs a guard against OLD_ROOT, in processor time: at most 1.4 times as much
+slow      the same for a copy of ROOT whose Python compiles its own library at each start: green only when `start` is red on it
 """
 import json
 import os
@@ -115,16 +116,31 @@ def start(root, old):
                 best = 99
                 for _ in range(8):
                     a = resource.getrusage(resource.RUSAGE_CHILDREN)
-                    ask(["bash", r + "/guards/guard-run.sh", "%s/guards/%s" % (r, g), "--hook-timeout", "600"], "ls", env, d)
+                    ask(["bash", "%s/guards/%s" % (r, g)], "ls", env, d)
                     b = resource.getrusage(resource.RUSAGE_CHILDREN)
                     best = min(best, b.ru_utime + b.ru_stime - a.ru_utime - a.ru_stime)
                 took.append(best)
-            ok = took[1] < max(took[0] * 1.5, took[0] + 0.03)
+            ok = took[1] < took[0] * 1.4
             bad += not ok
             print("%-5s %-21s ls: %.3f s of processor time before, %.3f s now" % ("ok" if ok else "WRONG", g, *took), flush=True)
     return 1 if bad else 0
 
 
+def slow(root, old):
+    with tempfile.TemporaryDirectory(dir="/var/tmp", ignore_cleanup_errors=True) as d:
+        top, n = tree(root, d + "/t"), 0
+        for g in sorted(os.listdir(top + "/guards")):
+            with open(top + "/guards/" + g, encoding="utf-8") as fh:
+                text = fh.read()
+            if g.endswith("-guard.sh") and 'python3 -I -S "$@"' in text:
+                n += 1
+                with open(top + "/guards/" + g, "w", encoding="utf-8") as fh:
+                    fh.write(text.replace('python3 -I -S "$@"', 'python3 -I -S -B -X pycache_prefix=/dev/null/none "$@"'))
+        red = start(top, old)
+        print("%d guards with the slow start: %s" % (n, "seen" if red else "NOT SEEN"))
+        return 0 if n and red else 1
+
+
 if __name__ == "__main__":
-    what = {"copies": copies, "settings": settings, "start": start}[sys.argv[2]]
+    what = {"copies": copies, "settings": settings, "start": start, "slow": slow}[sys.argv[2]]
     sys.exit(what(*map(os.path.abspath, [sys.argv[1]] + sys.argv[3:])))

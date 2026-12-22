@@ -83,6 +83,11 @@ jobs:
         run: |
           mkdir kept
           gh run download "$KEPT_RUN" -R "$GITHUB_REPOSITORY" -p "$KIND-macos-latest-*" -D kept || echo "no kept answers: all are judged afresh"
+          SHA=$(gh run view "$KEPT_RUN" -R "$GITHUB_REPOSITORY" --json headSha --jq .headSha || true)
+          gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/compare.yml?ref=$SHA" -H "Accept: application/vnd.github.raw" > compare.txt || true
+          if ! grep -q "BASE: $(git -C base rev-parse HEAD)" compare.txt; then
+            echo "the kept answers are not shown to be $LAST's: all are judged afresh"; mv kept kept-unused; mkdir kept
+          fi
           python3 fuzz/reuse.py take base kept "$KIND" "$PART" "$MADE" old.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Answers of the last release, of judge.py and of guard-run.sh, every case of this part
         run: |
@@ -222,13 +227,16 @@ jobs:
       - name: Both go red on the last release, which has neither protection
         if: ${{ !cancelled() }}
         run: |
-          for what in copies settings; do
-            if python3 fuzz/files.py "$RUNNER_TEMP/old" $what > out.txt 2>&1; then cat out.txt; echo "$what: NOT SEEN"; exit 1; fi
-            grep -c "^WRONG" out.txt
-          done
+          if python3 fuzz/files.py "$RUNNER_TEMP/old" copies > copies.txt 2>&1; then cat copies.txt; echo "copies: NOT SEEN"; exit 1; fi
+          grep "^WRONG.*a planted copy ran: True" copies.txt
+          if python3 fuzz/files.py "$RUNNER_TEMP/old" settings > settings.txt 2>&1; then cat settings.txt; echo "settings: NOT SEEN"; exit 1; fi
+          for how in edited replaced "moved away"; do grep "^WRONG $how .*exit 0" settings.txt; done
       - name: A plain command costs what it did
         if: ${{ !cancelled() }}
         run: python3 fuzz/files.py . start "$RUNNER_TEMP/old"
+      - name: That goes red on a start that compiles Python's library again
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: python3 fuzz/files.py . slow "$RUNNER_TEMP/old"
       - name: The failures judge.py has to refuse
         if: ${{ !cancelled() }}
         run: python3 tests/test_judge.py --faults

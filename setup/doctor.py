@@ -278,6 +278,17 @@ def check(rows):
             elif reads_unmask and os.path.getsize(unmask) == 0:
                 problems.append("MISSING  library %s is empty; %s refuses every command it would read "
                                 "with it" % (unmask, runner))
+        # A guard hands a command with a $( ), a here-document or the like to lib/extras.py. Without that file it refuses them all.
+        extras = os.path.normpath(os.path.join(os.path.dirname(r["path"]), "..", "lib", "extras.py"))
+        try:
+            with open(r["path"], encoding="utf-8", errors="replace") as fh:
+                uses_extras = "lib/extras.py" in fh.read()
+        except OSError:
+            uses_extras = False
+        if uses_extras and extras not in done and not (os.path.isfile(extras) and os.path.getsize(extras)):
+            done.add(extras)
+            problems.append("MISSING  library %s is not there or empty; the guards refuse every command that holds a $( ), a "
+                            "here-document or the like" % extras)
     return problems, notes
 
 

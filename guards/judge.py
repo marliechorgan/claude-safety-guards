@@ -68,6 +68,7 @@ import contextlib
 import fcntl
 import fnmatch
 import functools
+import hashlib
 import io
 import json
 import re
@@ -95,7 +96,12 @@ SETTINGS = {
     "egress-guard": {"EGRESS_ALLOWED": ("egress_allowed_hosts", False)},
 }
 WORKED = {"credential-guard": "CG_PATHS_SET"}       # set to 1 when the setting could be read, 0 when not
-LAUNCH = re.compile(r"""^((?:[A-Z_]+="\$[A-Z_]+" )*)python3 -I -S - 3< <\(printf '%s' "\$HOOK_INPUT"\) <<'PY'\n""", re.M)
+LAUNCH = re.compile(r"""^((?:[A-Z_]+="\$[A-Z_]+" )*)python3 -I -S "\$JUDGE" "\$0" 3< <\(printf '%s' "\$HOOK_INPUT"\) <<'PY'\n""", re.M)
+# The lines after a guard's Python, which read its exit code, are the same in every guard but for its name: their SHA-256.
+AFTER = "cd6aebf47fc2e3eb304839a104320dee6706511c94a51cd988690a239522d105"
+# With one of these in the payload the launcher hands the guard's Python to lib/extras.py, which judges the command in pieces too.
+MARKS = (b"<<", b"$(", b"`", b"${", b"<(", b">(", b"#", b"\\u")
+PIECES_ALLOW = 10                                   # how extras.py ends when it allows. A 0 is not its answer
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 INSTEAD = "DO THIS INSTEAD: "
 BACK = (INSTEAD + "try the call once more. If plain commands are refused too, stop and tell the user: the guards' files need "
@@ -173,6 +179,7 @@ class Child:
                 os.dup2(fd, n)
                 os.close(fd)
             sys.stdin, sys.stdout, sys.stderr = stream(0), stream(1), stream(2)     # its own, whatever this process had
+            sys.__stdout__, sys.__stderr__ = sys.stdout, sys.stderr
             os.environ.update(env)
             code = fn()
         except SystemExit as e:
@@ -269,12 +276,13 @@ def source(name):
     if name not in SETTINGS or not found or not os.access(path, os.X_OK):
         return None
     begin = found[-1].end()
-    if text.find("\nPY\n", begin) != len(text) - 4:
+    end = text.find("\nPY\n", begin) + 1
+    if not end or hashlib.sha256(text[end + 3:].replace(name, "GUARD").encode()).hexdigest() != AFTER:
         return None
     given = re.findall(r"([A-Z_]+)=", found[-1].group(1))
     if sorted(given) != sorted(list(SETTINGS[name]) + ([WORKED[name]] if name in WORKED else [])):
         return None
-    return "\n" * text.count("\n", 0, begin) + text[begin:-3]      # tracebacks keep the .sh file's line numbers
+    return "\n" * text.count("\n", 0, begin) + text[begin:end]     # tracebacks keep the .sh file's line numbers
 
 
 def lowered(name, most):
@@ -292,6 +300,9 @@ BACKSTOP_SECONDS = 570
 MOST_BYTES = 10 << 20            # of one tool call; the biggest in the case files is about 24 KB
 
 
+SET_TIMER = signal.setitimer
+
+
 def count_work_not_waiting(clock):
     """Hold a guard, or the library, to processor time instead of time on the clock, which on a busy machine passes while
     it waits for its turn. Every process a guard forks to judge in inherits the limit, and one that reaches it is ended by
@@ -305,25 +316,44 @@ def count_work_not_waiting(clock):
         return
     if os.environ.get("CLAUDE_SAFETY_BUDGET_SECONDS"):
         return
-    set_timer = signal.setitimer
-    signal.setitimer = lambda which, seconds, interval=0.0: set_timer(
+    signal.setitimer = lambda which, seconds, interval=0.0: SET_TIMER(
         which, max(seconds, clock) if which == signal.ITIMER_REAL and seconds > 0 else seconds, interval)
 
 
-def run_guard(code, name, clock):
+def run_guard(code, name, clock, extras):
     count_work_not_waiting(clock)
     sys.setrecursionlimit(sys.getrecursionlimit() + 20)     # the calls above it here: a guard gets the depth it has alone
     sys.argv = ["-"]
     if isinstance(code, str):                   # it did not compile: let that happen here, as the guard's own failure
         code = compile(code, name + ".sh", "exec", dont_inherit=True)
+    if extras:
+        return run_in_pieces(extras, code, name)
     exec(code, {"__name__": "__main__", "__builtins__": __builtins__})
     return 0
 
 
-def library_text():
-    """lib/unmask.py, or None when it is missing or does not end on its last line."""
+def run_in_pieces(extras, code, name):
+    """What the launcher does with lib/extras.py. Its Judge ends this process itself, with 10 when it allows."""
+    path = os.path.join(LIB, "extras.py")
+    sys.argv = [path, name + ".sh"]
+    space = {"__name__": "extras", "__file__": path, "__builtins__": __builtins__}
+    exec(extras, space)
+
+    class Judge(space["Judge"]):
+        def wait(self, pid):
+            signal.setitimer = SET_TIMER        # its own clock, CLAUDE_SAFETY_CLOCK_SECONDS, is not the guard's: it holds
+            space["Judge"].wait(self, pid)
+
+    with os.fdopen(3, "rb") as fh:
+        payload = fh.read()
+    Judge(code, payload, name + ".sh").start()
+    return 0                                    # it came back without an answer, which is a refusal
+
+
+def library_text(name="unmask.py"):
+    """A file of lib/, or None when it is missing or does not end on its last line."""
     try:
-        with open(os.path.join(LIB, "unmask.py"), encoding="utf-8") as fh:
+        with open(os.path.join(LIB, name), encoding="utf-8") as fh:
             text = fh.read()
     except (OSError, ValueError):
         return None
@@ -398,6 +428,7 @@ class Look:
         self.second_look = "skipped"
         self.marks = [START, None, None, None, None]
         self.kid = self.env = self.code = None
+        self.pieces = False                     # whether the child that runs now goes through extras.py
 
     def decide(self, verdict, rc, out, err, second_look=None):
         self.verdict, self.rc, self.out, self.err = verdict, rc, out, err
@@ -419,7 +450,7 @@ class Call:
         self.looks = [Look(n) for n in names]
         self.end = lowered("CLAUDE_SAFETY_BACKSTOP_SECONDS", BACKSTOP_SECONDS)
         self.data, self.raw, self.kids, self.rows = None, b"", [], []
-        self.library = self.plain = None
+        self.library = self.plain = self.extras = None
 
     def left(self):
         return self.end - (time.monotonic_ns() - START) / 1e9
@@ -554,6 +585,9 @@ class Call:
                     "this program knows, so this tool call is refused rather than waved through unchecked.\n%s"
                     % (x.name, BACK)).encode())
                 continue
+            if self.pieces_code(self.payload) is False:
+                self.no_extras(x)
+                continue
             x.env = {}
             for var, (key, wants_cwd) in SETTINGS[x.name].items():
                 x.env[var], worked = setting(self.cfg, key, (cwd or "/") if wants_cwd else None)
@@ -568,8 +602,46 @@ class Call:
                 x.code = compile(text, x.name + ".sh", "exec", dont_inherit=True)
             except Exception:
                 x.code = text
-            x.kid = self.start(self.payload, x.env, lambda: run_guard(x.code, x.name, self.left() + 1))
+            self.run(x, self.payload, x.env)
             self.pump(0)                                # note the time of one that has already finished
+
+    def pieces_code(self, payload):
+        """lib/extras.py compiled, None when this payload does not need it, False when it is needed and is not whole."""
+        if not any(m in payload for m in MARKS):
+            return None
+        if self.extras is None:
+            self.extras = False
+            text = library_text("extras.py")
+            if text:
+                with contextlib.suppress(Exception):
+                    self.extras = compile(text, "extras.py", "exec", dont_inherit=True)
+        return self.extras
+
+    def no_extras(self, x):
+        x.shared = "extras"
+        x.decide("absent", 2, b"", (
+            "BLOCKED by judge [library-incomplete]: the safety plugin's library 'extras.py' is missing, empty or cut off, so this "
+            "command cannot be judged and is refused rather than waved through.\n" + BACK).encode())
+
+    def run(self, x, payload, env):
+        """Start this guard on a payload, through extras.py when its launcher would."""
+        extras = self.pieces_code(payload)
+        x.pieces = bool(extras)
+        clock = str(max(1, int(self.left() - 7)))       # as guard-run.sh: what is left once the whole command had its 5 seconds
+        x.kid = self.start(payload, dict(env, CLAUDE_SAFETY_CLOCK_SECONDS=clock),
+                           lambda: run_guard(x.code, x.name, self.left() + 1, extras))
+
+    def finished(self, x):
+        """The guard's child, its exit code read as the launcher reads it: only a 10 from extras.py is an allow."""
+        k, x.kid = x.kid, None
+        if x.pieces and k.rc == PIECES_ALLOW:
+            k.rc = 0
+        elif x.pieces and k.rc == 0:
+            x.shared = "no answer"
+            k.rc, k.text = 2, [b"", (
+                "BLOCKED by %s [library-incomplete]: the safety plugin's library 'extras.py' ended without an answer, so this "
+                "command was not judged and is refused.\n%s" % (x.name, BACK)).encode()]
+        return k
 
     def advance(self):
         """Take in what has finished and start what can start. False when every guard has decided."""
@@ -584,7 +656,7 @@ class Call:
         return any(x.verdict is None for x in self.looks)
 
     def first_done(self, x):
-        k, x.kid = x.kid, None
+        k = self.finished(x)
         x.marks[1] = k.ended
         x.rc, x.out, x.err = k.rc, k.text[0], k.text[1]
         v = verdict(k.rc, k.text[0])
@@ -626,8 +698,11 @@ class Call:
             if self.left() < 1:
                 x.refuse("judging what it would run needs more time than is left")
                 return
-            x.kid = self.start(self.plain_call, dict(x.env, **self.second_env()),
-                               lambda: run_guard(x.code, x.name, self.left() + 1))
+            if self.pieces_code(self.plain_call) is False:
+                x.via = "plain"
+                self.no_extras(x)
+                return
+            self.run(x, self.plain_call, dict(x.env, **self.second_env()))
 
     def read_plain(self, out):
         """Take the library's answer: the same call with only the command replaced, or nothing to see ("" or the same
@@ -654,7 +729,7 @@ class Call:
         return env
 
     def second_done(self, x):
-        k, x.kid = x.kid, None
+        k = self.finished(x)
         x.marks[3] = k.ended
         v = verdict(k.rc, k.text[0])
         if v in ("block", "ask"):

@@ -430,8 +430,28 @@ class Call:
         while self.advance():
             if self.left() <= 0:
                 self.out_of_time()
-                return
+                break
             self.pump(self.left())
+        if self.settings_on_disk() != self.settings:
+            for x in self.looks:
+                if x.verdict in ("allow", "ask"):
+                    x.shared = "changed"
+                    x.decide("absent", 2, b"", (
+                        "BLOCKED by judge [settings-changed]: the safety plugin's files or its settings file changed or went "
+                        "away while this call was judged, so a guard may have used other settings and the call is refused "
+                        "rather than waved through.\n" + BACK).encode())
+
+    def settings_on_disk(self):
+        """The settings reader and the settings file. Three guards read them again in their own process, and fall back to
+        built-in settings without a word when they are gone, as when an update removes this folder during a call."""
+        found = []
+        for path in (os.path.join(LIB, "safety-config.py"), self.cfg["config_file"]()):
+            try:
+                with open(path or "", "rb") as fh:
+                    found.append((path, fh.read()))
+            except OSError:
+                found.append((path, None))
+        return found
 
     def pump(self, seconds):
         """Wait at most that long for something from the children, and take in what has come."""
@@ -474,6 +494,7 @@ class Call:
         except OSError:
             tempfile.tempdir = "/tmp"                   # no room to write one: two guards would break on asking
         self.cfg["main"], self.cfg["config_file"]       # a cut-off copy without them is an error here, so a refusal
+        self.settings = self.settings_on_disk()
         for x in self.looks:
             text = source(x.name)
             if text is None:

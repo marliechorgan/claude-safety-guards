@@ -93,7 +93,7 @@ class Bench(unittest.TestCase):
     # --- helpers ---------------------------------------------------------------------------------------------------------
     def copy(self):
         """A copy of guards/ and lib/ to plant a fault in; the judge under test from now on."""
-        self.root = os.path.join(self.base, "copy%d" % len(os.listdir(self.base)))
+        self.root = tempfile.mkdtemp(prefix="copy-", dir=self.base)
         for d in ("guards", "lib"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(self.root, d), ignore=shutil.ignore_patterns("__pycache__"))
         return self.root
@@ -478,6 +478,45 @@ class Broken(Bench):
         self.allowed(self.judge(payload("ls")))
         self.refused(self.judge(payload(DISGUISED)), "BLOCKED by command-guard [PROTECTED]")
         self.assertEqual(self.old(payload("git reset --hard"), "git-guard").returncode, 2)
+
+    def test_files_that_go_away_while_it_judges(self):
+        # At each stage: the whole plugin folder, its lib folder, or the owner's settings file. Only the owner's own settings
+        # forbid this delete, so a guard that fell back to the built-in ones would allow it. Never an allow.
+        stages = {
+            "call read": ("        self.data = parse(self.raw)\n", True),
+            "settings read": ("        self.settings = self.settings_on_disk()\n", True),
+            "first guard started": ("            self.pump(0)                                # note the time", False),
+            "all guards started": ("        while self.advance():\n", False),
+            "second look": ("            x.kid = self.start(lib.text[0]", False),
+            "decided": ("        code, out, err = call.answer()\n    except Stopped", False),
+        }
+        settings = os.path.join(self.base, "own.json")
+        env = {"CLAUDE_SAFETY_CONFIG": settings}
+
+        def own_settings():
+            with open(settings, "w") as fh:
+                json.dump({"protected_paths": ["~/mine"], "delete_allowed_roots": []}, fh)
+        for stage, (anchor, after) in stages.items():
+            for gone in ("", "lib", "settings"):
+                if (stage, gone) == ("call read", "settings"):
+                    continue                    # not read yet: that is a call with no settings file
+                for cmd in ("rm ~/mine/a.txt", "{rm,~/mine/a.txt}")[stage == "second look":]:
+                    with self.subTest(stage=stage, gone=gone or "everything", command=cmd):
+                        self.copy()
+                        own_settings()
+                        what = settings if gone == "settings" else self.path(gone)
+                        pad = anchor[:len(anchor) - len(anchor.lstrip())] or "    "
+                        act = "%s__import__('os').system(%r)\n" % (pad, "/bin/rm -rf '%s'" % what)
+                        self.edit("guards/judge.py", lambda t: t.replace(anchor, anchor + act if after else act + anchor, 1))
+                        p = self.judge(payload(cmd), ["command-guard", "git-guard"], env=env)
+                        self.assertFalse(os.path.exists(what), "the stage was not reached")
+                        self.assertEqual(p.returncode, 2, p.stderr)
+        # unchanged, the same settings refuse it by the guard's own rule and allow another file
+        self.copy()
+        own_settings()
+        self.refused(self.judge(payload("rm ~/mine/a.txt"), env=env), "BLOCKED by command-guard [PROTECTED]")
+        self.allowed(self.judge(payload("rm ~/other/a.txt"), env=env))
+        self.allowed(self.judge(payload("rm ~/mine/a.txt")))
 
     def test_no_payload(self):
         for text in ("", "\n", "  \n"):

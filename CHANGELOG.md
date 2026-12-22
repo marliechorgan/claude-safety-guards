@@ -24,6 +24,11 @@ In short: the guards are about four times lighter on your machine, and three way
 - After an update, sessions that are already open may keep the old hooks until you restart them. Those still work with a new managed copy. If you go back from 0.7.0 to an older managed copy, restart your sessions: until then theirs ask for a program the old copy does not have, and their calls are refused.
 - Each call also writes one line to `started-YYYY-MM-DD.jsonl` before it is judged, so a check that was killed can be seen in the log.
 
+**If the managed copy ever goes wrong**
+
+- `managed/install.sh --separate-guards` goes back to one program per guard, with the same files, in one step. It works while every command is being refused, and every open session stays guarded. `--one-program` returns to `judge.py`.
+- An install or update of the managed copy swaps the old and the new folder in one step and keeps the old one until everything has been checked. If a check fails, it puts the old one back.
+
 **For people who wire hooks by hand or work on the guards**
 
 - `guards/guard-run.sh` still runs one guard and works as before; the hook after a web call uses it. Its log writer is now `lib/record.py`, which both programs use.

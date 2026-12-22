@@ -74,6 +74,32 @@ for groups in d["hooks"].values():
 print(json.dumps(d, indent=2))' "$1"
 }
 
+# answers ROOT_DIR SETTINGS: ask every hook line for a shell command in SETTINGS, through the launcher in ROOT_DIR, about one
+# harmless and one harmful command. True when the first is allowed by all and the second refused by a guard's own rule.
+answers() {
+  "$PYDIR/python3" -I -S - "$1/managed-guard" "$2" <<'PY'
+import json, subprocess, sys
+launcher, settings = sys.argv[1:3]
+lines = [h["args"] for g in json.load(open(settings))["hooks"]["PreToolUse"] if "Bash" in g["matcher"].split("|") for h in g["hooks"]]
+good = bool(lines)
+for command, want in (("ls", "allowed"), ("git reset --hard", "refused")):
+    call = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/"}).encode()
+    done = []
+    for args in lines:
+        try:
+            done.append(subprocess.run([launcher] + args, input=call, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120))
+        except (OSError, subprocess.SubprocessError) as e:
+            print("  %s: a guard could not be asked (%s)" % (command, type(e).__name__))
+            sys.exit(1)
+    codes = {p.returncode for p in done}
+    said = b"".join(p.stderr for p in done)
+    got = "allowed" if codes == {0} else "refused" if codes <= {0, 2} and b"BLOCKED by git-guard [reset-hard]" in said else "NOT JUDGED"
+    print("  %-17s %s" % (command + ":", got if got == want else got + ", and it should be " + want))
+    good = good and got == want
+sys.exit(0 if good else 1)
+PY
+}
+
 # The guard names, taken from the settings file this package installs (one source of truth).
 guards() {
   /usr/bin/python3 -c 'import json, sys
@@ -194,32 +220,6 @@ selftest() {
   [ -f "$PLUGIN/setup/selftest.py" ] || { say "  FAIL $PLUGIN/setup/selftest.py is missing"; return 1; }
   "$PYDIR/python3" -I -S "$PLUGIN/setup/selftest.py" --root "$1" --runner "${FORM:-one-program}" | sed 's/^/  /'
   return "${PIPESTATUS[0]}"
-}
-
-# answers ROOT_DIR SETTINGS: ask every hook line for a shell command in SETTINGS, through the launcher in ROOT_DIR, about one
-# harmless and one harmful command. True when the first is allowed by all and the second refused by a guard's own rule.
-answers() {
-  "$PYDIR/python3" -I -S - "$1/managed-guard" "$2" <<'PY'
-import json, subprocess, sys
-launcher, settings = sys.argv[1:3]
-lines = [h["args"] for g in json.load(open(settings))["hooks"]["PreToolUse"] if "Bash" in g["matcher"].split("|") for h in g["hooks"]]
-good = bool(lines)
-for command, want in (("ls", "allowed"), ("git reset --hard", "refused")):
-    call = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/"}).encode()
-    done = []
-    for args in lines:
-        try:
-            done.append(subprocess.run([launcher] + args, input=call, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120))
-        except (OSError, subprocess.SubprocessError) as e:
-            print("  %s: a guard could not be asked (%s)" % (command, type(e).__name__))
-            sys.exit(1)
-    codes = {p.returncode for p in done}
-    said = b"".join(p.stderr for p in done)
-    got = "allowed" if codes == {0} else "refused" if codes <= {0, 2} and b"BLOCKED by git-guard [reset-hard]" in said else "NOT JUDGED"
-    print("  %-17s %s" % (command + ":", got if got == want else got + ", and it should be " + want))
-    good = good and got == want
-sys.exit(0 if good else 1)
-PY
 }
 
 # live SETTINGS: what guards this Mac now, shown on one harmless and one harmful command.

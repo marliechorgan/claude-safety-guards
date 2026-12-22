@@ -410,48 +410,53 @@ def scoped(items):
     return [common] + own
 
 
-# From here on the simple reading below is not sure where a string ends. After $$ the shells disagree on what a ( or { is.
-UNSURE = re.compile(r"\$\$|<<|(?:^|[\s;|&()])#|\bcase\b|`")
-STRINGS = re.compile(r"""\\.|\$'(?:[^'\\]|\\.)*'|'[^']*'|\$?\(|\$\{|[)}"']""", re.S)
-IN_STRING = re.compile(r"""\\.|\$\(|\$\{|["`]""", re.S)
+# A simple reading of strings, which stops where it is not sure: after a here-document, a comment, a case, a backtick or a $$, where the
+# shells disagree on what a ( or { is, and at a quote inside ${ }.
+STRINGS = re.compile(r"""\\.|\$'(?:[^'\\]|\\.)*'|'[^']*'|\$\$|<<<|<<|`|(?:(?<=[\s;|&()])|^)\#|\bcase\b|\$?\(|\$\{|[)}"']""", re.S)
+IN_STRING = re.compile(r"""\\.|\$\$|\$\(|\$\{|["`]""", re.S)
 
 
-def ending_quotes(text):
-    """Where a " surely ends a string, read up to the first thing that makes that unsure. In "$(f "$(g)")" the one before the last )."""
-    m = UNSURE.search(text)
-    stop, found, open_, at = m.start() if m else len(text), set(), [], 0
+def strings(text):
+    """(where a " surely ends a string, [(start, end)] of what surely stands inside quotes). In "$(f "$(g)")" the one before the last ) ends one."""
+    ends, inner, open_, at, begun, braces = set(), [], [], 0, 0, 0
     while True:
         inside = bool(open_) and open_[-1] == '"'
-        m = (IN_STRING if inside else STRINGS).search(text, at, stop)
+        m = (IN_STRING if inside else STRINGS).search(text, at)
         if not m:
-            return found
+            return ends, inner
         at, word = m.end(), m.group(0)
-        if word == '"' and not inside and "}" in open_:
-            return found                        # a quote inside ${ }: its meaning depends on what is around it
+        if word in ("$$", "<<", "`", "#", "case", "'") or not inside and braces and word[-1] in "'\"":
+            return ends, inner
+        if inside and word in ('"', "$(", "${"):
+            inner.append((begun, m.start()))
         if word == '"':
             if inside:
                 open_.pop()
-                found.add(m.start())
+                ends.add(m.start())
             else:
                 open_.append('"')
         elif word in ("$(", "("):
             open_.append(")")
         elif word == "${":
             open_.append("}")
-        elif word == "`" or word == "'" or word[-1] == "'" and "}" in open_:
-            return found                        # an open quote, or one inside ${ }
+            braces += 1
         elif word in (")", "}"):
             if open_ and open_[-1] == word:
                 open_.pop()
+                braces -= word == "}"
             elif word == ")":
-                return found
+                return ends, inner
+        elif not inside and word[-1] == "'" and word[0] != "\\":
+            inner.append((m.start() + word.index("'") + 1, m.end() - 1))
+        begun = at if open_ and open_[-1] == '"' and word in ('"', ")", "}") else begun
 
 
 def plain_words(text):
     """The text with each quoted or escaped operator that is a word of its own as the word _, which no guard can take for an operator."""
     ends = sorted([m.end() for m in ENDS.finditer(text) if m.group(1)] + [m.end() for m in LINE_END.finditer(text)])      # where a real separator ends one command and the next begins
 
-    ending = ending_quotes(text)
+    ending, inner = strings(text)
+    begins = [a for a, _ in inner]
 
     def one(m):
         kind = set(re.sub(r"[^<>;|&()]", "", m.group(0)))
@@ -459,6 +464,11 @@ def plain_words(text):
             return m.group(0)                   # digits, or an empty word
         if any(q.group(0)[0] == '"' and m.start() + q.start() in ending for q in PART.finditer(m.group(0))):
             return m.group(0)                   # the end of a string, and then a real operator
+        k = bisect.bisect_right(begins, m.start()) - 1
+        if k >= 0 and m.start() < inner[k][1]:      # inside a string: a pattern like 'a\\|b', or a command for another shell, where it stands alone
+            a, b = inner[k]
+            if not ((m.start() == a or text[m.start() - 1] in " \t\n;|&(") and (m.end() >= b or text[m.end()] in " \t\n;|&)")):
+                return m.group(0)
         k = bisect.bisect_right(ends, m.start())
         mine = text[ends[k - 1] if k else 0:m.start()]
         keep = TESTS.match(mine) and (kind <= set("()") or kind == {";"} and re.search(r"\s-(?:exec|ok)(?:dir)?\s", mine))
@@ -471,6 +481,11 @@ def misread(command):
     return bool(MISREAD.search(command)) or plain_words(command) != command
 
 
+class Added(tuple):
+    """A further text that this file made up by making words plain. One that cannot be read is left out: the command's own texts are judged
+    all the same, as they would be without it."""
+
+
 def further(command):
     """The further texts to judge, each (what goes first, its lines, whether they are whole lines and not pieces): [] for most."""
     found = by_lines(command) if MISREAD.search(command) else []
@@ -478,9 +493,13 @@ def further(command):
     first, text = (m.group(0), command[m.end():]) if m else (":\n", command)
     words = plain_words(text)
     if words != text:                           # the same command with such words made plain, whole and, where that helps, in pieces
-        for one in [(first, words.split("\n"), True)] + (by_lines(first + words if m else words) if MISREAD.search(words) else []):
+        try:
+            more = by_lines(first + words if m else words) if MISREAD.search(words) else []
+        except ValueError:
+            more = []
+        for one in [(first, words.split("\n"), True)] + more:
             if one[1] not in [x[1] for x in found]:
-                found.append(one)
+                found.append(Added(one))
     return found
 
 
@@ -642,6 +661,8 @@ class Judge(object):
         elif not whole:
             for bit, _ in bits(lines[0]):
                 if not self.followed(first + "\n".join(names + [bit])):
+                    if self.added:
+                        continue
                     raise ValueError("a line of it could not be read")
 
     def pieces(self, command):
@@ -652,7 +673,9 @@ class Judge(object):
         canary = CANARY.get(self.name, "")
         self.canary = canary if canary and not self.off(canary) else ""
         lost = not self.sees(command)
-        for first, lines, whole in found:
+        for one in found:
+            first, lines, whole = one
+            self.added = isinstance(one, Added)
             names = list(dict.fromkeys(x for x in lines if NAMED.fullmatch(x)))
             for text in texts(first, lines):
                 if not self.followed(text):

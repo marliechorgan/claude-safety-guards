@@ -237,6 +237,7 @@ class ShadowTest(unittest.TestCase):
 
     def live_row(self, call, version, guard="git-guard.sh", outcome="allow"):
         """A row as the live guards write it, without running them."""
+        os.makedirs(self.logs, exist_ok=True)
         with open(os.path.join(self.logs, "calls-2099-01-01.jsonl"), "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "guard": guard, "outcome": outcome, "tool": "Bash",
                                  "tool_use_id": call, "version": version, "ms": {"total": 1500}}) + "\n")

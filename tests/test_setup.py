@@ -44,12 +44,12 @@ def write(path, text):
 
 
 def allow_everything(root, guard):
-    """Plant a guard that is whole and lets everything through: its shell part, and Python that decides nothing."""
+    """Plant a guard that is whole and lets everything through: its launcher, before and after, and Python that decides nothing."""
     path = os.path.join(root, "guards", guard)
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
     cut = text.rindex("<<'PY'\n") + 7
-    write(path, text[:cut] + "raise SystemExit(0)\nPY\n")
+    write(path, text[:cut] + "raise SystemExit(0)" + text[text.index("\nPY\n", cut):])
 
 
 def copy_plugin(dst, lib=True):
@@ -269,7 +269,13 @@ def test_selftest(base):
         rc, out = selftest(broken)
         n = 2 if g == "command-guard.sh" else 1   # command-guard has a plain and a re-spelled sample
         check("selftest: fails when %s allows its must-block sample" % g,
-              rc == 1 and "FAIL  %s" % g in out and "SELF-TEST FAILED: %d of 9" % n in out, out)
+              rc == 1 and "FAIL  %s" % g in out and "SELF-TEST FAILED: %d of 9" % n in out
+              and (g == "ingress-guard.sh" or "must-block sample was ALLOWED (exit 0)" in out), out)
+        rc, out = run(PY + [os.path.join(ROOT, "setup", "selftest.py"), "--root", broken, "--runner", "separate-guards"])
+        # Not the number of failures: these guards also refuse by the clock, so on a very busy machine others may fail as well.
+        said = [line for line in out.splitlines() if line.startswith("  FAIL  " + g)]
+        check("selftest: the same through the separate guards, %s" % g, rc == 1 and len(said) >= 1
+              and (g == "ingress-guard.sh" or any("must-block sample was ALLOWED (exit 0)" in line for line in said)), out)
     missing = copy_plugin(os.path.join(base, "missing-guard"))
     os.rename(os.path.join(missing, "guards", "git-guard.sh"), os.path.join(missing, "guards", "git.bak"))
     rc, out = selftest(missing)

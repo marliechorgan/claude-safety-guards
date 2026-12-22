@@ -1381,7 +1381,8 @@ def run_left_alone(allow):
             plain_touched.append(c)
         toks = tokens(c)
         if toks is None:                    # shlex cannot split it, so its words cannot be looked for: it must have a stated reason
-            if explained(c) and tokens(got) is not None:
+            # shlex does not know $'it\'s': read as one word, the rest must still split into words.
+            if explained(c) and tokens(re.sub(r"\$'(?:[^'\\]|\\.)*'", "ANSI", got)) is not None:
                 by_design += 1
             else:
                 rest_bad.append((c, got, "original does not tokenise"))

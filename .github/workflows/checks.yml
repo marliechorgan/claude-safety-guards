@@ -29,9 +29,9 @@ jobs:
       - name: Calls a guard cannot read
         if: ${{ !cancelled() }}
         run: python3 tests/test_unreadable.py
-      - name: Where a here-document starts and ends
+      - name: Judging in pieces
         if: ${{ !cancelled() }}
-        run: python3 tests/test_heredocs.py
+        run: python3 tests/test_pieces.py
       - name: Guard wrapper
         if: ${{ !cancelled() }}
         run: python3 tests/test_guard_run.py

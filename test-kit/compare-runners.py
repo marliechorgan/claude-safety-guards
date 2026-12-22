@@ -118,7 +118,7 @@ def run(a):
         if a.runner == "judge":
             cmds = [["python3", "-I", "-S", g + "/judge.py"] + [x + ".sh" for x in guards]]
         else:
-            cmds = [["bash", g + "/guard-run.sh", g + "/%s.sh" % x, "--hook-timeout", "30"] for x in guards]
+            cmds = [["bash", g + "/guard-run.sh", g + "/%s.sh" % x, "--hook-timeout", "600"] for x in guards]
         with contextlib.ExitStack() as stack:
             ps = [stack.enter_context(bounded.started(c, out=subprocess.DEVNULL, env=env, cwd=cwd)) for c in cmds]
             for p in ps:

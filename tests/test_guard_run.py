@@ -119,6 +119,39 @@ class GuardRunTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("no-payload", r.stderr)
 
+    # --- a call larger than the wrapper reads (10 MB): finite inputs, one byte over and just under ---
+    LIMIT = 10 * 1024 * 1024
+
+    def big(self, size):
+        head, tail = '{"tool_name": "Write", "tool_input": {"content": "', '"}}'
+        return head + "x" * (size - len(head) - len(tail)) + tail
+
+    def test_a_call_over_the_limit_is_refused(self):
+        guard = self.guard("#!/bin/bash\nwc -c >&2\nexit 0\n")
+        r = self.run_wrapper([guard], payload="x" * (self.LIMIT + 1))
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+        self.assertIn("BLOCKED by guard-run [payload-too-large]", r.stderr)
+        self.assertIn("DO THIS INSTEAD:", r.stderr)
+        self.assertEqual(self.activity()[-1][2], "absent")
+
+    def test_a_call_just_under_the_limit_reaches_the_guard_whole(self):
+        guard = self.guard("#!/bin/bash\nwc -c >&2\nexit 0\n")
+        r = self.run_wrapper([guard], payload=self.big(self.LIMIT))
+        self.assertEqual((r.returncode, r.stderr.strip()), (0, str(self.LIMIT)))
+
+    def test_a_large_call_to_a_missing_guard_is_cut_and_refused(self):
+        r = self.run_wrapper([os.path.join(self.base, "nope.sh")], payload="x" * (self.LIMIT * 2))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("[guard-absent]", r.stderr)
+
+    def test_a_large_result_is_never_lost(self):
+        guard = self.guard("#!/bin/bash\ncat > /dev/null\nexit 2\n", name="ingress-guard.sh")
+        r = self.run_wrapper([guard], payload="x" * (self.LIMIT + 1))
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertIn("not scanned", json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(self.activity()[-1][2], "break")
+        self.assertIn("over 10 MB", self.ledger()[-1]["reason"])
+
     def test_gate_no_argument(self):
         self.assert_absent([])
 

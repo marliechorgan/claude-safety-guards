@@ -45,19 +45,20 @@ SHELL = ["command-guard", "config-guard", "egress-guard", "git-guard", "listen-b
 PARENT = "/var/tmp" if os.access("/var/tmp", os.W_OK) else None      # see run_cases.py
 # The shell part of each guard (its lines before the Python, comments and blank lines left out). judge.py does this work
 # itself (SETTINGS, source() and start_all() there). When one changes, change judge.py to match, then the hash here.
-SHELL_PARTS = {"command-guard": "731f394a2de787f6",
-               "config-guard": "f993bef458cd974f",
-               "egress-guard": "664145cb185a0977",
-               "git-guard": "731f394a2de787f6",
-               "listen-bind-guard": "e6dbbd9a30e78da4",
-               "icloud-walk-guard": "731f394a2de787f6",
-               "credential-guard": "2c71b0d301c4f778"}
+SHELL_PARTS = {"command-guard": "396a519aaa034725",
+               "config-guard": "c91cd2ac2529583b",
+               "egress-guard": "4dacc9be510d5947",
+               "git-guard": "2c58f0c6d1341786",
+               "listen-bind-guard": "93621b10daf12e3a",
+               "icloud-walk-guard": "c2aa8b42b1adcb37",
+               "credential-guard": "160c3273f0f39d85"}
 
 
 def shell_part(guard):
     with open(os.path.join(ROOT, "guards", guard + ".sh"), encoding="utf-8") as fh:
         text = fh.read()
-    text = text[:text.rindex("<<'PY'\n")]
+    start = text.rindex("<<'PY'\n")
+    text = text[:start] + text[text.index("\nPY\n", start):]        # the lines before its Python and the lines after it
     lines = [s for s in text.splitlines() if s.strip() and not s.lstrip().startswith("#")]
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
 
@@ -119,8 +120,11 @@ class Bench(unittest.TestCase):
             fh.write(new)
 
     def body(self, guard, python):
-        """Keep the guard's shell part and replace its Python."""
-        self.edit("guards/%s.sh" % guard, lambda t: t[:t.rindex("<<'PY'\n") + 7] + python.rstrip("\n") + "\nPY\n")
+        """Keep the guard's shell part, before and after, and replace its Python."""
+        def change(t):
+            start = t.rindex("<<'PY'\n") + 7
+            return t[:start] + python.rstrip("\n") + t[t.index("\nPY\n", start):]
+        self.edit("guards/%s.sh" % guard, change)
 
     def library(self, python):
         self.edit("lib/unmask.py", lambda t: python.rstrip("\n") + "\n# guard-end\n")
@@ -358,8 +362,9 @@ class Broken(Bench):
             "cut off": lambda: self.edit(g, lambda t: t[:len(t) // 2]),
             "cut off between two lines": lambda: self.edit(g, lambda t: t[:t.index("\n", len(t) // 2) + 1]),
             "not executable": lambda: os.chmod(self.path(g), 0o644),
-            "a new variable from the shell part": lambda: self.edit(g, lambda t: t.replace("\npython3 -I -S - 3<", '\nNEW="$NEW" python3 -I -S - 3<')),
+            "a new variable from the shell part": lambda: self.edit(g, lambda t: t.replace('\npython3 -I -S "$JUDGE"', '\nNEW="$NEW" python3 -I -S "$JUDGE"')),
             "something after the Python": lambda: self.edit(g, lambda t: t + "exit 0\nPY\n"),
+            "a line after the Python changed": lambda: self.edit(g, lambda t: t.replace('exit "$RC"\n', 'exit 0\n')),
             "another shape": lambda: self.edit(g, lambda t: "#!/bin/bash\nexit 0\n"),
         }
         for name, plant in faults.items():
@@ -371,6 +376,61 @@ class Broken(Bench):
                 self.refused(p, "BLOCKED by judge [guard-absent]", "'git-guard'", BACK)
                 # another guard's block is still shown, and said to be its own
                 self.refused(self.judge(payload("rm -rf ~/Documents")), "BLOCKED by command-guard [PROTECTED]", "'git-guard'")
+
+    def test_a_guard_cut_at_any_line_after_its_python(self):
+        with open(os.path.join(ROOT, "guards", "git-guard.sh"), encoding="utf-8") as fh:
+            whole = fh.read()
+        self.copy()
+        at = whole.index("\nPY\n", whole.rindex("<<'PY'\n")) + 1
+        while at < len(whole):
+            with self.subTest(at=whole.count("\n", 0, at)):
+                with open(self.path("guards/git-guard.sh"), "w", encoding="utf-8") as fh:
+                    fh.write(whole[:at])
+                self.refused(self.judge(payload("ls"), ["git-guard"]), "BLOCKED by judge [guard-absent]")
+            at = whole.index("\n", at) + 1
+
+    def test_judging_in_pieces(self):
+        lost, fine = "echo \\<<EOF\ngit reset --hard\nEOF", 'echo "$(ls)"'     # the first is refused only for its pieces
+        self.refused(self.judge(payload(lost)), "BLOCKED by git-guard [reset-hard]")
+        self.allowed(self.judge(payload(fine)))
+        lib = "lib/extras.py"
+        faults = {
+            "missing": (lambda: os.unlink(self.path(lib)), "absent"), "empty": (lambda: self.edit(lib, lambda t: ""), "absent"),
+            "cut off": (lambda: self.edit(lib, lambda t: t[:len(t) // 2]), "absent"),
+            "without its last line": (lambda: self.edit(lib, lambda t: t.replace("\n# guard-end\n", "\n")), "absent"),
+            "only its last line": (lambda: self.edit(lib, lambda t: "# guard-end\n"), "absent"),
+            "ends at once with 0": (lambda: self.edit(lib, lambda t: "import os\nos._exit(0)\n# guard-end\n"), "no answer"),
+            "says 0 when it allows": (lambda: self.edit(lib, lambda t: t.replace("\nALLOWED = 10 ", "\nALLOWED = 0 ")), "no answer"),
+        }
+        for name, (plant, how) in faults.items():
+            with self.subTest(fault=name):
+                self.copy()
+                self.fresh_logs()
+                plant()
+                p = self.judge(payload(fine))
+                self.refused(p, "[library-incomplete]", "missing, empty or cut off" if how == "absent" else "without an answer")
+                self.assertEqual({r["outcome"] for r in self.calls(7)}, {"refuse-integrity"})
+                self.assertEqual(p.stderr.count("BLOCKED by"), 1, "said once, not seven times")
+                self.allowed(self.judge(payload("ls -la")))             # a command with no mark never needs it
+
+    def test_the_limits_of_the_pieces(self):
+        self.copy()
+        told = os.path.join(self.base, "told")
+        self.body("egress-guard", "import os\nopen(%r, 'w').write(os.environ['CLAUDE_SAFETY_CLOCK_SECONDS'])" % told)
+        for backstop, low, high in ((None, 500, 563), ("6", 1, 1)):
+            self.allowed(self.judge(payload("ls # x"), ["egress-guard"], env={"CLAUDE_SAFETY_BACKSTOP_SECONDS": backstop} if backstop else None))
+            with open(told) as fh:
+                got = int(fh.read())
+            self.assertTrue(low <= got <= high, got)
+        # only the further texts are slow: they start with a colon
+        slow = ("import json, os, time\nc = json.load(os.fdopen(3))['tool_input']['command']\n"
+                "end = time.%s() + 60\nwhile c.startswith(':') and time.%s() < end: %s")
+        self.body("egress-guard", slow % ("time", "time", "time.sleep(0.1)"))
+        p = self.judge(payload('echo "$(ls)"\'x\''), ["egress-guard"], env={"CLAUDE_SAFETY_BACKSTOP_SECONDS": "20"})
+        self.refused(p, "BLOCKED by egress-guard [TOO_COMPLEX]", "too busy")     # by the clock handed down, before the backstop
+        self.body("egress-guard", slow % ("process_time", "process_time", "sum(range(20000))"))
+        p = self.judge(payload('echo "$(ls)"\'x\''), ["egress-guard"], env={"CLAUDE_SAFETY_BUDGET_SECONDS": "0.5"})
+        self.refused(p, "BLOCKED by egress-guard [TOO_COMPLEX]", "takes too long")
 
     def test_an_unknown_guard_or_none(self):
         self.refused(self.judge(payload("ls"), ["no-such-guard"]), "guard-absent", "'no-such-guard'")
@@ -610,8 +670,8 @@ class Around(Bench):
                                 except ProcessLookupError:
                                     break
                                 time.sleep(0.05)
-                        else:
-                            self.fail("process %s was left running" % pid)
+                            else:
+                                self.fail("process %s was left running" % pid)
 
     def test_no_fork(self):
         def none():
@@ -648,6 +708,8 @@ class Around(Bench):
             with self.subTest(case=sorted(kw)):
                 self.allowed(self.judge(payload("ls"), **kw))
                 self.refused(self.judge(payload(DISGUISED), **kw), "BLOCKED by command-guard [PROTECTED]")
+        # extras.py passes the call on in an unnamed file: where none can be written, a command with a mark is refused
+        self.assertEqual(self.judge(payload('echo "$(ls)"'), preexec_fn=full).returncode, 2)
 
     def test_nothing_is_left_behind(self):
         self.copy()

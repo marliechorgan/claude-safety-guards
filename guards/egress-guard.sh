@@ -38,7 +38,17 @@ fi
 
 # The payload goes on fd 3 (a large command must not hit the argument-size limit);
 # the program comes on stdin.
-EGRESS_ALLOWED="$ALLOWED" python3 -I -S - 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
+# Only a command that is easily misread is judged once more in pieces (lib/extras.py). Any other runs as it always has.
+JUDGE=-
+case "$HOOK_INPUT" in
+  *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'*) JUDGE="$(dirname "$0")/../lib/extras.py" ;;
+esac
+if [ "$JUDGE" != - ] && [ "$(tail -n 1 "$JUDGE" 2>/dev/null)" != "# guard-end" ]; then
+  echo "BLOCKED by egress-guard [library-incomplete]: the safety plugin's library 'extras.py' is missing, empty or cut off, so this command cannot be judged and is refused." >&2
+  echo "DO THIS INSTEAD: stop and tell the user: the guards' files need repair (reinstall or update the plugin)." >&2
+  exit 2
+fi
+EGRESS_ALLOWED="$ALLOWED" python3 -I -S "$JUDGE" "$0" 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
 import json, os, re, shlex, sys, time
 
 # ---- Budget: the one place a guard fails closed (CONTRACT.md, "Time and size budget") ----
@@ -213,23 +223,20 @@ def looks_like_target(tok):
 
 # ---------------------------------------------------------------- command text preparation
 SHELLS = r"(?:ba|z|k|da)?sh|python[0-9.]*|node|ruby|perl|php|deno|bun|ssh|sftp|ftp|lftp|nc|ncat|netcat|telnet|curl|wget|http|https|xh"
+HEREDOC_RE = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_]\w*)\1([^\n]*)\n(.*?)\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
 
 
 def split_heredocs(cmd):
     """Drop heredoc bodies that are plain text; keep the header line. A body fed to a shell,
     an interpreter or a network tool is returned separately, because there it is code or data."""
-    cmd, docs, _ = here_documents(cmd)
-    out, bodies, pos = [], [], 0
-    for at, stop, _, start, end, after, closed, _ in docs:
-        if not closed:
-            continue
-        header = cmd[cmd.rfind("\n", 0, at) + 1:at]
+    bodies = []
+    def sub(m):
+        line_start = cmd.rfind("\n", 0, m.start()) + 1
+        header = cmd[line_start:m.start()]
         if re.search(r"(?:^|[\s|;&(/])(?:%s)\b" % SHELLS, header):
-            bodies.append((header, cmd[start:max(start, end - 1)]))
-        out += [cmd[pos:at], " <<HEREDOC "] if at >= pos else []
-        out.append(cmd[max(pos, stop):start])
-        pos = after
-    return "".join(out) + cmd[pos:], bodies
+            bodies.append((header, m.group(4)))
+        return " <<HEREDOC " + m.group(3)
+    return HEREDOC_RE.sub(sub, cmd), bodies
 
 
 def decode_ansi_c(s):
@@ -425,203 +432,6 @@ def env_split(toks, i):
         rest = t[t.index("S", 1) + 1:]
         return (rest, i + 1) if rest else ((toks[i + 1] if i + 1 < len(toks) else ""), i + 2)
     return None
-
-
-# Here-documents. `<<` starts one only where the shell reads an operator: not in quotes, after a backslash, in a
-# comment, in arithmetic, in a subscript, or in the body of another one. Text that only looks like one must not hide
-# the lines after it from a guard. This reader walks the text as the shell does and gives, for each here-document,
-#   (where its << is, where the end word after it stops, whether that word was quoted, body start, body end, start of the line
-#   after it, closed, whether it is inside a $( ), a quote or the like)
-# in the order the shell reads the bodies. The body is what the shell takes: up to a line that is the end word and nothing
-# else (after leading tabs for <<-), or to the end of the text, and then `closed` is False. Where it cannot follow the
-# text it reports nothing more, so the lines are judged as commands. It returns the text too, with a << that is arithmetic
-# written ** (the same length), so that no later step takes it for an operator, and the places where a comment starts. The same text is in every Bash guard.
-HERE_STOP = re.compile(r"[\\'\"$`#()<\n;&|{}]|\b(?:case|esac)\b|(?<![\w$])[A-Za-z_]\w*\[")
-HERE_CLOSERS = re.compile(r"[\\'\"()]")
-HERE_WORD_END = " \t\n;&|()<>"
-HERE_BEFORE_COMMAND = re.compile(r"(?:^|[;&|(\n`{!]|(?<![\w$-])(?:then|do|else|elif|if|while|until|time))[ \t]*\Z")
-
-
-def here_quote_end(text, i, ansi=False):
-    """The index after the single quote that closes the text starting at i, or None."""
-    while ansi:
-        j = text.find("'", i)
-        k = text.find("\\", i)
-        if j < 0 or k < 0 or j < k:
-            break
-        i = k + 2
-    j = text.find("'", i)
-    return j + 1 if j >= 0 else None
-
-
-def here_arithmetic_end(text, i):
-    """The index after the )) that closes the (( before i, or None when that is not arithmetic but two parentheses."""
-    depth, double = 2, False
-    while True:
-        m = HERE_CLOSERS.search(text, i)
-        if not m:
-            return None
-        c, i = m.group(0), m.end()
-        if c == "\\":
-            i += 1
-        elif c == '"':
-            double = not double
-        elif c == "'" and not double:
-            i = here_quote_end(text, i)
-            if i is None:
-                return None
-        elif c == "(":
-            depth += 1
-        elif c == ")":
-            depth -= 1
-            if depth == 1 and text[i:i + 1] != ")":
-                return None
-            if depth == 0:
-                return i
-
-
-def here_end_word(text, i):
-    """(the end word at i with its quotes removed, whether it had any, the index after it), or None."""
-    while text[i:i + 1] in (" ", "\t") or text.startswith("\\\n", i):
-        i += 1 if text[i] != "\\" else 2
-    word, quoted, start = [], False, i
-    while i < len(text) and text[i] not in HERE_WORD_END:
-        c = text[i]
-        if c == "\\":
-            quoted = quoted or text[i + 1:i + 2] != "\n"
-            word.append(text[i + 1:i + 2].replace("\n", ""))
-            i += 2
-        elif c in "'\"" or text.startswith(("$'", '$"'), i):
-            i += c == "$"
-            j = text.find(text[i], i + 1)
-            if j < 0:
-                return None
-            word.append(text[i + 1:j])
-            quoted, i = True, j + 1
-        else:
-            word.append(c)
-            i += 1
-    return ("".join(word), quoted, i) if i > start else None
-
-
-def here_documents(text):
-    if "<<" not in text and "#" not in text:
-        return text, [], ()
-    docs, waiting, sums, comments, i, n = [], [], [], set(), 0, len(text)
-
-    def result():
-        out, k = [], 0
-        for a, b in sums:
-            out += [text[k:a], text[a:b].replace("<<", "**")]
-            k = b
-        return "".join(out) + text[k:], docs, comments
-    stack = [["(", 0]]                    # what is open: "(" and "$(" commands, '"' double quotes, "`", "{" ${...}; cases open in it
-    while True:
-        m = HERE_STOP.search(text, i)
-        if not m:
-            return result()
-        c, at, i = m.group(0), m.start(), m.end()
-        kind = stack[-1][0]
-        if c == "\\":
-            i += 1
-        elif c == '"':
-            if kind == '"':
-                stack.pop()
-            else:
-                stack.append(['"', 0])
-        elif c == "$":
-            if text.startswith("$((", at):
-                end = here_arithmetic_end(text, at + 3)
-                if end is None:
-                    stack.append(["$(", 0])
-                    i = at + 2
-                else:
-                    sums.append((at, end))
-                    i = end
-            elif text.startswith("$(", at):
-                stack.append(["$(", 0])
-                i = at + 2
-            elif text.startswith("${", at):
-                stack.append(["{", any(s[0] == '"' for s in stack[-1:]) or (kind == "{" and stack[-1][1])])
-                i = at + 2
-            elif text.startswith("$[", at):
-                end = text.find("]", at)
-                if end >= 0:
-                    sums.append((at, end))
-                    i = end + 1
-            elif text.startswith("$'", at) and kind != '"' and not (kind == "{" and stack[-1][1]):
-                i = here_quote_end(text, at + 2, ansi=True)
-            elif text.startswith("$#", at):
-                i = at + 2
-        elif c == "`":
-            if kind == "`":
-                stack.pop()
-            elif any(s[0] == "`" for s in stack):
-                while stack.pop()[0] != "`":
-                    pass
-            else:
-                stack.append(["`", 0])
-        elif kind == '"':
-            continue
-        elif c == "'":
-            if not (kind == "{" and stack[-1][1]):
-                i = here_quote_end(text, i)
-        elif kind == "{":
-            if c == "}":
-                stack.pop()
-        elif c == "#":
-            if at == 0 or text[at - 1] in " \t\n;&|()`":
-                comments.add(at)
-                end = min((k for k in (text.find("\n", at), text.find("`", at) if any(s[0] == "`" for s in stack) else -1) if k >= 0), default=-1)
-                if end < 0:
-                    return result()
-                i = end
-        elif c == "(":
-            end = here_arithmetic_end(text, at + 2) if text.startswith("((", at) else None
-            if end is None:
-                stack.append(["$(" if text[at - 1:at] in ("<", ">", "=") else "(", 0])
-            else:
-                sums.append((at, end))
-                i = end
-        elif c == ")":
-            if stack[-1][1]:
-                pass                        # the ) after a case pattern
-            elif kind in ("(", "$(") and len(stack) > 1:
-                stack.pop()
-        elif c in ("case", "esac"):
-            if HERE_BEFORE_COMMAND.search(text, max(0, at - 64), at):
-                stack[-1][1] = max(0, stack[-1][1] + (1 if c == "case" else -1))
-        elif c.endswith("["):
-            end = text.find("]", at)
-            if 0 <= end and re.match(r"\+?=", text[end + 1:end + 3]) and "\n" not in text[at:end]:
-                sums.append((at, end))      # name[1<<2]=...
-                i = end + 1
-        elif c == "<":
-            if text.startswith("<<<", at):
-                i = at + 3
-            elif text.startswith("<<", at):
-                strip = text.startswith("<<-", at)
-                word = here_end_word(text, at + 2 + strip)
-                if word:
-                    waiting.append((at, word[2], word[0], word[1], strip, any(s[0] != "(" for s in stack)))
-                    i = word[2]
-                else:
-                    i = at + 2
-        elif c == "\n" and waiting:
-            for start, stop, word, quoted, strip, nested in waiting:
-                body = k = i
-                closed = False
-                while k < n and not closed:
-                    e = text.find("\n", k)
-                    e = n if e < 0 else e
-                    line = text[k:e]
-                    closed = (line.lstrip("\t") if strip else line) == word
-                    end, k = k, min(e + 1, n)
-                docs.append((start, stop, quoted, body, end if closed else n, k, closed, nested))
-                i = k
-            waiting = []
-        if i is None:
-            return result()                     # a quote that never closes: the rest is one word
 
 
 # The perl timeout idiom. macOS has no `timeout`, so scripts write perl -e 'alarm 30; exec @ARGV' CMD ARGS...,
@@ -1660,3 +1470,14 @@ msg.append("DO THIS INSTEAD: " + "; ".join(hint[c] for c in codes if c in hint) 
 sys.stderr.write("\n".join(msg) + "\n")
 sys.exit(2)
 PY
+RC=$?
+if [ "$JUDGE" != - ]; then
+  # extras.py says 10 when it allows. A 0 is not its answer: a damaged copy can end that way.
+  if [ "$RC" = 10 ]; then exit 0; fi
+  if [ "$RC" = 0 ]; then
+    echo "BLOCKED by egress-guard [library-incomplete]: the safety plugin's library 'extras.py' gave no answer, so this command cannot be judged and is refused." >&2
+    echo "DO THIS INSTEAD: stop and tell the user: the guards' files need repair (reinstall or update the plugin)." >&2
+    exit 2
+  fi
+fi
+exit "$RC"

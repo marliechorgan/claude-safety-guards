@@ -41,9 +41,25 @@ BREAKS = [
      '    if False and sorted(given) != sorted(',
      ['Broken.test_a_guard_file_that_is_not_whole']),
     ('text after the Python ignored', J,
-     'if text.find("\\nPY\\n", begin) != len(text) - 4:',
-     'if text.find("\\nPY\\n", begin) < 0:',
-     ['Broken.test_a_guard_file_that_is_not_whole']),
+     'if not end or hashlib.sha256(text[end + 3:].replace(name, "GUARD").encode()).hexdigest() != AFTER:',
+     'if not end:',
+     ['Broken.test_a_guard_file_that_is_not_whole', 'Broken.test_a_guard_cut_at_any_line_after_its_python']),
+    ('the pieces are ignored', J,
+     '        if not any(m in payload for m in MARKS):\n',
+     '        if True:\n',
+     ['Broken.test_judging_in_pieces']),
+    ('a 0 from extras.py is an allow', J,
+     '        elif x.pieces and k.rc == 0:\n',
+     '        elif False:\n',
+     ['Broken.test_judging_in_pieces']),
+    ('a cut extras.py is not noticed', J,
+     '            text = library_text("extras.py")\n',
+     '            text = open(os.path.join(LIB, "extras.py")).read()\n',
+     ['Broken.test_judging_in_pieces']),
+    ('the clock handed to the pieces does not hold', J,
+     '            signal.setitimer = SET_TIMER        # its own',
+     '            pass                                # its own',
+     ['Broken.test_the_limits_of_the_pieces']),
     ('only the first block shown', J,
      '            for x in blocks:\n',
      '            for x in blocks[:1]:\n',
@@ -212,12 +228,20 @@ BREAKS = [
 ]
 
 
+def fails(copy, test):
+    """True or False for a test that ran in `copy`; None when it did not run."""
+    p = bounded.run([sys.executable, os.path.join(copy, "tests", "test_judge.py"), "--faults", test], text=True, timeout=400)
+    if not re.search(r"^Ran 1 test", p.stderr, re.M) or "skipped=" in p.stderr:
+        return None
+    return p.returncode != 0
+
+
 def main(argv):
     if not os.environ.get("CI"):
         print("for a CI machine only: some breaks use memory until they are stopped")
         return 1
     first, last = ([int(a) for a in argv] * 2)[:2] if argv else (1, len(BREAKS))
-    missed = 0
+    missed, whole = 0, {}       # whole: does the test fail with nothing broken? Then its failure on a break shows nothing.
     for i, (name, path, old, new, tests) in enumerate(BREAKS, 1):
         if not first <= i <= last:
             continue
@@ -232,15 +256,18 @@ def main(argv):
         try:
             copy = os.path.join(base, "repo")
             shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".git", "__pycache__", "base", "*.jsonl"))
+            for t in tests:
+                if t not in whole:
+                    whole[t] = fails(copy, t)
             with open(os.path.join(copy, path), "w", encoding="utf-8") as fh:
                 for a, b in pairs:
                     text = text.replace(a, b, 1)
                 fh.write(text)
             for t in tests:
-                p = bounded.run([sys.executable, os.path.join(copy, "tests", "test_judge.py"), "--faults", t], text=True, timeout=400)
-                caught = p.returncode != 0 and re.search(r"^Ran 1 test", p.stderr, re.M)
+                caught = whole[t] is False and fails(copy, t) is True
                 missed += not caught
-                print("%s %2d %s -> %s" % ("caught" if caught else "MISSED", i, name, t), flush=True)
+                why = "" if whole[t] is False else " (it does not pass with nothing broken)"
+                print("%s %2d %s -> %s%s" % ("caught" if caught else "MISSED", i, name, t, why), flush=True)
         finally:
             shutil.rmtree(base, ignore_errors=True)
     print("%d missed" % missed if missed else "OK: every planted break was caught")

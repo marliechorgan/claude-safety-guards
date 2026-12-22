@@ -1,0 +1,97 @@
+name: heredoc-fuzz
+# The guards' reader of here-documents against real shells, on random scripts that only echo markers. Linux only.
+on:
+  push:
+    branches: [ci/heredoc-fuzz]
+permissions:
+  contents: read
+concurrency:
+  group: heredoc-fuzz
+  cancel-in-progress: true
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {shell: bash, count: 15000, seed: 1}
+          - {shell: bash, count: 15000, seed: 2}
+          - {shell: bash, count: 15000, seed: 3}
+          - {shell: zsh, count: 15000, seed: 4}
+          - {shell: zsh, count: 15000, seed: 5}
+          - {shell: zsh, count: 15000, seed: 6}
+          - {shell: bash-3.2, count: 15000, seed: 7}
+          - {shell: bash-3.2, count: 15000, seed: 8}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: The shell
+        run: |
+          case ${{ matrix.shell }} in
+            zsh) sudo apt-get install -yq zsh >/dev/null; echo "SH=$(command -v zsh)" >> "$GITHUB_ENV" ;;
+            bash) echo "SH=/bin/bash" >> "$GITHUB_ENV" ;;
+            bash-3.2)
+              curl -sSfL https://ftp.gnu.org/gnu/bash/bash-3.2.57.tar.gz | tar -xz -C "$RUNNER_TEMP"
+              cd "$RUNNER_TEMP/bash-3.2.57"
+              export CFLAGS="-O1 -std=gnu89 -w -Wno-error=implicit-function-declaration -Wno-error=implicit-int"
+              ./configure --without-bash-malloc --disable-nls >/dev/null 2>&1
+              make >make.log 2>&1 || { tail -20 make.log; exit 1; }
+              ./bash --version | head -1
+              echo "SH=$PWD/bash" >> "$GITHUB_ENV" ;;
+          esac
+      - name: The version before
+        run: git worktree add -q "$RUNNER_TEMP/old" 660d917
+      - name: What the reader leaves out
+        run: ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/old python3 fuzz/fuzz.py run "$SH" ${{ matrix.count }} ${{ matrix.seed }} new --show 12
+      - name: Whole guards, both looks
+        if: always()
+        run: ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/old python3 fuzz/fuzz.py guards "$SH" 4000 1${{ matrix.seed }} new --show 12
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          git worktree add -q "$RUNNER_TEMP/a" 181bfb5
+          git worktree add -q "$RUNNER_TEMP/b" d15b7da
+      - name: The old way of reading must fail
+        if: always()
+        run: ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/a python3 fuzz/fuzz.py run /bin/bash 2000 21 old --show 0
+      - name: The first form of the new reader must fail
+        if: always()
+        run: ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/b python3 fuzz/fuzz.py run /bin/bash 4000 22 old --show 1
+      - name: One planted break must fail
+        if: always()
+        run: ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/a python3 fuzz/fuzz.py run /bin/bash 8000 23 planted --show 1
+      - name: Time on long input
+        if: always()
+        run: |
+          export ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/a
+          python3 fuzz/fuzz.py time
+          python3 fuzz/longtime.py . "$RUNNER_TEMP/a"
+      - name: Commit messages and pull request texts
+        if: always()
+        run: python3 fuzz/prose.py . "$RUNNER_TEMP/a" --all
+      - name: The reviewer's rows
+        if: always()
+        run: python3 fuzz/accept.py . "$RUNNER_TEMP/a"
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        run:
+          - python3 -I -S tests/test_unmask.py
+          - python3 tests/test_precheck_sound.py
+          - python3 tests/run_cases.py
+          - python3 tests/test_guard_run_plain.py
+          - python3 tests/test_guard_run.py && python3 tests/test_links_on_disk.py && python3 tests/test_unreadable.py && python3 tests/test_heredocs.py
+          - python3 tests/test_perl_wrapper.py && python3 tests/test_setup.py && python3 tests/test_docs.py
+          - python3 test-kit/probe.py --guard guards/command-guard.sh --guard guards/config-guard.sh --guard guards/egress-guard.sh --guard guards/git-guard.sh --guard guards/listen-bind-guard.sh --guard guards/icloud-walk-guard.sh --guard guards/credential-guard.sh
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: ${{ matrix.run }}

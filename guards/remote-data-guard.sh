@@ -275,6 +275,7 @@ def perl_timeout_rest(words):
         return None
     return ["sh", "-c", " ".join(words[r[0]:])] if r[1] else list(words[r[0]:])
 
+
 # ---------------------------------------------------------------- a small shell reader
 # Adapted from credential-guard.sh: words keep their text, quoting and command substitutions.
 OPS = ("&&", "||", ";;", "|&", ";", "&", "|", "\n", "(", ")")

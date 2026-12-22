@@ -610,8 +610,8 @@ class Around(Bench):
                                 except ProcessLookupError:
                                     break
                                 time.sleep(0.05)
-                        else:
-                            self.fail("process %s was left running" % pid)
+                            else:
+                                self.fail("process %s was left running" % pid)
 
     def test_no_fork(self):
         def none():

@@ -237,12 +237,13 @@ class Answers(Bench):
         for text in ("not json", "[1, 2]", '{"tool_name": "Bash"', '"x"', '{"tool_name":"Bash","tool_input":[]}', '{}'):
             with self.subTest(payload=text):
                 self.assertEqual(self.judge(text).returncode, max(self.old(text, g).returncode for g in SHELL))
-        # a byte that is not UTF-8, a raw NUL (bash drops it before the guard reads) and a repeated key
+        # a byte that is not UTF-8, and a repeated key; a raw NUL is not JSON, so that call cannot be read
         raw = payload("git reset --hard", note="x@@y").encode()
-        for data in (raw.replace(b"@@", b"\xff"), raw.replace(b"@@", b"\0"), raw + b"\n\n",
+        for data in (raw.replace(b"@@", b"\xff"), raw + b"\n\n",
                      b'{"tool_name":"Read",' + raw[1:]):
             with self.subTest(payload=data):
                 self.refused(self.judge(data), "BLOCKED by git-guard")
+        self.refused(self.judge(raw.replace(b"@@", b"\0")), "[UNREADABLE]")
 
 
 class Rows(Bench):
@@ -488,7 +489,7 @@ class Broken(Bench):
             "settings read": ("        self.settings = self.settings_on_disk()\n", True),
             "first guard started": ("            self.pump(0)                                # note the time", False),
             "all guards started": ("        while self.advance():\n", False),
-            "second look": ("            x.kid = self.start(lib.text[0]", False),
+            "second look": ("            x.kid = self.start(self.plain_call", False),
             "decided": ("        code, out, err = call.answer()\n    except Stopped", False),
         }
         settings = os.path.join(self.base, "own.json")

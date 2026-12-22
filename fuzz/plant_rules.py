@@ -21,3 +21,10 @@ for name, fault in FAULTS.items():
     assert text.count(LINE) == 1
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text.replace(LINE, LINE + fault))
+    if name == "loss":                                  # and judge.py that never judges in pieces: the pieces would find the loss
+        path = "%s/loss/guards/judge.py" % top
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        assert text.count("\nPIECES_ALLOW = ") == 1
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text.replace("\nPIECES_ALLOW = ", "\nMARKS = re.compile(rb'(?!)')\nPIECES_ALLOW = "))

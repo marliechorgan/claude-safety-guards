@@ -6,13 +6,13 @@ What the guards do not see or do not judge, in full.
 
 ## Speed
 
-- Claude Code runs the guards side by side, so a shell command waits roughly 0.15 to 0.2 seconds (129 to 224 ms for five guards on an M-series Mac, measured before two more guards were added).
-- A benchmark that runs the seven hooks one after another measured about 0.7 seconds a command.
-- On a very busy machine the wait is longer, because each guard starts several small processes that queue for the processor. The hooks wait up to 30 seconds and the second look stops at about 25; a check that has not finished is a refusal (a hook that runs past its timeout is refused by Claude Code 2.1.295 or later), so a harmless command can still be refused as `[TOO_COMPLEX]` or on the hook's timeout. Run it again.
+- A shell command waited 0.36 s for all seven guards and cost 0.41 s of processor time (medians of 40 ordinary commands on one busy Mac, load 46 to 57).
+- On a busy machine the wait is longer, and that is all: a guard that waits for its turn is not a reason to refuse. A shell command, edit or fetch before it runs is judged for as long as the machine needs.
+- What is limited is work. A command that takes a guard, or the second look, more than 20 seconds of processor time is refused as `[TOO_COMPLEX]`, harmful or not. The slowest honest command measured, about 230 KB of quoted code, took under 2.
+- So a command built to be slow can hold its own call for minutes on a busy machine before it is refused.
+- A guard that hangs without working is refused after 570 seconds, just before Claude Code's own limit of 600. Nothing shorter exists.
+- `guard-run.sh`, which runs `ingress-guard` and hooks you wire by hand, keeps its limits: 5 seconds on the clock for a guard, and for the whole call the hook's timeout less 5 seconds.
 - Remove a guard's name from the commands in `hooks/hooks.json` if you don't need it.
-- A guard that runs out of time refuses the command, as `[TOO_COMPLEX]`, whether or not the command is harmful. On an idle machine that takes a command built to be slow to read; on a badly overloaded one an ordinary command can hit it.
-- The second look at a command's plain spelling (below) costs time only when it starts: measured once, on one test machine, a command that does not start it adds about 1 ms (median) and one that does adds about 87 ms (median), because it starts the library and runs the guard again.
-- Any quote, backslash, brace, pipe, redirection or `;` starts it, so a command like `git commit -m "fix typo"` pays it; 41 of 142 ordinary commands tried did.
 
 ## Re-spelled commands
 

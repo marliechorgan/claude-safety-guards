@@ -80,13 +80,13 @@ def run(root, guard, payload, env):
     guards = os.path.join(root, "guards")
     if guard != "ingress-guard.sh" and judged_by_one_program(root):
         names = list(dict.fromkeys(SHELL)) if payload["tool_name"] == "Bash" else [guard]
-        cmd = ["python3", "-I", "-S", os.path.join(guards, "judge.py")] + names + ["--hook-timeout", "30"]
+        cmd = ["python3", "-I", "-S", os.path.join(guards, "judge.py")] + names
     else:
         cmd = ["bash", os.path.join(guards, "guard-run.sh"), os.path.join(guards, guard)]
     try:
         p = subprocess.run(cmd,
                            input=json.dumps(payload), capture_output=True, text=True,
-                           env=env, timeout=30)
+                           env=env, timeout=600)
     except (OSError, subprocess.SubprocessError) as e:
         return None, "", "could not run: %s" % e
     return p.returncode, p.stdout, p.stderr

@@ -187,7 +187,7 @@ An agent that can write and run code can in principle do anything your user acco
 - **Printing a token** (`gh auth token`, `echo $GITHUB_TOKEN`) is not stopped, and `credential-guard` is not wired to Claude's Read tool.
 - **Publishing** with `git push` (other than a force-push), `npm publish` or `twine upload` is not judged.
 - **Harmless deletes outside the session folder are refused too.** `rm -rf ~/.cache/pip` is blocked until you add the folder to `delete_allowed_roots`.
-- **Speed.** A shell command waits roughly 0.15 to 0.2 seconds for the guards. On a machine that is badly overloaded a guard can run out of time, and it then refuses the command, harmless or not.
+- **Speed.** On one busy Mac a shell command waited 0.36 seconds for all the guards (median). On an overloaded machine it waits longer; being busy is never a reason to refuse.
 
 The full list, with every spelling that is and is not followed: [docs/limits.md](docs/limits.md).
 

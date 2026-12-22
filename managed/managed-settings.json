@@ -7,8 +7,7 @@
           {
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["judge.py", "command-guard.sh", "config-guard.sh", "egress-guard.sh", "git-guard.sh", "listen-bind-guard.sh", "icloud-walk-guard.sh", "credential-guard.sh", "--hook-timeout", "30"],
-            "timeout": 30,
+            "args": ["judge.py", "command-guard.sh", "config-guard.sh", "egress-guard.sh", "git-guard.sh", "listen-bind-guard.sh", "icloud-walk-guard.sh", "credential-guard.sh"],
             "onFailure": "block"
           }
         ]
@@ -19,8 +18,7 @@
           {
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["judge.py", "config-guard.sh", "--hook-timeout", "30"],
-            "timeout": 30,
+            "args": ["judge.py", "config-guard.sh"],
             "onFailure": "block"
           }
         ]
@@ -31,8 +29,7 @@
           {
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["judge.py", "egress-guard.sh", "--hook-timeout", "30"],
-            "timeout": 30,
+            "args": ["judge.py", "egress-guard.sh"],
             "onFailure": "block"
           }
         ]
@@ -45,8 +42,7 @@
           {
             "type": "command",
             "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
-            "args": ["judge.py", "command-guard.sh", "config-guard.sh", "egress-guard.sh", "git-guard.sh", "listen-bind-guard.sh", "icloud-walk-guard.sh", "credential-guard.sh", "--hook-timeout", "30"],
-            "timeout": 30,
+            "args": ["judge.py", "command-guard.sh", "config-guard.sh", "egress-guard.sh", "git-guard.sh", "listen-bind-guard.sh", "icloud-walk-guard.sh", "credential-guard.sh"],
             "onFailure": "block"
           }
         ]

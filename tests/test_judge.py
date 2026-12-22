@@ -234,7 +234,7 @@ class Answers(Bench):
         self.assertEqual(self.judge(payload("{rm,-rf,~/other/x}"), ["command-guard"], env=env).returncode, 0)
 
     def test_bad_json_gets_the_answer_guard_run_gives(self):
-        for text in ("not json", "[1, 2]", '{"tool_name": "Bash"', '"x"', '{"tool_name":"Bash","tool_input":[]}'):
+        for text in ("not json", "[1, 2]", '{"tool_name": "Bash"', '"x"', '{"tool_name":"Bash","tool_input":[]}', '{}'):
             with self.subTest(payload=text):
                 self.assertEqual(self.judge(text).returncode, max(self.old(text, g).returncode for g in SHELL))
         # a byte that is not UTF-8, a raw NUL (bash drops it before the guard reads) and a repeated key
@@ -436,9 +436,10 @@ class Broken(Bench):
             "missing": (lambda: os.unlink(self.path("lib/unmask.py")), "library-incomplete"),
             "empty": (lambda: self.edit("lib/unmask.py", lambda t: ""), "library-incomplete"),
             "cut off": (lambda: self.edit("lib/unmask.py", lambda t: t[:len(t) // 2]), "library-incomplete"),
-            "gives up": (lambda: self.library("def main(argv): return 3"), "took more work"),
-            "killed": (lambda: self.library("import os\ndef main(argv): os.kill(os.getpid(), 9)"), "stopped before it finished"),
-            "hangs": (lambda: self.library("import time\ndef main(argv): time.sleep(60)"), "did not finish"),
+            "gives up": (lambda: self.library("def plain_result(command): return '', True"), "took more work"),
+            "killed": (lambda: self.library("import os\ndef plain_result(command): os.kill(os.getpid(), 9)"), "stopped before it finished"),
+            "answers nonsense": (lambda: self.library("def plain_result(command): return ['rm'], False"), "could not be read"),
+            "hangs": (lambda: self.library("import time\ndef plain_result(command): time.sleep(60)"), "did not finish"),
         }
         for name, (plant, said) in refuse.items():
             with self.subTest(fault=name):
@@ -455,7 +456,7 @@ class Broken(Bench):
         # one that breaks by itself: the first answer stands and the break is on record, as with guard-run.sh
         self.copy()
         self.fresh_logs()
-        self.library("def main(argv): raise RuntimeError('planted')\nif __name__ == '__main__': main([])")
+        self.library("def plain_result(command): raise RuntimeError('planted')\nif __name__ == '__main__': plain_result('')")
         self.allowed(self.judge(payload("{echo,hi}")))
         self.assertEqual(self.old(payload("{echo,hi}"), "git-guard").returncode, 0)
         self.assertEqual({r["second_look"] for r in self.calls(8)}, {"broke"})
@@ -722,16 +723,62 @@ class Around(Bench):
                 self.refused(self.judge(payload("git reset --hard"), env={name: told}))
 
     def test_the_library_is_given_the_same_work(self):
-        # Its own 1 s of processor time is too little on a slow processor. One that works for 2 s answers; one without end stops.
+        # Run by itself it stops after 1 s of processor time, too little on a slow processor. One that works for 2 s answers;
+        # one without end is ended at the limit, also when a budget in the environment keeps the guards to the clock.
         self.copy()
-        spin = "\ndef main(argv, main=main):\n    import time\n    start = time.process_time()\n    arm()\n" \
-               "    while time.process_time() - start < %s: pass\n    return main(argv)\n# guard-end\n"
-        arm = "\ndef arm():\n    import signal\n    signal.signal(signal.SIGPROF, lambda *a: os._exit(3))\n" \
-              "    signal.setitimer(signal.ITIMER_PROF, 1.0)\n"
-        self.edit("lib/unmask.py", lambda t: t.rstrip("\n") + arm + spin % 2)
+        spin = "\nreal = plain_result\ndef plain_result(command):\n    import time\n    start = time.process_time()\n" \
+               "    while time.process_time() - start < 2: pass\n    return real(command)\n# guard-end\n"
+        self.edit("lib/unmask.py", lambda t: t.rstrip("\n") + spin)
         self.refused(self.judge(payload(DISGUISED)), "Judged as (disguise removed)")
-        self.edit("lib/unmask.py", lambda t: t.replace("start < 2:", "start < 1e9:"))
-        self.refused(self.judge(payload(DISGUISED), env={"CLAUDE_SAFETY_CPU_SECONDS": "3"}), "took more work than the check allows")
+        self.edit("lib/unmask.py", lambda t: t.replace("- start < 2:", "- start < 1e9:"))
+        for more in ({}, {"CLAUDE_SAFETY_BUDGET_SECONDS": "5"}):
+            env = dict({"CLAUDE_SAFETY_CPU_SECONDS": "3", "CLAUDE_SAFETY_BACKSTOP_SECONDS": "45"}, **more)
+            self.refused(self.judge(payload(DISGUISED), env=env), "took more work than the check allows")
+
+    def test_a_call_that_cannot_be_read(self):
+        # Broken, not an object, or with a field nested past what this Python, a guard or the library reads. A disguised
+        # command must be refused at every depth; a harmless one may be refused, never lost.
+        for text in ("not json", "[1, 2]", '"x"', "null", "7", payload("ls")[:-3], "{" * 100000):
+            with self.subTest(payload=text[:20]):
+                self.refused(self.judge(text), "[UNREADABLE]")
+        self.assertEqual({(r["outcome"], r["class"]) for r in self.calls(49)}, {("block", "UNREADABLE")})
+        for depth in (300, 900, 960, 975, 985, 990, 995, 1000, 3000, 20000, 40000, 60000, 80000, 120000):
+            for field in ("tool_input", "top"):
+                nest = "[" * depth + "]" * depth
+                text = payload(DISGUISED, note="@@") if field == "top" else payload(DISGUISED).replace(
+                    '"tool_input": {', '"tool_input": {"description": "@@", ')
+                with self.subTest(depth=depth, field=field):
+                    p = self.judge(text.replace('"@@"', nest), ["command-guard", "git-guard"])
+                    self.refused(p, "BLOCKED by ")
+
+    def test_text_in_the_call_is_never_run(self):
+        # Every field, filled with what a careless script would run, expand, or use as a path.
+        mark = os.path.join(self.base, "ran")
+        odd = ["$(touch %s)" % mark, "`touch %s`" % mark, "'; touch %s; '" % mark, '"; touch %s; "' % mark, "x\ntouch %s\n" % mark,
+               "| touch %s" % mark, "../../../../tmp/x", "/dev/null/x", "%s%n{0}{x!r}", "-rf", "--hook-timeout", "\u0000", "\ud800", "a" * 5000,
+               "PY\n", "$HOME", "\x1b[2J"]
+        for i, text in enumerate(odd):
+            for j, d in enumerate((
+                    {"tool_name": "Bash", "tool_input": {"command": "git reset --hard"}, "cwd": text},
+                    {"tool_name": "Bash", "tool_input": {"command": "git reset --hard"}, "cwd": "/tmp", "session_id": text, "tool_use_id": text,
+                     "hook_event_name": text, "transcript_path": text, "description": text},
+                    {"tool_name": text, "tool_input": {"command": "ls", "file_path": text, "url": text}, "cwd": "/tmp"},
+                    {"tool_name": "Write", "tool_input": {"file_path": text, "content": text}, "cwd": text},
+                    {"tool_name": "Bash", "tool_input": {"command": "{git,reset,--hard} " + text}, "cwd": "/tmp"})):
+                with self.subTest(text=text[:20], shape=j):
+                    p = self.judge(json.dumps(d))
+                    self.assertIn(p.returncode, (0, 2), p.stderr)
+                    if j < 2:
+                        self.assertEqual(p.returncode, 2, p.stderr)
+                    self.assertNotIn("judge-broke", p.stderr)
+                    self.assertNotIn("guard-broke", p.stderr)
+        self.assertFalse(os.path.exists(mark), "text from the call was run")
+        want = len(odd) * 5
+        self.assertEqual(len(self.calls(want * 7)), want * 7, "every row is whole, and one line")
+        self.assertEqual(len(read_rows(self.logs, "started-*.jsonl")), want)
+        names = {n.split("-20")[0] for n in os.listdir(self.logs)}
+        self.assertEqual(names, {"activity", "calls", "started", "ledger.jsonl"}, "no field names a file")
+        self.assertEqual(sorted(os.listdir(self.base)), sorted(["home", "work", "logs", "tmp"]))
 
     def test_a_call_that_is_killed_leaves_its_start(self):
         self.copy()

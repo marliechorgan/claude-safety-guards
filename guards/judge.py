@@ -272,20 +272,18 @@ def count_work_not_waiting(clock):
     """Hold a guard, or the library, to processor time instead of time on the clock, which on a busy machine passes while
     it waits for its turn. Every process a guard forks to judge in inherits the limit, and one that reaches it is ended by
     the system even inside one long C call; the guard reports that as a refusal, as it does its own timer. The guard's
-    timer is moved to `clock`, when this program refuses anyway. The library counts processor time by itself and stops at
-    1 s, too little for a slow processor; that is moved to the same limit. A budget lowered in the environment (the tests
-    do) keeps the guard's own clock, so the environment can still only make it stricter."""
-    if os.environ.get("CLAUDE_SAFETY_BUDGET_SECONDS"):
-        return
+    timer is moved to `clock`, when this program refuses anyway. A budget lowered in the environment (the tests do) keeps
+    the guard's own clock as well, so the environment can still only make it stricter."""
     try:
         most = max(1, int(lowered("CLAUDE_SAFETY_CPU_SECONDS", CPU_SECONDS)))
         resource.setrlimit(resource.RLIMIT_CPU, (most, most + 1))
     except (ValueError, OSError):               # a lower limit is already set for this process: keep the guard's clock too
         return
+    if os.environ.get("CLAUDE_SAFETY_BUDGET_SECONDS"):
+        return
     set_timer = signal.setitimer
-    moved = {signal.ITIMER_REAL: clock, signal.ITIMER_PROF: most}
     signal.setitimer = lambda which, seconds, interval=0.0: set_timer(
-        which, max(seconds, moved.get(which, 0)) if seconds > 0 else seconds, interval)
+        which, max(seconds, clock) if which == signal.ITIMER_REAL and seconds > 0 else seconds, interval)
 
 
 def run_guard(code, name, clock):
@@ -307,11 +305,21 @@ def library_text():
     return text if text.rstrip("\n").endswith("\n# guard-end") else None
 
 
-def run_library(text, clock):
+def run_library(text, command, clock):
+    """Print the plain spelling as JSON; exit 3 when the library gave up. Its own main() reads the whole call and reports
+    any error of its own as "nothing to see", so a field nested too deep for it would switch the second look off. Here it
+    is given the command alone, and an error is an error."""
     count_work_not_waiting(clock)
     space = {"__name__": "unmask", "__file__": os.path.join(LIB, "unmask.py"), "__builtins__": __builtins__}
     exec(compile(text, "unmask.py", "exec", dont_inherit=True), space)
-    return space["main"](["unmask.py", "--payload", 3])       # open() takes the descriptor as it takes a path
+    try:
+        plain, gave_up = space["plain_result"](command)
+        if gave_up:
+            return 3
+        sys.stdout.write(json.dumps(plain))
+    except (RecursionError, MemoryError):
+        return 3
+    return 0
 
 
 def setting(cfg, key, cwd):
@@ -329,7 +337,7 @@ def setting(cfg, key, cwd):
 def parse(raw):
     try:
         return json.loads(raw.decode("utf-8", "replace"))
-    except ValueError:
+    except (ValueError, RecursionError, MemoryError):       # broken, or nested deeper than this Python reads
         return None
 
 
@@ -352,18 +360,6 @@ def verdict(rc, out):
     if rc != 0 or (out.strip() and not isinstance(parse(out), dict)):
         return "break"                          # an allow is exit 0 with nothing said, or one JSON object
     return {"deny": "block", "ask": "ask"}.get(decision(out)[0], "allow")
-
-
-def plain_ok(a, b):
-    """The library's payload differs from the call only in its command, which is a different, non-empty string."""
-    try:
-        ta, tb = a["tool_input"], b["tool_input"]
-        ca, cb = ta["command"], tb["command"]
-        return bool(a["tool_name"] in ("Bash", "Monitor") and b["tool_name"] == a["tool_name"] and "tool_response" not in a
-                    and a.get("hook_event_name") != "PostToolUse" and isinstance(ca, str) and isinstance(cb, str)
-                    and cb.strip() and cb != ca and dict(a, tool_input=dict(ta, command=cb)) == b)
-    except Exception:
-        return False
 
 
 class Look:
@@ -417,6 +413,14 @@ class Call:
                     "than waved through unchecked.\n" + INSTEAD + "ask the user to restart Claude Code.\n").encode())
             return
         self.data = parse(self.raw)
+        if not isinstance(self.data, dict):
+            for x in self.looks:                # each guard says the same of a call it cannot read
+                x.shared = "unreadable"
+                x.decide("block", 2, b"", (
+                    "BLOCKED by %s [UNREADABLE]: this tool call could not be read, so it is refused rather than let through "
+                    "unchecked.\n%ssend the call again in its usual form, or ask the person to run it themselves.\n"
+                    % (x.name, INSTEAD)).encode())
+            return
         os.environ.setdefault("CLAUDE_PROJECT_DIR", os.environ.get("PWD") or os.getcwd())
         os.environ["PYTHONNOUSERSITE"] = "1"
         os.environ["SAFETY_CFG_LIB"] = os.path.join(LIB, "safety-config.py")
@@ -474,7 +478,7 @@ class Call:
                     [os.path.join(HERE, x.name + ".sh") for x in self.looks], self.data, os.environ)
 
     def start_all(self):
-        data = self.data if isinstance(self.data, dict) else {}
+        data = self.data
         ti = data.get("tool_input")
         command = ti.get("command") if isinstance(ti, dict) else None
         if data.get("tool_name") in ("Bash", "Monitor") and isinstance(command, str) and command \
@@ -483,7 +487,11 @@ class Call:
             for x in self.looks:
                 x.second_look = "not-needed"
             text = library_text()
-            self.library = self.start(self.raw, {}, lambda: run_library(text, self.left() + 1)) if text else False
+            self.library = False
+            if text:
+                # A call over 8 MiB is refused as too much to read, as the library itself does when it reads the call.
+                self.library = self.start(b"", {}, lambda: run_library(text, command, self.left() + 1)
+                                          if len(self.raw) <= 8 << 20 else 3)
         # A guard reads its payload through bash's $(cat), which drops NUL bytes and the newlines at the end.
         self.payload = self.raw.replace(b"\0", b"").rstrip(b"\n")
         cwd = data.get("cwd")
@@ -564,9 +572,9 @@ class Call:
             self.note_break(x, lib.rc, lib.text[1], "the plain-spelling library broke: exit %d; " % lib.rc)
             x.decide("allow", 0, x.out, x.err, "broke")
         else:
-            if self.plain is None:
-                plain = parse(lib.text[0]) if lib.text[0] else None
-                self.plain = plain if plain_ok(self.data, plain) else False
+            if self.plain is None and not self.read_plain(lib.text[0]):
+                x.refuse("the plain spelling of what it would run could not be read")
+                return
             if not self.plain:
                 x.decide("allow", 0, x.out, x.err, "nothing")
                 return
@@ -576,8 +584,24 @@ class Call:
             if self.left() < 1:
                 x.refuse("judging what it would run needs more time than is left")
                 return
-            x.kid = self.start(lib.text[0].rstrip(b"\n"), dict(x.env, **self.second_env()),
+            x.kid = self.start(self.plain_call, dict(x.env, **self.second_env()),
                                lambda: run_guard(x.code, x.name, self.left() + 1))
+
+    def read_plain(self, out):
+        """Take the library's answer: the same call with only the command replaced, or nothing to see ("" or the same
+        command). False when there is no telling."""
+        try:
+            plain = json.loads(out.decode("utf-8"))
+            if not isinstance(plain, str):
+                return False
+            if not plain.strip() or plain == self.data["tool_input"]["command"]:
+                self.plain = ""
+                return True
+            self.plain_call = json.dumps(dict(self.data, tool_input=dict(self.data["tool_input"], command=plain))).encode()
+            self.plain = plain
+            return True
+        except (ValueError, RecursionError, MemoryError):
+            return False
 
     def second_env(self):
         # No rows of its own: a guard's override row is written once, by the first run. Nothing can be made under /dev/null.
@@ -592,7 +616,7 @@ class Call:
         x.marks[3] = k.ended
         v = verdict(k.rc, k.text[0])
         if v in ("block", "ask"):
-            x.via, x.judged = "plain", self.plain["tool_input"]["command"]
+            x.via, x.judged = "plain", self.plain
             x.decide(v, k.rc, k.text[0], k.text[1], "judged")
         elif v == "break":
             self.note_break(x, k.rc, k.text[1], "the plain-spelling run broke: ")
@@ -603,7 +627,7 @@ class Call:
     def note_start(self):
         """One line before anything is judged. A process killed outright writes nothing afterwards, so a start with no row
         in calls-*.jsonl is a call that was killed. Never waits: a log that would block is skipped."""
-        d = self.data if isinstance(self.data, dict) else {}
+        d = self.data
         ts = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         row = {"ts": ts, "tool_use_id": str(d.get("tool_use_id") or ""), "session_id": str(d.get("session_id") or ""),
                "event": str(d.get("hook_event_name") or ""), "tool": str(d.get("tool_name") or ""),

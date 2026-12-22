@@ -1403,14 +1403,24 @@ def run(guard, find):
     import json
     try:
         data = json.loads(os.fdopen(3, "rb").read().decode("utf-8", "replace") or "{}")
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+    except Exception:               # RecursionError too: Python 3.9 stops at about 1,000 levels of nesting
+        sys.stderr.write("BLOCKED by git-guard [UNREADABLE]: this tool call could not be read, so it is refused rather than let "
+                         "through unchecked.\n"
+                         "DO THIS INSTEAD: send the call again in its usual form, or ask the person to run it themselves.\n")
+        sys.exit(2)
+    try:
         check_size(data)
-        if not isinstance(data, dict) or data.get("tool_name") not in ("Bash", "Monitor"):
+        if data.get("tool_name") not in ("Bash", "Monitor"):
             return 0
         cmd = (data.get("tool_input") or {}).get("command") or ""
         if not isinstance(cmd, str) or not cmd.strip():
             return 0
         PERL_ENV[0] = perl_env_named(cmd)     # a PERL* variable: perl may run code before exec
         hit = find(cmd, str(data.get("cwd") or ""))
+    except RecursionError:
+        too_complex("it is nested too deeply to judge")
     except Exception:
         return 0  # unsure what the command does: allow it
     if not hit:

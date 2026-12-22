@@ -154,6 +154,7 @@ A command that masks part of a value (`sed -E 's/=(.{4}).*/=\1…/'`) is refused
 
 Not stopped, for keys and cloud credentials:
 
+- the Grep tool when it only lists file names or counts lines, which is its default: no line is shown, though a pattern can test a guess about what is in the file
 - printing a token (`gh auth token`, `aws configure export-credentials`) or an environment secret (`echo $GITHUB_TOKEN`, `env`)
 - a tool that prints a key as part of its job (`openssl rsa -in ~/.ssh/id_rsa`), and any other program that is given a key file and is not known as one that shows files (`git diff --no-index`, `gh gist create`, an editor, a script): giving a program a key is how keys are used
 - searching the home folder for key files (`find ~ -name id_rsa`), and copying, archiving or searching the whole home folder (`cp -r ~ /tmp/x`, `tar -C ~ -cf - .`, `grep -r KEY ~`)

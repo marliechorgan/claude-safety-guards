@@ -198,6 +198,21 @@ jobs:
           name: ${{ matrix.kind }}-macos-latest-${{ strategy.job-index }}
           path: "*.jsonl*"
           overwrite: true
+  weaker:
+    name: 2 every reader of a key, with every option
+    needs: [gate]
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/4, 2/4, 3/4, 4/4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          git worktree add -q "$RUNNER_TEMP/old" "$LAST"
+          ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/old python3 fuzz/weaker.py ${{ matrix.part }}
   planted-loss:
     name: 2 the comparison sees a planted loss
     needs: [gate]
@@ -429,7 +444,7 @@ jobs:
           exit $bad
   verdict:
     name: 9 every job finished and is green
-    needs: [gate, checks, same-code, cases-linux, cases-macos, plan, runners-macos, planted-loss, random, rows, damaged, ordinary, controls, longest, installer]
+    needs: [gate, checks, same-code, cases-linux, cases-macos, plan, runners-macos, weaker, planted-loss, random, rows, damaged, ordinary, controls, longest, installer]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

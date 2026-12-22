@@ -28,6 +28,7 @@ jobs:
           - {what: 'random scripts, bash 2', run: 'python3 fuzz/fuzz.py guards "$(command -v bash)" 250 "$((10000 + GITHUB_RUN_NUMBER))" --show 12'}
           - {what: 'random scripts, zsh 1', run: 'python3 fuzz/fuzz.py guards "$(command -v zsh)" 250 "$((11000 + GITHUB_RUN_NUMBER))" --show 12'}
           - {what: 'random scripts, zsh 2', run: 'python3 fuzz/fuzz.py guards "$(command -v zsh)" 250 "$((12000 + GITHUB_RUN_NUMBER))" --show 12'}
+          - {what: 'nothing refused before is allowed, a slice', run: python3 fuzz/weaker.py --slice 12 && python3 fuzz/weaker.py --control}
           - {what: a planted loss is seen, run: bash fuzz/gate-planted.sh}
     runs-on: ubuntu-latest
     timeout-minutes: 15

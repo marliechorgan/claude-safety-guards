@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -58,11 +59,14 @@ class ShadowTest(unittest.TestCase):
             subprocess.run(["bash", os.path.join(ROOT, "guards", "guard-run.sh"), os.path.join(ROOT, "guards", g + ".sh")],
                            input=self.payload(command, call), capture_output=True, env=self.env, timeout=60)
 
-    def hook(self, data, args=None, env=None):
+    def hook(self, data, args=None, env=None, wait=True):
         p = subprocess.run(["/bin/sh", os.path.join(self.copy, "test-kit", "shadow-hook.sh")] + (
             [self.ledger, self.out] + [g + ".sh" for g in GUARDS] if args is None else args),
             input=data, capture_output=True, env=dict(self.env, **(env or {})), timeout=120)
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""), "it never decides and never speaks")
+        end = time.monotonic() + 90             # the work goes on in a detached child: wait until nothing of it is left
+        while wait and time.monotonic() < end and subprocess.run(["pgrep", "-f", self.copy + "/"], stdout=subprocess.DEVNULL).returncode == 0:
+            time.sleep(0.05)
 
     def lines(self):
         rows = []
@@ -104,6 +108,36 @@ class ShadowTest(unittest.TestCase):
         self.assertEqual([(r["what"], r["id"]) for r in self.lines()], [("skipped", SAMPLED[0])] * 2)
         self.hook(self.payload("git status", SAMPLED[1]), env={"SHADOW_TEST_LOAD": "79.99 1 1"})
         self.assertEqual(len(self.lines()), 4)
+
+    def test_it_returns_at_once_even_when_the_hook_is_not_async(self):
+        self.live("git reset --hard", OTHERS[0])
+        start = time.monotonic()
+        self.hook(self.payload("git reset --hard", OTHERS[0]), env={"SHADOW_TEST_WAIT": "12"}, wait=False)
+        self.assertLess(time.monotonic() - start, 8)
+        self.assertFalse(os.path.exists(self.out))
+        self.hook(self.payload("ls", OTHERS[1]))                    # waits for both
+        self.assertEqual([r["id"] for r in self.lines() if r["what"] == "end"], [OTHERS[0]], "and the work is still done")
+
+    def test_settings_and_standing_down(self):
+        # A stand-in for judge.py that refuses unless it is handed the settings, and a call it cannot stand down for.
+        with open(os.path.join(self.copy, "guards", "judge.py"), "w", encoding="utf-8") as fh:
+            fh.write("import json, os, sys\nd = json.load(sys.stdin)\n"
+                     "ok = os.environ.get('CLAUDE_SAFETY_CONFIG') == os.environ['WANT'] and 'transcript_path' not in d "
+                     "and d['tool_input']['command'] == 'git status' and d['cwd']\nsys.exit(0 if ok else 2)\n")
+        data = os.path.join(self.base, "data")
+        os.makedirs(data)
+        mine, given = os.path.join(data, "config.json"), os.path.join(self.base, "given.json")
+        for path in (mine, given):
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("{}")
+        call = json.loads(self.payload("git status", SAMPLED[0]))
+        call["transcript_path"] = "/tmp/t.jsonl"
+        for env, where in (({"CLAUDE_PLUGIN_DATA": data, "WANT": mine}, "plugin data"),
+                           ({"CLAUDE_PLUGIN_DATA": data, "CLAUDE_SAFETY_CONFIG": given, "WANT": given}, "given")):
+            self.hook(json.dumps(call).encode(), env=env)
+            last = [r for r in self.lines() if r["what"] == "end"][-1]
+            self.assertEqual((last["exit"], last["settings"]), (0, where))
+        self.assertIn("settings used here: given\n", self.report()[1])
 
     def test_other_tools_are_nothing(self):
         text = '"tool_name":"Bash","tool_use_id":"%s"' % SAMPLED[0]         # inside a file being written

@@ -2,7 +2,8 @@
 # shadow-hook.sh LEDGER FOLDER GUARD.sh ... : the front of the shadow trial, for a hook marked "async": true.
 #
 # LEDGER is the ledger.jsonl of the guards that decide, FOLDER is where the trial keeps its own lines. It never prints and
-# always exits 0, so it cannot decide a call. Most calls end here without starting Python:
+# always exits 0, so it cannot decide a call. A script cannot tell whether its hook is marked async, so all the work is done
+# in a detached child and this returns at once either way. Most calls end without starting Python:
 #   - not a Bash or Monitor call: nothing.
 #   - the machine is busy (1-minute load 80 or more): one "skipped" line.
 #   - one call in ten, chosen by a checksum of the call's id: shadow.py judges it now.
@@ -31,6 +32,9 @@ esac
 id=$(printf '%s\n' "$found" | sed -n 's/^id //p' | tr -cd 'A-Za-z0-9_-' | cut -c1-80)
 [ -n "$id" ] || exit 0
 
+# From here on nobody waits for this: the child holds none of the hook's input or output.
+(
+trap '' HUP
 judge() {   # judge sampled|refused GUARD...
   printf '%s' "$payload" | python3 -I -S "$here/shadow.py" hook "$folder" "$id" "$@"
   exit 0
@@ -53,4 +57,5 @@ sum=$(printf '%s' "$id" | cksum)
 sleep "${SHADOW_TEST_WAIT:-15}"
 tail -c 400000 "$ledger" | grep -F "\"tool_use_id\": \"$id\"" | grep -q '"verdict": "\(block\|absent\)"' || exit 0
 judge refused "$@"
+) < /dev/null &
 exit 0

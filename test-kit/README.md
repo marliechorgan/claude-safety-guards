@@ -32,6 +32,12 @@ differs, in both directions. Exit 1 when anything the old copy blocked is allowe
 busy machine is listed apart, and the case is judged again on the next run. How to use it is in
 [docs/developing.md](../docs/developing.md#compare-two-releases).
 
+## `odd-starts.py` — a hook started in odd conditions
+
+`python3 odd-starts.py OLD NEW` starts `judge.py` from the copy in NEW with its output closed, signals ignored, limits lowered,
+odd variables, few open files or part of its own file missing, on a delete it must refuse. Exit 1 when it allows one that
+`guard-run.sh` in OLD refuses.
+
 ## `evasion-classes.json` — the case library
 
 A templated library of reshaped commands (80+ cases) across quoting and dequoting, variable

@@ -327,13 +327,14 @@ def drop_trailing_backslash(s):
 
 
 def strip_continuations(ctx, s):
-    """Remove backslash-newline outside single quotes."""
+    """Remove backslash-newline where the shell does: not in single quotes, and not in a comment, which ends at the line
+    break whatever comes before it, so the next line is a command of its own."""
     if "\\\n" not in s:
         return s
     out = []
     i = 0
     n = len(s)
-    inq = False
+    inq = indq = False
     last = 0
     while i < n:
         c = s[i]
@@ -348,9 +349,15 @@ def strip_continuations(ctx, s):
                 last = i
             else:
                 i += 2
-        elif c == "'":
+        elif c == '"':
+            indq = not indq
+            i += 1
+        elif c == "'" and not indq:
             inq = True
             i += 1
+        elif c == "#" and not indq and (i == 0 or s[i - 1] in " \t\n;&|()"):
+            end = s.find("\n", i)
+            i = n if end < 0 else end
         else:
             i += 1
     out.append(s[last:])

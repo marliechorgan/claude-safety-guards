@@ -4164,6 +4164,8 @@ def main(argv):
             pass
         sys.stdout.write(line)
         sys.stdout.flush()
+    except (RecursionError, MemoryError):
+        return 3            # too deep or too big to read: gave up, never "nothing to see"
     except BaseException:
         pass
     return 0

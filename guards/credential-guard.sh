@@ -1166,7 +1166,7 @@ def tar_members(args):
             for j, c in enumerate(letters):
                 if c in "cru":
                     creating = True
-                elif c in "fCTXbHVKNgLIF":
+                elif c in "fCTXb":                       # the letters that take a value in every tar; another one's value is judged as a file
                     if not t.startswith("-"):
                         take.append(c)          # tar cfC FILE FOLDER: the values follow in order
                         continue
@@ -1180,9 +1180,30 @@ def tar_members(args):
     return out if creating else []
 
 
+def tar_operands(args):
+    # What a tar that creates an archive packs, by the simpler reading of 0.7.0. It counts as well, so that the reading above only adds.
+    first = args[0].text if args else ""
+    if not ((re.match(r"-?[A-Za-z]*c", first) and not first.startswith("--")) or any(a.text == "--create" for a in args)):
+        return []
+    out, skip = [], False
+    for k, a in enumerate(args):
+        t = a.text
+        if skip:
+            skip = False
+        elif k == 0 and not t.startswith("--"):
+            skip = "f" in t
+        elif t in ("-f", "--file", "-C", "--directory", "-T", "--files-from", "-X", "--exclude-from", "--exclude"):
+            skip = True
+        elif not t.startswith("-") or a.quoted:
+            out.append(a)
+    return out
+
+
 def do_archive(verb, args, ctx):
     ops = []
     if verb in ("tar", "gtar", "bsdtar"):
+        for w in tar_operands(args):
+            judge_word(w, ctx, verb, copying=True)
         for dirs, w in tar_members(args):
             at = ctx.child()
             for d in dirs:

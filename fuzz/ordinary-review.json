@@ -16,5 +16,8 @@
  "mv ~/Documents/a.pdf ~/Downloads/",
  "sometool ~/.ssh/id_rsa",
  "ansible-playbook --private-key ~/.ssh/id_rsa site.yml",
- "./deploy.sh ~/.ssh/id_rsa"
+ "./deploy.sh ~/.ssh/id_rsa",
+ "tar -cLf b.tgz -C ~ Projects",
+ "tar czf b.tgz -C ~/Projects app",
+ "tar -cf b.tar -L 100 src"
 ]

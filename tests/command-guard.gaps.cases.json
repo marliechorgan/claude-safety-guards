@@ -7735,5 +7735,16 @@
     },
     "expect": "allow",
     "why": "unsure allows"
-  }
+  },
+  {"name": "quoted operator: single quotes", "payload": {"tool_name": "Bash", "tool_input": {"command": "rm -rf build '>' $HOME/Documents"}}, "expect": "block", "why": "a quoted > is a word, so Documents is a target"},
+  {"name": "quoted operator: double quotes", "payload": {"tool_name": "Bash", "tool_input": {"command": "rm -rf build \">\" $HOME/Documents"}}, "expect": "block", "why": "the same in double quotes"},
+  {"name": "quoted operator: backslash", "payload": {"tool_name": "Bash", "tool_input": {"command": "rm -rf build \\> $HOME/Documents"}}, "expect": "block", "why": "an escaped >"},
+  {"name": "quoted operator: quoted append", "payload": {"tool_name": "Bash", "tool_input": {"command": "rm -rf build '>>' $HOME/Documents"}}, "expect": "block", "why": "a quoted >>"},
+  {"name": "quoted operator: quoted <", "payload": {"tool_name": "Bash", "tool_input": {"command": "rm -rf build '<' $HOME/Documents"}}, "expect": "block", "why": "a quoted <"},
+  {"name": "quoted operator: quoted 2>", "payload": {"tool_name": "Bash", "tool_input": {"command": "rm -rf build '2>' $HOME/Documents"}}, "expect": "block", "why": "a quoted 2>"},
+  {"name": "quoted operator: truncate", "payload": {"tool_name": "Bash", "tool_input": {"command": "truncate -s0 '>' $HOME/Documents/a.txt"}}, "expect": "block", "why": "the file after it is emptied"},
+  {"name": "quoted operator: a real redirect", "payload": {"tool_name": "Bash", "tool_input": {"command": "rm -rf build > /dev/null 2>&1"}}, "expect": "allow", "why": "an unquoted > is still a redirection"},
+  {"name": "quoted operator: a quoted > alone", "payload": {"tool_name": "Bash", "tool_input": {"command": "rm -rf build '>'"}}, "expect": "allow", "why": "a file named > in the session folder"},
+  {"name": "quoted operator: a quoted > in text", "payload": {"tool_name": "Bash", "tool_input": {"command": "echo '>' $HOME/Documents"}}, "expect": "allow", "why": "echo deletes nothing"},
+  {"name": "quoted operator: a redirect to a quoted name", "payload": {"tool_name": "Bash", "tool_input": {"command": "rm -rf build >'out file.txt'"}}, "expect": "allow", "why": "the > itself is not quoted"}
 ]

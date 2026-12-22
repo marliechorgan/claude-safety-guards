@@ -66,7 +66,11 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/guard-run.XXXXXX" 2>/dev/null)" \
 LIB=""                                     # the library's process while it may still be running
 GPID=""                                    # the guard's first run while it is running
 KEEP=""                                    # 1 once a background row-writer owns $WORK and removes it
-[ -n "$WORK" ] && trap '[ -n "$LIB" ] && { kill -9 "$LIB"; wait "$LIB"; } 2>/dev/null; [ -n "$KEEP" ] || rm -rf "$WORK"' EXIT
+_clean_up() {
+  [ -n "$LIB" ] && { kill -9 "$LIB"; wait "$LIB"; } 2>/dev/null
+  [ -n "$KEEP" ] || rm -rf "$WORK"
+}
+[ -n "$WORK" ] && trap _clean_up EXIT
 [ -n "$WORK" ] && : > "$WORK/m0"           # timing marks: a file's change time is read later, so no clock process runs now
 
 # Write the log rows for a non-allow verdict. Given the hint "allow", first decide
@@ -100,9 +104,13 @@ _stopped() {
   _record_later stopped "$1"
   exit "$1"
 }
-trap '_stopped 143' TERM
-trap '_stopped 129' HUP
-trap '_stopped 130' INT
+_stop_traps() {
+  [ -n "$WORK" ] && trap _clean_up EXIT
+  trap '_stopped 143' TERM
+  trap '_stopped 129' HUP
+  trap '_stopped 130' INT
+}
+_stop_traps
 
 # --- Plain-spelling second pass ----------------------------------------------------
 # _may_hide <payload text>: succeed when the Bash or Monitor command in it may be written in a disguise the library
@@ -223,8 +231,11 @@ _run_limited() {
 }
 
 # _watchdog <seconds> <pid>: in the background, after that long, note it in $WORK/fired and kill the pid. Its own
-# sleep goes when it is stopped with a plain kill, so no timer outlives the wrapper.
+# sleep goes when it is stopped with a plain kill, so no timer outlives the wrapper. The wrapper's traps are off
+# while it starts: a new child can still hold them for a moment (seen on bash 5.3), and one told to stop in that moment
+# ran _clean_up, which removed $WORK under the wrapper.
 _watchdog() {
+  trap - EXIT TERM HUP INT
   ( sp=""
     trap '[ -n "$sp" ] && kill "$sp"; exit 0' TERM
     sleep "$1" &
@@ -232,6 +243,19 @@ _watchdog() {
     wait "$sp"
     : > "$WORK/fired"
     kill -9 "$2" ) < /dev/null > /dev/null 2>&1 &
+  _stop_traps
+}
+
+# _folder_there: refuse the call when $WORK has gone. Every answer is read from files in it, and a missing file reads as
+# "nothing to say", so going on without it would let a call through unjudged.
+_folder_there() {
+  [ -s "$WORK/in" ] && return 0
+  echo "BLOCKED by guard-run [folder-gone]: this check's temporary folder was removed while it ran, so this call is" \
+       "refused rather than waved through unchecked." >&2
+  echo "DO THIS INSTEAD: run the same command again. If it keeps happening, tell the user that something is clearing" \
+       "the temporary folder." >&2
+  WORK="" GR_FINAL=1 GR_AS=guard-run.sh _record absent 2
+  exit 2
 }
 
 # _start_library: ask the library for the plain spelling, in the background. Sets LIB.
@@ -315,6 +339,7 @@ _second_pass() {
   wu=$((LIMIT - 1 - e))
   [ "$wu" -lt 0 ] && wu=0
   _finish_library "$wu"
+  _folder_there
   : > "$WORK/m2"
   if [ "$LIM_KILLED" = 1 ]; then
     _refuse_in_time "working out what it would run did not finish in the time available"
@@ -358,6 +383,7 @@ _second_pass() {
   # The second run writes no rows of its own (a guard's override row is written once, by the first run).
   mkdir -p "$WORK/nolog" 2>/dev/null
   CLAUDE_SAFETY_LOG_DIR="$WORK/nolog" CLAUDE_PLUGIN_DATA="$WORK/nolog" CLAUDE_SAFETY_BUDGET_SECONDS="$bv" _run_limited "$wu" "$WORK/in2" "$WORK/out2" "$WORK/err2" "$GUARD" "$@"
+  _folder_there
   : > "$WORK/m3"
   if [ "$LIM_KILLED" = 1 ]; then
     _refuse_in_time "judging what it would run did not finish in the time available"
@@ -483,6 +509,7 @@ fi
 # It runs in the background and is waited for, so a stop signal is handled at once (_stopped), not after it.
 { "$GUARD" "$@" < "$WORK/in" > "$WORK/out" 2> "$WORK/err" & GPID=$!; wait "$GPID"; RC=$?; } 2>/dev/null
 GPID=""
+[ "$RC" = 2 ] || _folder_there             # a block already given stands
 : > "$WORK/m1"
 
 # A plain allow of a Bash command that may be disguised gets the second pass before anything is
@@ -499,6 +526,7 @@ if [ "$RC" = 0 ] && [ "$MAY_HIDE" = 1 ]; then
     esac
   fi
   [ "$FIRST_ALLOWS" = 1 ] && _second_pass "$@"
+  [ "$RC" != 0 ] || _folder_there                # nothing is allowed on answers that may have been lost
 fi
 
 if [ -n "$VIA" ]; then

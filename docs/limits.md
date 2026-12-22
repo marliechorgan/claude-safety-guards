@@ -40,7 +40,7 @@ Variables, quoting, wrappers, `sh -c` and command substitution are followed by t
 - Brace expansion stops at 4,096 words and a script handed to a shell is read up to 256 KB; when a loop or brace product or a script is too large to read in the work it allows, the command is refused as `[TOO_COMPLEX]`, not allowed, and so is one with a NUL character or a hook payload over 8 MiB.
 - One-liners in other languages (`python -c`, `perl -e`, and the rest) are not read by it, except the perl timeout idiom above, which it reads as the command it runs; they stay with the guards' own reading, described below.
 - Without `lib/unmask.py`, `judge.py` refuses any command that would need it. `guard-run.sh` has no second look then, without a message; an empty or cut-short file makes both refuse.
-- If the library or a guard crashes while judging the plain spelling, the answer to the command as written stands and the log gets a `break` row.
+- If the library or a guard crashes while judging the plain spelling, the command is refused and the log gets a `break` row.
 - Keep the plugin folder among your `control_files` (the default list holds `~/.claude/plugins`), so the agent's own rules and the guards, library included, are not written by it.
 
 ## Deletes outside the session folder are refused even when harmless

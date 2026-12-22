@@ -10,8 +10,8 @@ judged, in a forked child. The guards' rules stay in one place, and one guard ca
 Same answers and same log rows as guard-run.sh for each guard, and the call gets the strictest of them: exit 2 if any
 guard blocks, else an ask, else exit 0. Where this program or a guard cannot do its job the call is refused, with the
 reason, the guard's name and the way back: a guard or library that is missing, cut off, broken or of a shape this does not
-know, a payload that never came, a stop signal, an error here. It never exits with any other code, so a refusal does not
-depend on the hook's "onFailure" setting.
+know, a second look that broke, a payload that never came, a stop signal, an error here. Once running it exits with no
+other code, so a refusal does not depend on the hook's "onFailure" setting.
 
 Time on the clock is never a reason to refuse: on a busy machine a guard waits for its turn for as long as that takes.
 What is limited is work, 20 s of processor time for each guard and for the library. One backstop, 570 s, is there for a
@@ -55,6 +55,23 @@ import tempfile
 import time
 
 START = time.monotonic_ns()
+
+
+def stream(fd):
+    return open(fd, "r" if fd == 0 else "w", encoding="utf-8", errors="backslashreplace" if fd else "replace", closefd=False)
+
+
+# A hook can be started with its input or output closed. Python then sets sys.stdout to None, every child would inherit that,
+# and a guard that cannot print its refusal breaks. So the three descriptors are made good before anything else opens one.
+CLOSED = set()
+for _fd, _name in enumerate(("stdin", "stdout", "stderr")):
+    try:
+        os.fstat(_fd)
+    except OSError:
+        CLOSED.add(_fd)
+        os.open(os.devnull, os.O_RDWR)          # takes the lowest free number, which is this one
+    if getattr(sys, _name) is None:
+        setattr(sys, _name, stream(_fd))
 # Three guards import the settings reader. Python would keep a compiled copy beside it, and next time run that copy
 # instead: a file an agent could plant. So the children neither write one nor look where one could be.
 sys.dont_write_bytecode, sys.pycache_prefix = True, "/dev/null/none"
@@ -150,6 +167,7 @@ class Child:
             for n, fd in enumerate(keep[:4]):   # keep[4] stays open until the child, and all it forked, have ended
                 os.dup2(fd, n)
                 os.close(fd)
+            sys.stdin, sys.stdout, sys.stderr = stream(0), stream(1), stream(2)     # its own, whatever this process had
             os.environ.update(env)
             code = fn()
         except SystemExit as e:
@@ -288,6 +306,7 @@ def count_work_not_waiting(clock):
 
 def run_guard(code, name, clock):
     count_work_not_waiting(clock)
+    sys.setrecursionlimit(sys.getrecursionlimit() + 20)     # the calls above it here: a guard gets the depth it has alone
     sys.argv = ["-"]
     if isinstance(code, str):                   # it did not compile: let that happen here, as the guard's own failure
         code = compile(code, name + ".sh", "exec", dont_inherit=True)
@@ -378,12 +397,14 @@ class Look:
         self.verdict, self.rc, self.out, self.err = verdict, rc, out, err
         self.second_look = second_look or self.second_look
 
-    def refuse(self, why, advice=SPLIT):
-        """Too much work, or the backstop. `why` is the same for every guard it stops, so it is shown once, with their names."""
+    def refuse(self, why, advice=SPLIT, cls="TOO_COMPLEX", second_look="refused"):
+        """Too much work, the backstop, or a second look that broke. `why` is the same for every guard it stops, so it is
+        shown once, with their names."""
         self.shared = why
         self.via = "plain" if self.marks[1] else ""
         self.decide("block", 2, b"", (
-            "BLOCKED by %s [TOO_COMPLEX]: %s, so it is refused rather than let through unchecked.\n%s" % (self.name, why, advice)).encode(), "refused" if self.via else None)
+            "BLOCKED by %s [%s]: %s, so it is refused rather than let through unchecked.\n%s"
+            % (self.name, cls, why, advice)).encode(), second_look if self.via else None)
 
 
 # --- one call ------------------------------------------------------------------------------------------------------------
@@ -492,8 +513,7 @@ class Call:
                 # A call over 8 MiB is refused as too much to read, as the library itself does when it reads the call.
                 self.library = self.start(b"", {}, lambda: run_library(text, command, self.left() + 1)
                                           if len(self.raw) <= 8 << 20 else 3)
-        # A guard reads its payload through bash's $(cat), which drops NUL bytes and the newlines at the end.
-        self.payload = self.raw.replace(b"\0", b"").rstrip(b"\n")
+        self.payload = self.raw.rstrip(b"\n")          # as bash's $(cat) hands it to a guard
         cwd = data.get("cwd")
         cwd = cwd.rstrip("\n") if isinstance(cwd, str) else ""
         self.cfg = load("safety-config.py")
@@ -568,9 +588,9 @@ class Call:
             x.refuse("working out what it would run took more work than the check allows")
         elif lib.rc > 128:
             x.refuse("working out what it would run was stopped before it finished")
-        elif lib.rc != 0:                       # the library itself broke: the first result stands, the break is on record
+        elif lib.rc != 0:                       # it broke: nobody looked for a disguise, which is never an allow
             self.note_break(x, lib.rc, lib.text[1], "the plain-spelling library broke: exit %d; " % lib.rc)
-            x.decide("allow", 0, x.out, x.err, "broke")
+            x.refuse("working out what it would run ended in an error (exit %d)" % lib.rc, BACK, "second-look-broke", "broke")
         else:
             if self.plain is None and not self.read_plain(lib.text[0]):
                 x.refuse("the plain spelling of what it would run could not be read")
@@ -620,7 +640,7 @@ class Call:
             x.decide(v, k.rc, k.text[0], k.text[1], "judged")
         elif v == "break":
             self.note_break(x, k.rc, k.text[1], "the plain-spelling run broke: ")
-            x.decide("allow", 0, x.out, x.err, "broke")
+            x.refuse("this guard ended in an error on what the command would run (exit %d)" % k.rc, BACK, "second-look-broke", "broke")
         else:
             x.decide("allow", 0, x.out, x.err, "judged")
 
@@ -780,6 +800,8 @@ def main(argv):
         emit(2, err)
     except OSError:
         code = code or (2 if out else 0)        # an ask nobody received is a refusal
+    if out and 1 in CLOSED:
+        code = 2
     with contextlib.suppress(Exception):
         call.final_rows(undecided)
         quiet = code == 0 and not out and len(call.rows) == len(call.looks)     # allowed, with no break to report

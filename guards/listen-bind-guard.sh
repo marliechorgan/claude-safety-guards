@@ -21,6 +21,7 @@
 # a person is present; it is refused when CLAUDE_SAFETY_UNATTENDED=1.
 HOOK_INPUT="$(cat)"
 # The payload goes on fd 3 so a large command never hits the argument-size limit.
+# -B and pycache_prefix: a file of ours that the guard imports runs from its text. A compiled copy is neither read nor left behind.
 # Only a command that is easily misread is judged once more in pieces (lib/extras.py). Any other runs as it always has.
 JUDGE=-
 case "$HOOK_INPUT" in
@@ -31,7 +32,7 @@ if [ "$JUDGE" != - ] && [ "$(tail -n 1 "$JUDGE" 2>/dev/null)" != "# guard-end" ]
   echo "DO THIS INSTEAD: stop and tell the user: the guards' files need repair (reinstall or update the plugin)." >&2
   exit 2
 fi
-python3 -I -S "$JUDGE" "$0" 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
+python3 -I -S -B -X pycache_prefix=/dev/null/none "$JUDGE" "$0" 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
 import os, re, shlex, sys
 
 # ---- Budget: the one place a guard fails closed (CONTRACT.md, "Time and size budget") ----

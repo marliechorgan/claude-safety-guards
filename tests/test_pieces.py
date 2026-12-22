@@ -387,7 +387,10 @@ def driver():
 def compiled_copies():
     """A compiled copy planted in lib/__pycache__ is never run in place of the file's text, and a call leaves nothing in lib/."""
     calls = (("git-guard.sh", "echo \\<<EOF\n{git,reset,--hard}\nEOF"), ("git-guard.sh", "echo $(true); git reset --hard"),
-             ("command-guard.sh", "echo $(true); rm -rf ~/Documents"), ("icloud-walk-guard.sh", "echo $(true); ls"))
+             ("command-guard.sh", "echo $(true); rm -rf ~/Documents"), ("icloud-walk-guard.sh", "echo $(true); ls"),
+             # and without an opening, where the launcher starts the guard's Python itself
+             ("command-guard.sh", "ls"), ("command-guard.sh", "rm -rf ~/Documents"), ("git-guard.sh", "git push --force origin main"),
+             ("icloud-walk-guard.sh", "ls"))
     with Folder(prefix="pieces-") as base:
         os.makedirs(os.path.join(base, "stand-in"))
         with open(os.path.join(base, "stand-in", "mktemp"), "w", encoding="utf-8") as fh:

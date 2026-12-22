@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0
+
+- The guards run their settings reader from its text on every call. Python kept a compiled copy of it in `lib/__pycache__`, and a copy put there by something else would have run in its place. 0.6.5 did this for commands judged in pieces only.
+
 ## 0.6.5
 
 In short: a command that is easily misread is now judged a second time in pieces, so that nothing on one line can hide the next. Upgrading is recommended for everyone.

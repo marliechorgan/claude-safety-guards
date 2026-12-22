@@ -295,7 +295,7 @@ HERE_CODE = re.compile(r"""(?P<blank>[ \t]+)|(?P<newline>\n)|(?P<joined>\\\n)|(?
 HERE_QUOTED = re.compile(r"""(?P<word>[^"\\$`]+|\\(?:.|\n)|""" + HERE_VAR + "|" + HERE_SUM + r"""|\$(?=["\s]))|(?P<close>")|(?P<sub>\$\((?!\())""", re.A)
 HERE_RUNS = re.compile(r"\\|`|\$\(")
 HERE_OPENS = re.compile(r"[$<>]\(|`")
-HERE_CLOSERS = re.compile(r"[\\'\"()]|(?<=[\s;|&(])#")
+HERE_CLOSERS = re.compile(r"\$\(|[\\'\"()]|(?<=[\s;|&(])#")
 HERE_GUESS = re.compile(r"<<-?[ \t]*\\?(['\"]?)([^\s'\";|&<>()]+)")
 HERE_SHELLS = re.compile(r"(?:ba|z|k|da|a|fi|c|tc|mk)?sh")
 HERE_PROGRAMS = re.compile(r"(?:python|pypy|perl|ruby|node|php|awk|osascript|deno|bun)[\w.]*", re.A)
@@ -303,8 +303,8 @@ HERE_PROGRAMS = re.compile(r"(?:python|pypy|perl|ruby|node|php|awk|osascript|den
 
 def here_close(text, i, comments=False):
     """The index after the ) that closes a $( whose text starts at i, found by quotes and parentheses alone (and, if asked,
-    comments); None when there is none."""
-    depth, double = 1, False
+    comments); None when there is none. A $( inside "..." has quotes of its own."""
+    depth, double, outer = 1, False, []
     while True:
         m = HERE_CLOSERS.search(text, i)
         if not m:
@@ -321,10 +321,17 @@ def here_close(text, i, comments=False):
         elif c == "#":
             if comments and not double:
                 i = text.find("\n", i) + 1 or len(text)
-        elif c in "()" and not double:
-            depth += 1 if c == "(" else -1
-            if not depth:
+        elif c == "$(" and double:
+            outer.append(depth)
+            depth, double = 1, False
+        elif c != ")" and not double:
+            depth += 1
+        elif not double:
+            depth -= 1
+            if not depth and not outer:
                 return i
+            if not depth:
+                depth, double = outer.pop(), True
 
 
 def here_agree(text, start, end, quoted):

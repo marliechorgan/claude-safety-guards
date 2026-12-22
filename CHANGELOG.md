@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.7.0
+
+In short: the guards are about four times lighter on your machine, and three ways a command could be judged wrongly are closed. Upgrading is recommended for everyone.
+
+**Faster**
+
+- **One program judges each call.** A shell command used to start seven hooks, each with several small programs of its own. Now one program, `guards/judge.py`, reads the call once and runs all the guards. Their rules are the same files as before. On one Mac, seven guards on `ls` took 0.19 s of processor time instead of 1.03 s, and a commit with a long message 0.52 s instead of 2.33 s. The wait fell from 0.32 s to 0.18 s and from 0.43 s to 0.24 s.
+- **A busy machine is no longer a reason to refuse.** Guards that run before a call wait for their turn for as long as it takes. What is limited is work: 20 seconds of processor time for each guard. A command that needs more is still refused as `[TOO_COMPLEX]`, but one built to be slow can now hold its own call for minutes first.
+
+**Safer**
+
+- **Security fix: some quoted characters could hide the rest of a command** from `git-guard` and `egress-guard`. Such a command is now judged a second time with those characters made plain. Whatever a rule of 0.6.5 refuses is still refused. A command that 0.6.5 refused only for want of time can now be judged to the end.
+- **A call is refused, `[settings-changed]`, when the safety settings change or go away while it is judged,** as an update in the middle of a call can cause. Three guards used to go on with the built-in settings, without the folders you had added. Running the command again is enough.
+- The guards run their settings reader from its text on every call. A compiled copy that something else had put beside it could have run in its place.
+- **New hook: commands a skill runs while it loads are judged** by the seven shell guards, through the `PreSkillShellCommand` event of Claude Code 2.1.332 or later. They do not pass the hooks for tool calls, so nothing judged them before. `managed/install.sh` leaves this out when it finds an older Claude Code, and says so.
+- A guard that crashes, hangs or is missing refuses the call by name and says how to repair the install. The other guards' refusals are still shown.
+
+**What you may notice**
+
+- A call over 10 MB, such as writing a very large file in one go, is refused. Write it in parts.
+- With no room to write a temporary file, a command with a `$( )` or the like is refused.
+- After an update, sessions that are already open may keep the old hooks until you restart them. Those still work with a new managed copy. If you go back from 0.7.0 to an older managed copy, restart your sessions: until then theirs ask for a program the old copy does not have, and their calls are refused.
+- Each call also writes one line to `started-YYYY-MM-DD.jsonl` before it is judged, so a check that was killed can be seen in the log.
+
+**If the managed copy ever goes wrong**
+
+- `managed/install.sh --separate-guards` goes back to one program per guard, with the same files, in one step. It works while every command is being refused, and every open session stays guarded. `--one-program` returns to `judge.py`.
+- An install or update of the managed copy swaps the old and the new folder in one step and keeps the old one until everything has been checked. If a check fails, it puts the old one back.
+
+**For people who wire hooks by hand or work on the guards**
+
+- `guards/guard-run.sh` still runs one guard and works as before; the hook after a web call uses it. Its log writer is now `lib/record.py`, which both programs use.
+- A missing `lib/unmask.py` makes `judge.py` refuse the commands that need it; `guard-run.sh` goes on without the second look.
+- `setup.sh selftest` sends each sample the way the hooks do, and fails when a harmful sample is refused for another reason than the guard's own rule.
+- `test-kit/compare-runners.py` compares two releases on every test case. `test-kit/shadow-hook.sh` tries a release beside the guards that decide, on a part of your real calls, and only records.
+- The licence is said plainly: with `command-guard.sh` in it, the plugin as a whole is under the AGPL; every other file on its own is MIT. See [LICENSE](LICENSE).
+
 ## 0.6.5
 
 In short: a command that is easily misread is now judged a second time in pieces, so that nothing on one line can hide the next. Upgrading is recommended for everyone.

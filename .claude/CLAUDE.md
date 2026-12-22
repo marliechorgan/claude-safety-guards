@@ -4,7 +4,8 @@ Swarm Protect: a Claude Code marketplace (`swarm-protect`) holding one plugin, `
 
 ## Checks (run before every commit)
 - `python3 tests/run_cases.py` and `python3 tests/test_guard_run.py`: every guard's cases and the wrapper.
-- `python3 tests/test_guard_run_plain.py`, `python3 tests/test_precheck_sound.py` and `python3 -I -S tests/test_unmask.py`: the wrapper's plain-spelling second pass, its shortcut (it must never skip a command `lib/unmask.py` rewrites: add a new word the library looks through to the shortcut in `guards/guard-run.sh`) and the library itself.
+- `python3 tests/test_judge.py`: `guards/judge.py`, which the shipped hooks run, on every case and on every way it can fail. When a guard's shell part changes, bring `SETTINGS` in `judge.py` in line first, then the hash in the test. `python3 tests/plant_breaks.py` plants a break for each of its tests and fails unless every one is caught (on a CI machine only: some use memory until they are stopped); `python3 tests/test_shadow.py` covers `test-kit/shadow.py`.
+- `python3 tests/test_guard_run_plain.py`, `python3 tests/test_precheck_sound.py` and `python3 -I -S tests/test_unmask.py`: the wrapper's plain-spelling second pass, its shortcut (it must never skip a command `lib/unmask.py` rewrites: add a new word the library looks through to the shortcut in `guards/guard-run.sh` and in `guards/judge.py`) and the library itself.
 - `python3 tests/test_links_on_disk.py`: command-guard follows links that are already on disk, with and without a wildcard.
 - `python3 tests/test_pieces.py`: a command that is easily misread is judged once more in pieces (`lib/extras.py`), and every way that can go wrong refuses.
 - `python3 tests/test_unreadable.py`: every guard refuses a call it cannot read.

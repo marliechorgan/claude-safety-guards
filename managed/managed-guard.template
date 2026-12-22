@@ -1,8 +1,9 @@
 #!/bin/bash -p
-# managed-guard: run one of the safety plugin's guards from its root-owned copy, in a rebuilt
-# environment. install.sh renders this file into @ROOT_DIR@ next to root-owned copies of the
-# plugin's guards/ and lib/. managed-settings.json calls it in exec form (command + args), so no
-# shell runs before it.
+# managed-guard: run the safety plugin's guards from their root-owned copies, in a rebuilt
+# environment. `managed-guard judge.py GUARD...` judges a call with several guards in one program;
+# `managed-guard GUARD` runs one guard through guard-run.sh. install.sh renders this file into
+# @ROOT_DIR@ next to root-owned copies of the plugin's guards/ and lib/. managed-settings.json calls
+# it in exec form (command + args), so no shell runs before it.
 #
 # Why the environment is rebuilt: a hook inherits the environment of the session that runs it,
 # and a session can launch a child `claude` with any environment it likes. Passed through as-is,
@@ -32,6 +33,10 @@ done
 # still put that folder first on sys.path, so run from the root-owned folder instead. Guards take
 # the session's folder from the payload's cwd.
 cd "$D" || { echo "managed-guard: cannot enter $D, so the managed copy of $1 did not run." >&2; exit 1; }
+case "$1" in
+  judge.py) run=("@PYDIR@/python3" -I -S "$D/guards/judge.py") ;;
+  *)        run=(/bin/bash -p "$D/guards/guard-run.sh" "$D/guards/$1") ;;
+esac
 [ -f "$D/guards/$1" ] || { echo "managed-guard: $1 is not installed in $D/guards; re-run install.sh" >&2; exit 1; }
 # A repository's own .git/config can name a program git runs (core.fsmonitor). Command-scope
 # config outranks the repository's, so a guard that calls git cannot be made to run it.
@@ -40,4 +45,4 @@ exec /usr/bin/env -i ${keep[@]+"${keep[@]}"} PYTHONNOUSERSITE=1 PYTHONDONTWRITEB
   HOME="@HOME@" PATH="@PYDIR@:/usr/bin:/bin:/usr/sbin:/sbin" \
   TMPDIR="$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)" \
   CLAUDE_SAFETY_CONFIG="$D/config.json" CLAUDE_SAFETY_LOG_DIR="@LOGDIR@" \
-  /bin/bash -p "$D/guards/guard-run.sh" "$D/guards/$1" "${@:2}"
+  "${run[@]}" "${@:2}"

@@ -19,3 +19,19 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+------------------------------------------------------------------------------
+
+Which licence covers what
+
+The text above, the MIT License, covers every file in this repository except
+guards/command-guard.sh. That file is derived from Tura
+(https://github.com/Tura-AI/tura) and is licensed under the GNU Affero General
+Public License, version 3 or later: see guards/LICENSE-AGPL-3.0.txt.
+
+The plugin runs command-guard.sh together with other files, in the same
+process (guards/judge.py and lib/extras.py). So the plugin as a whole, with
+command-guard.sh in it, is under the AGPL, version 3 or later. If you pass the
+plugin on, changed or not, or let others use a changed copy over a network,
+the AGPL's conditions apply to the whole of it. The other files, taken on
+their own, remain under the MIT License.

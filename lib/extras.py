@@ -10,6 +10,7 @@ pieces or no time left is a refusal. The pieces have 10 seconds of processor tim
 Each further text gets the second look too: lib/unmask.py re-spells it, and that is judged as well.
 CONTRACT.md, "Judged in pieces", has the rules. Standard library only; nothing in a command is ever run.
 """
+import bisect
 import io
 import json
 import os
@@ -19,6 +20,19 @@ import sys
 # << starts a here-document or a shift. $( ), <( ), ` ` and ${ } have quoting of their own, so a quote, a # or a new line after one
 # may be read wrongly. A # may start a comment or not, which matters when a command can follow it on the line.
 MISREAD = re.compile(r"""<<|(?:[$<>]\(|`|\$\{).*?['"`#\\\n]|\#[^\n#;|&]*[;|&]""", re.S)
+# A quoted or escaped operator is a word like any other: grep '>' f. A guard that takes it for a real one loses what follows it.
+OPERATOR = re.compile(r"""(?<![\w"'\\])(?:\d|''|""|'\d*[<>;|&()]+\d*'|"\d*[<>;|&()]+\d*"|\\[<>;|&()])+""")
+# find ... -exec ... \\; and the \\( \\) of find and test are part of their own command, and are left as they are there.
+# The command may stand behind NAME=value words and the starters below, each with the options listed for it. An option that is not
+# listed ends the match, so that the word it takes is never read as the command: the text is then judged with the brackets made plain.
+STARTERS = "|".join((r"if|elif|while|until|then|do|else|command|exec|nohup|noglob|!", r"time(?:\s+-p)?", r"env(?:\s+-i)?", r"nice(?:\s+(?:-n\s*)?-?\d+)?",
+                     r"sudo(?:\s+-[nEHSk]+|\s+-[ug]\s*[\w.#-]+)*", r"g?timeout(?:\s+-[ks]\s*\w+)*\s+[\d.]+[smhd]?", r"caffeinate(?:\s+-[dimsu]+)*",
+                     r"stdbuf(?:\s+-[ioe]\s*[\dLKM]+)+", r"ionice(?:\s+-[cn]\s*\d+)*"))
+VALUE = r"""[A-Za-z_]\w*=(?:[^\s'"`$\\;&|()<>]|'[^']*'|"[^"`$\\]*")*"""
+TESTS = re.compile(r"[\s!]*(?:(?:(?:[\w.~+-]*/)*(?:%s)|%s)\s+)*\\?(?:[\w.~+-]*/)*(?:g?find|bfs|test|expr|\[)\s" % (STARTERS, VALUE))
+ENDS = re.compile(r"""\$'(?:[^'\\]|\\.)*'|\\.|'[^']*'|"(?:[^"\\]|\\.)*"|([;|&\n()`]|(?<!\S)[{}](?!\S))""", re.S)
+PART = re.compile(r"""'[^']*'|"[^"]*"|\\.|\d""")       # what OPERATOR joins to one word
+LINE_END = re.compile(r"(?<!\\)(?:\\\\)*\n")          # one that no backslash joins to the next line: a quote misread here costs one line at most
 MAX_PIECES = 40000
 ALLOWED = 10                                    # how this file ends when it allows. The launcher refuses a 0: a damaged file ends that way
 FEW = 60                                        # as many lines are judged one at a time when the guard lost its place
@@ -396,10 +410,101 @@ def scoped(items):
     return [common] + own
 
 
+# A simple reading of strings, which stops where it is not sure: after a here-document, a comment, a case, a backtick or a $$, where the
+# shells disagree on what a ( or { is, and at a quote inside ${ }.
+STRINGS = re.compile(r"""\\.|\$'(?:[^'\\]|\\.)*'|'[^']*'|\$\$|<<<|<<|`|(?:(?<=[\s;|&()])|^)\#|\bcase\b|\$?\(|\$\{|[)}"']""", re.S)
+IN_STRING = re.compile(r"""\\.|\$\$|\$\(|\$\{|["`]""", re.S)
+
+
+def strings(text):
+    """(where a " surely ends a string, [(start, end)] of what surely stands inside quotes). In "$(f "$(g)")" the one before the last ) ends one."""
+    ends, inner, open_, at, begun, braces = set(), [], [], 0, 0, 0
+    while True:
+        inside = bool(open_) and open_[-1] == '"'
+        m = (IN_STRING if inside else STRINGS).search(text, at)
+        if not m:
+            return ends, inner
+        at, word = m.end(), m.group(0)
+        if word in ("$$", "<<", "`", "#", "case", "'") or not inside and braces and word[-1] in "'\"":
+            return ends, inner
+        if inside and word in ('"', "$(", "${"):
+            inner.append((begun, m.start()))
+        if word == '"':
+            if inside:
+                open_.pop()
+                ends.add(m.start())
+            else:
+                open_.append('"')
+        elif word in ("$(", "("):
+            open_.append(")")
+        elif word == "${":
+            open_.append("}")
+            braces += 1
+        elif word in (")", "}"):
+            if open_ and open_[-1] == word:
+                open_.pop()
+                braces -= word == "}"
+            elif word == ")":
+                return ends, inner
+        elif not inside and word[-1] == "'" and word[0] != "\\":
+            inner.append((m.start() + word.index("'") + 1, m.end() - 1))
+        begun = at if open_ and open_[-1] == '"' and word in ('"', ")", "}") else begun
+
+
+def plain_words(text):
+    """The text with each quoted or escaped operator that is a word of its own as the word _, which no guard can take for an operator."""
+    ends = sorted([m.end() for m in ENDS.finditer(text) if m.group(1)] + [m.end() for m in LINE_END.finditer(text)])      # where a real separator ends one command and the next begins
+
+    ending, inner = strings(text)
+    begins = [a for a, _ in inner]
+
+    def one(m):
+        kind = set(re.sub(r"[^<>;|&()]", "", m.group(0)))
+        if not kind:
+            return m.group(0)                   # digits, or an empty word
+        if any(q.group(0)[0] == '"' and m.start() + q.start() in ending for q in PART.finditer(m.group(0))):
+            return m.group(0)                   # the end of a string, and then a real operator
+        k = bisect.bisect_right(begins, m.start()) - 1
+        if k >= 0 and m.start() < inner[k][1]:      # inside a string: a pattern like 'a\\|b', or a command for another shell, where it stands alone
+            a, b = inner[k]
+            if not ((m.start() == a or text[m.start() - 1] in " \t\n;|&(") and (m.end() >= b or text[m.end()] in " \t\n;|&)")):
+                return m.group(0)
+        k = bisect.bisect_right(ends, m.start())
+        mine = text[ends[k - 1] if k else 0:m.start()]
+        keep = TESTS.match(mine) and (kind <= set("()") or kind == {";"} and re.search(r"\s-(?:exec|ok)(?:dir)?\s", mine))
+        return m.group(0) if keep else "_"
+    return OPERATOR.sub(one, text)
+
+
+def misread(command):
+    """Whether a command holds something that a guard may read wrongly."""
+    return bool(MISREAD.search(command)) or plain_words(command) != command
+
+
+class Added(tuple):
+    """A further text that this file made up by making words plain. One that cannot be read is left out: the command's own texts are judged
+    all the same, as they would be without it."""
+
+
 def further(command):
     """The further texts to judge, each (what goes first, its lines, whether they are whole lines and not pieces): [] for most."""
-    if not MISREAD.search(command):
-        return []
+    found = by_lines(command) if MISREAD.search(command) else []
+    m = OVERRIDE.match(command)
+    first, text = (m.group(0), command[m.end():]) if m else (":\n", command)
+    words = plain_words(text)
+    if words != text:                           # the same command with such words made plain, whole and, where that helps, in pieces
+        try:
+            more = by_lines(first + words if m else words) if MISREAD.search(words) else []
+        except ValueError:
+            more = []
+        for one in [(first, words.split("\n"), True)] + more:
+            if one[1] not in [x[1] for x in found]:
+                found.append(Added(one))
+    return found
+
+
+def by_lines(command):
+    """The command's lines, closed in themselves, and the same lines cut in pieces."""
     m = OVERRIDE.match(command)
     first = m.group(0) if m else ":\n"         # an override counts only where it is: before the whole command
     text = command[m.end():] if m else command
@@ -556,6 +661,8 @@ class Judge(object):
         elif not whole:
             for bit, _ in bits(lines[0]):
                 if not self.followed(first + "\n".join(names + [bit])):
+                    if self.added:
+                        continue
                     raise ValueError("a line of it could not be read")
 
     def pieces(self, command):
@@ -566,7 +673,9 @@ class Judge(object):
         canary = CANARY.get(self.name, "")
         self.canary = canary if canary and not self.off(canary) else ""
         lost = not self.sees(command)
-        for first, lines, whole in found:
+        for one in found:
+            first, lines, whole = one
+            self.added = isinstance(one, Added)
             names = list(dict.fromkeys(x for x in lines if NAMED.fullmatch(x)))
             for text in texts(first, lines):
                 if not self.followed(text):
@@ -621,7 +730,7 @@ class Judge(object):
         try:
             self.data = json.loads(self.raw.decode("utf-8", "replace"))
             command = (self.data.get("tool_input") or {}).get("command") if self.data.get("tool_name") in ("Bash", "Monitor") else None
-            if not isinstance(command, str) or not MISREAD.search(command):
+            if not isinstance(command, str) or not misread(command):
                 sys.exit(ALLOWED)
             sys.stdout.flush()
             pid = os.fork()
@@ -676,6 +785,7 @@ def seconds(name, default, most):
 
 
 if __name__ == "__main__":
+    import ast, fnmatch, glob, importlib.util, shlex, signal, tempfile, time     # noqa: E401,F401  what the guards import, while compiled copies still count
     # The guard's Python may import a file of ours. It must run that file's text: no compiled copy is read or written.
     sys.dont_write_bytecode, sys.pycache_prefix = True, os.devnull + "/none"
     with os.fdopen(3, "rb") as fh:

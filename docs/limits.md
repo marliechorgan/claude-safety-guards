@@ -18,13 +18,14 @@ An agent that can write and run code can in principle do anything your user acco
 
 ## Speed
 
-- Claude Code runs the guards side by side, so a shell command waits roughly 0.15 to 0.2 seconds (129 to 224 ms for five guards on an M-series Mac, measured before two more guards were added).
-- A benchmark that runs the seven hooks one after another measured about 0.7 seconds a command.
-- On a very busy machine the wait is longer, because each guard starts several small processes that queue for the processor. The hooks wait up to ten minutes, Claude Code's own default, so waiting for a turn is not a reason to refuse. Each guard still gives itself 5 seconds by the clock to judge a command, so on a badly overloaded machine a harmless one can still be refused as `[TOO_COMPLEX]`. Run it again.
-- Remove a guard from `hooks/hooks.json` if you don't need it.
-- A guard that runs out of time refuses the command, as `[TOO_COMPLEX]`, whether or not the command is harmful. On an idle machine that takes a command built to be slow to read; on a badly overloaded one an ordinary command can hit it.
-- The second look at a command's plain spelling (below) costs time only when it starts: measured once, on one test machine, a command that does not start it adds about 1 ms (median) and one that does adds about 87 ms (median), because it starts the library and runs the guard again.
-- Any quote, backslash, brace, pipe, redirection or `;` starts it, so a command like `git commit -m "fix typo"` pays it; 41 of 142 ordinary commands tried did.
+- A shell command waits about 0.2 s for all seven guards: 0.18 s for `ls` and 0.24 s for a commit with a long message, at 0.19 s and 0.52 s of processor time (medians of seven, on one Mac at a load of 4 to 8). At a load of 85, `ls` waited 0.20 s.
+- On a busy machine the wait is longer, and that is all: a guard that waits for its turn is not a reason to refuse. A shell command, edit or fetch before it runs is judged for as long as the machine needs.
+- What is limited is work. A command that takes a guard, or the second look, more than 20 seconds of processor time is refused as `[TOO_COMPLEX]`, harmful or not. The slowest honest command measured, about 230 KB of quoted code, took under 2.
+- So a command built to be slow can hold its own call for minutes on a busy machine before it is refused.
+- A tool call over 10 MB is refused, a file being written included. Write it in parts.
+- A guard that hangs without working is refused after 570 seconds, just before Claude Code's own limit of 600. Nothing shorter exists.
+- `guard-run.sh`, which runs `ingress-guard` and hooks you wire by hand, keeps its limits: 5 seconds on the clock for a guard, and for the whole call the hook's timeout less 5 seconds.
+- Remove a guard's name from the commands in `hooks/hooks.json` if you don't need it.
 
 ## Re-spelled commands
 
@@ -32,7 +33,7 @@ Variables, quoting, wrappers, `sh -c` and command substitution are followed by t
 
 ## The second look at the plain spelling
 
-- When a guard allows a Bash or Monitor command, `guard-run` has `lib/unmask.py` re-spell it plainly (`{rm,-rf,~/x}` becomes `rm -rf ~/x`) and the same guard judges that too; a block shows the plain spelling on its first line.
+- When a guard allows a Bash or Monitor command, `judge.py` (or `guard-run.sh`) has `lib/unmask.py` re-spell it plainly (`{rm,-rf,~/x}` becomes `rm -rf ~/x`) and the same guard judges that too; a block shows the plain spelling on its first line.
 - It works from the command's text, so it cannot see a value that only exists when the command runs: a file's contents (`rm -rf $(cat list)`), a download, an environment variable the command does not set itself (`rm -rf $TARGET`), or the result of arithmetic.
 - Those words stay as written and are judged as before.
 - It knows the disguises it was written for; one it does not know is judged exactly as before.
@@ -40,9 +41,9 @@ Variables, quoting, wrappers, `sh -c` and command substitution are followed by t
 - A command that cannot be split into words at all (one line with an unclosed quote or `$(`) gets the first verdict only, since bash and zsh refuse to run it.
 - Brace expansion stops at 4,096 words and a script handed to a shell is read up to 256 KB; when a loop or brace product or a script is too large to read in the work it allows, the command is refused as `[TOO_COMPLEX]`, not allowed, and so is one with a NUL character or a hook payload over 8 MiB.
 - One-liners in other languages (`python -c`, `perl -e`, and the rest) are not read by it, except the perl timeout idiom above, which it reads as the command it runs; they stay with the guards' own reading, described below.
+- Without `lib/unmask.py`, `judge.py` refuses any command that would need it. `guard-run.sh` has no second look then, without a message; an empty or cut-short file makes both refuse.
 - If the library or a guard crashes while judging the plain spelling, the command is refused and the log gets a `break` row.
 - A command that is easily misread is judged a second time in pieces ([the rule](../CONTRACT.md#judged-in-pieces)), so a harmless one can be refused when a part of it, even inside quotes, is word for word a command a guard refuses. Two here-documents on one line are refused if the second holds such a line.
-- A missing `lib/unmask.py` switches the second look off without a message, as a wrapper deployed without it would behave; an empty or cut-short file is refused instead.
 - Keep the plugin folder among your `control_files` (the default list holds `~/.claude/plugins`), so the agent's own rules and the guards, library included, are not written by it.
 
 ## Deletes outside the session folder are refused even when harmless
@@ -109,6 +110,10 @@ Text generated by `sed`, `awk` or a file and piped into `sh` is only partly visi
 ## Scripting other apps
 
 On macOS an agent could ask Terminal or another app to run a command via AppleScript, outside Claude's own tools. These guards don't cover that; don't grant Claude automation permission over Terminal.
+
+## Commands a skill runs while it loads
+
+A skill can hold commands that run before Claude sees it (`` !`command` `` in its file). They do not pass the hooks for tool calls. Claude Code 2.1.332 added an event for them, and the shell guards are wired to it for Bash. An older Claude Code runs them unguarded, and so does a managed copy installed when Claude Code was older: run `managed/install.sh` again after updating. Commands a skill runs with PowerShell are not judged, as PowerShell tool calls are not.
 
 ## Docker ports
 

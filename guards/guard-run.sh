@@ -54,6 +54,7 @@ case "$GUARD" in /*|"") ;; *) GUARD="$PWD/$GUARD" ;; esac
 SELF="$0"
 case "$SELF" in /*) ;; *) SELF="$PWD/$SELF" ;; esac
 UNMASK="${SELF%/*}/../lib/unmask.py"
+RECORD="${SELF%/*}/../lib/record.py"      # writes the log rows; guards/judge.py uses the same file
 
 LOGDIR="${CLAUDE_SAFETY_LOG_DIR:-${CLAUDE_PLUGIN_DATA:-$HOME/.local/state/claude-safety}}"
 
@@ -84,231 +85,13 @@ _record() {
   [ -n "$WORK" ] && [ "${GR_FINAL:-}" = 1 ] && [ ! -e "$WORK/m4" ] && : > "$WORK/m4"
   GR_GUARD="$GUARD" GR_HINT="$1" GR_RC="$2" GR_WORK="$WORK" GR_LOGDIR="$LOGDIR" GR_SELF="$SELF" GR_SL="$SL" \
   GR_ERRN="${GR_ERRN:-err}" GR_PREFIX="${GR_PREFIX:-}" GR_VIA="${GR_VIA:-}" GR_JUDGED="${GR_JUDGED:-}" GR_AS="${GR_AS:-}" \
-  GR_FINAL="${GR_FINAL:-}" GR_CLEAN="${GR_CLEAN:-}" python3 -I -S - <<'PY' 2>/dev/null
-import json, os, re, time
-
-def _clean():
-    if os.environ.get("GR_CLEAN") == "1" and os.environ.get("GR_WORK"):
-        import shutil
-        shutil.rmtree(os.environ["GR_WORK"], ignore_errors=True)
-
-def write_call(verdict, reason, data):
-    """One row per call in calls-YYYY-MM-DD.jsonl: outcome, timings, ids and version. Never the command."""
-    if os.environ.get("GR_FINAL") != "1":
-        return
-    row = call_row(verdict, reason, data)
-    try:
-        logdir = os.environ.get("GR_LOGDIR") or "."
-        with open(os.path.join(logdir, "calls-%s.jsonl" % row["ts"][:10]), "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-
-def call_row(verdict, reason, data):
-    w = os.environ.get("GR_WORK") or ""
-    def mark(name):
-        try:
-            return os.stat(os.path.join(w, name)).st_mtime_ns if w else None
-        except OSError:
-            return None
-    m = [mark("m%d" % i) for i in range(5)]
-    end = m[4] or time.time_ns()
-    ms = {}
-    if m[0]:
-        if m[1]:
-            ms["first"] = (m[1] - m[0]) // 1000000
-            if m[2]:
-                ms["library_wait"] = (m[2] - m[1]) // 1000000
-                if m[3]:
-                    ms["second"] = (m[3] - m[2]) // 1000000
-        ms["total"] = (end - m[0]) // 1000000
-    if verdict == "block" and "[TOO_COMPLEX]" in reason:
-        outcome = "refuse-time"
-    elif verdict == "absent" or (verdict == "block" and "[library-incomplete]" in reason):
-        outcome = "refuse-integrity"
-    elif verdict == "stopped":
-        outcome = verdict
-    else:
-        outcome = verdict
-    self_dir = os.path.dirname(os.environ.get("GR_SELF") or "")
-    root = os.path.dirname(self_dir)
-    copy = "managed" if os.path.exists(os.path.join(root, "managed-guard")) else "plugin"
-    version = ""
-    for path in (os.path.join(root, "VERSION"), os.path.join(root, ".claude-plugin", "plugin.json")):
-        try:
-            with open(path, encoding="utf-8") as fh:
-                text = fh.read(65536)
-            version = str(json.loads(text).get("version") or "") if path.endswith(".json") else text.strip()[:40]
-            break
-        except (OSError, ValueError, AttributeError):
-            continue
-    guard_sha = ""
-    try:
-        import hashlib
-        with open(os.environ.get("GR_GUARD") or "", "rb") as fh:
-            guard_sha = hashlib.sha256(fh.read()).hexdigest()[:12]
-    except OSError:
-        pass
-    ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
-    cmd = ti.get("command") if isinstance(ti.get("command"), str) else ""
-    row = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-           "guard": os.path.basename(os.environ.get("GR_AS") or os.environ.get("GR_GUARD") or "?"),
-           "outcome": outcome, "rc": int(os.environ.get("GR_RC") or 0),
-           "event": str(data.get("hook_event_name") or ""), "tool": str(data.get("tool_name") or ""),
-           "session_id": str(data.get("session_id") or ""), "tool_use_id": str(data.get("tool_use_id") or ""),
-           "cwd": str(data.get("cwd") or ""),
-           "unattended": "1" if os.environ.get("CLAUDE_SAFETY_UNATTENDED") == "1" else "0",
-           "version": version, "copy": copy, "guard_sha": guard_sha,
-           "second_look": os.environ.get("GR_SL") or "", "ms": ms,
-           "override": cmd.lstrip().startswith("CLAUDE_GUARD_OVERRIDE=")}
-    if os.environ.get("GR_VIA"):
-        row["via"] = os.environ["GR_VIA"]
-    if outcome not in ("allow", "stopped"):
-        m = re.search(r"\[([A-Za-z_-]+)\]", reason)
-        row["class"] = m.group(1) if m else ""
-    return row
-
-def payload():
-    try:
-        d = json.loads(read("in") or "{}")
-    except ValueError:
-        d = {}
-    return d if isinstance(d, dict) else {}
-
-work = os.environ.get("GR_WORK") or ""
-def read(name):
-    if not work:
-        return ""
-    try:
-        with open(os.path.join(work, name), encoding="utf-8", errors="replace") as fh:
-            return fh.read()
-    except OSError:
-        return ""
-
-verdict = os.environ.get("GR_HINT", "break")
-reason = read(os.environ.get("GR_ERRN") or "err").strip()
-
-if verdict == "allow":
-    # Exit 0 is a block when the guard denied through structured output instead.
-    try:
-        out = json.loads(read("out") or "{}")
-    except ValueError:
-        out = {}
-    if isinstance(out, dict):
-        hso = out.get("hookSpecificOutput") or {}
-        if isinstance(hso, dict) and hso.get("permissionDecision") == "deny":
-            verdict = "block"
-            reason = str(hso.get("permissionDecisionReason") or reason)
-        elif out.get("decision") == "block":
-            verdict = "block"
-            reason = str(out.get("reason") or reason)
-if verdict == "ask":
-    try:
-        hso = json.loads(read("out") or "{}").get("hookSpecificOutput") or {}
-        reason = str(hso.get("permissionDecisionReason") or reason)
-    except (ValueError, AttributeError):
-        pass
-if verdict in ("allow", "stopped"):
-    try:
-        write_call(verdict, reason, payload())
-    finally:
-        _clean()
-    raise SystemExit(0)
-
-SECRET_PATTERNS = [
-    # Authorization-style header values
-    (r"(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}", r"\1 ***"),
-    # key=value and key: value where the key names a secret
-    (r"(?i)(\b[\w.-]*(?:passw(?:or)?d|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key"
-     r"|private[_-]?key|credential|authorization)[\w.-]*[\"']?\s*[=:]\s*)"
-     r"(\"[^\"]*\"|'[^']*'|[^\s\"',;&|]+)", r"\1***"),
-    # a secret-named flag followed by its value: --password hunter2
-    (r"(?i)(\s--?(?:password|passwd|pass|token|secret|api-?key)\s+)(\"[^\"]*\"|'[^']*'|\S+)", r"\1***"),
-    # user:password given to -u / --user (curl and friends)
-    (r"(?:^|(?<=\s))((?:-u|--user)[=\s]+[\"']?[^:\s\"']+:)[^\s\"']+", r"\1***"),
-    # credentials inside a URL
-    (r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@]+:)[^@\s/]+@", r"\1***@"),
-    # well-known token shapes
-    (r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}", "***"),
-    (r"\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}", "***"),
-    (r"\bxox[abprs]-[A-Za-z0-9-]{10,}", "***"),
-    (r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", "***"),
-    (r"\bAIza[0-9A-Za-z_-]{30,}", "***"),
-    (r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}", "***"),
-    (r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", "***"),
-    # any long unbroken run of hex or base64 characters
-    (r"\b[A-Fa-f0-9]{32,}\b", "***"),
-    (r"[A-Za-z0-9+/_-]{40,}={0,2}", "***"),
-]
-
-def redact(text, limit):
-    # Cut before the patterns run: some cost the cube of the text's length (`a.a.a.` x 8,000
-    # took about 3 s), and this runs inside the hook's time limit, after a guard has blocked.
-    # The margin past `limit` keeps a secret that starts inside the kept part matched.
-    text = " ".join(str(text)[:limit * 8 + 4000].split())[:limit + 1000]
-    for pat, rep in SECRET_PATTERNS:
-        text = re.sub(pat, rep, text, flags=re.S)
-    return text[:limit]
-
-data = payload()
-ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
-subject = ti.get("command") or ti.get("file_path") or ti.get("url") or ti.get("path") or ""
-
-if os.environ.get("GR_JUDGED") == "1":
-    # The plain spelling the guard judged, shown to Claude as the first line of the refusal.
-    try:
-        plain = json.loads(read("in2") or "{}")["tool_input"]["command"]
-    except (ValueError, KeyError, TypeError):
-        plain = ""
-    if plain:
-        try:
-            with open(os.path.join(work, "judged"), "w", encoding="utf-8") as fh:
-                fh.write("Judged as (disguise removed): %s\n" % redact(plain, 300))
-        except OSError:
-            pass
-
-ts = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-unattended = "1" if os.environ.get("CLAUDE_SAFETY_UNATTENDED") == "1" else "0"
-guard = os.path.basename(os.environ.get("GR_AS") or os.environ.get("GR_GUARD") or "?")
-logdir = os.environ.get("GR_LOGDIR") or "."
-row = {
-    "ts": ts,
-    "guard": guard,
-    "verdict": verdict,
-    "rc": int(os.environ.get("GR_RC") or 0),
-    "tool": str(data.get("tool_name") or ""),
-    "cwd": str(data.get("cwd") or ""),
-    "unattended": unattended,
-    "subject": redact(subject, 120),
-    "reason": redact(os.environ.get("GR_PREFIX", "") + reason, 400),
-}
-if os.environ.get("GR_VIA"):
-    row["via"] = os.environ["GR_VIA"]
-try:
-    # The same call's outcome, ids and release as its row in calls-*.jsonl, so the two files join on tool_use_id.
-    call = call_row(verdict, os.environ.get("GR_PREFIX", "") + reason, data)
-    for k in ("outcome", "class", "session_id", "tool_use_id", "event", "version", "copy", "guard_sha", "ms"):
-        if k in call:
-            row[k] = call[k]
-except Exception:
-    pass
-try:
-    with open(os.path.join(logdir, "activity-%s.tsv" % ts[:10]), "a", encoding="utf-8") as fh:
-        fh.write("\t".join([ts, guard, verdict, unattended]) + "\n")
-    with open(os.path.join(logdir, "ledger.jsonl"), "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-except OSError:
-    pass
-try:
-    write_call(verdict, os.environ.get("GR_PREFIX", "") + reason, data)
-finally:
-    _clean()
-PY
+  GR_FINAL="${GR_FINAL:-}" GR_CLEAN="${GR_CLEAN:-}" python3 -I -S "$RECORD" < /dev/null 2>/dev/null
 }
 
 # _record_later <verdict> <rc>: the final row of a call that was let through, written by a detached
 # process after this one exits, so writing it never holds up the call. That process owns $WORK from here.
 _record_later() {
+  [ -f "$RECORD" ] || return 0               # nobody to write the row or to remove $WORK afterwards
   [ -n "$WORK" ] && : > "$WORK/m4"
   KEEP=1
   ( GR_FINAL=1 GR_CLEAN=1 _record "$1" "$2" ) < /dev/null > /dev/null 2>&1 &
@@ -473,6 +256,39 @@ _folder_there() {
   echo "DO THIS INSTEAD: run the same command again. If it keeps happening, tell the user that something is clearing" \
        "the temporary folder." >&2
   WORK="" GR_FINAL=1 GR_AS=guard-run.sh _record absent 2
+  exit 2
+}
+
+# _read_settings: the settings reader and the settings file as they are now, into SETTINGS, with no process started. The
+# file is found as lib/safety-config.py finds it. Three guards read them in their own process and use the built-in
+# settings without a word when either is gone, as when an update replaces the plugin during a call.
+_read_settings() {
+  local f text cfg=""
+  SETTINGS=""
+  case "${GUARD##*/}" in listen-bind-guard.sh|ingress-guard.sh) return 0 ;; esac      # they read no settings
+  for f in "${CLAUDE_SAFETY_CONFIG:-}" "${CLAUDE_PLUGIN_DATA:+$CLAUDE_PLUGIN_DATA/config.json}" ~/.config/claude-safety/config.json; do
+    if [ -n "$f" ] && [ -f "$f" ]; then cfg="$f"; break; fi
+  done
+  for f in "${GUARD%/*}/../lib/safety-config.py" "$cfg"; do
+    text=""
+    if [ -n "$f" ] && [ -f "$f" ] && { IFS= read -r -d '' text < "$f" || [ -n "$text" ]; } 2>/dev/null; then
+      text="there:$text"
+    fi
+    SETTINGS="$SETTINGS|$f|$text"
+  done
+}
+
+# _same_settings: refuse the call when the settings a guard may have read are not the ones it started with.
+_same_settings() {
+  local before="$SETTINGS"
+  _read_settings
+  [ "$SETTINGS" = "$before" ] && return 0
+  echo "BLOCKED by guard-run [settings-changed]: the safety plugin's settings reader or settings file changed or went away" \
+       "while this call was judged, so it may have been judged by other settings and is refused rather than waved" \
+       "through." >&2
+  echo "DO THIS INSTEAD: run the same command again. If it keeps happening, ask the user to reinstall the safety plugin or" \
+       "restore its settings file." >&2
+  GR_FINAL=1 GR_AS=guard-run.sh _record absent 2
   exit 2
 }
 
@@ -703,11 +519,11 @@ cd / 2>/dev/null || true
 # _extras_whole <payload>: a guard hands a command that is easily misread to lib/extras.py. A cut-off copy of that file could end
 # early and allow. The guard's launcher looks too; here the refusal is recorded as a damaged install.
 _extras_whole() {
-  local extras="${GUARD%/*}/../lib/extras.py"
+  local extras="${GUARD%/*}/../lib/extras.py" digits='["'\''\][0-9]+[<>]'
   [ "${GUARD##*/}" != ingress-guard.sh ] && [ -e "$extras" ] || return 0
   case "$1" in
-    *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'*) _unmask_intact "$extras" && return 0 ;;
-    *) return 0 ;;
+    *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'* | *[\'\"\\][\<\>\;\&\|\(\)]*) _unmask_intact "$extras" && return 0 ;;
+    *) if ! [[ $1 =~ $digits ]] || _unmask_intact "$extras"; then return 0; fi ;;
   esac
   echo "BLOCKED by guard-run [library-incomplete]: the safety plugin's library 'extras.py' is empty or cut off, so this" \
        "command cannot be judged and is refused rather than waved through unchecked." >&2
@@ -727,8 +543,10 @@ if [ -z "$WORK" ]; then
   fi
   _extras_whole "$CALL"
   export CLAUDE_SAFETY_CLOCK_SECONDS="$((LIMIT > 7 ? LIMIT - 7 : 1))"
+  _read_settings
   printf '%s' "$CALL" | "$GUARD" "$@"
   RC=${PIPESTATUS[1]}
+  [ "$RC" != 0 ] || _same_settings
   case "$RC" in 0) ;; 2) GR_FINAL=1 _record block 2 ;; *) GR_FINAL=1 _record break "$RC" ;; esac
   exit $RC
 fi
@@ -760,6 +578,7 @@ if [ "${SIZE:-$((MAX_CALL + 1))}" -gt "$MAX_CALL" ]; then           # a size tha
   GR_FINAL=1 _record absent 2
   exit 2
 fi
+_read_settings
 # A command that may be disguised has the library started now, beside the first run. Its answer is read
 # only if that run allows; otherwise it is stopped on the way out.
 MAY_HIDE=0
@@ -799,6 +618,8 @@ if [ "$RC" = 0 ] && [ "$MAY_HIDE" = 1 ]; then
   [ "$FIRST_ALLOWS" = 1 ] && _second_pass "$@"
   [ "$RC" != 0 ] || _folder_there                # nothing is allowed on answers that may have been lost
 fi
+
+[ "$RC" != 0 ] || _same_settings                 # nor on settings a guard may not have seen
 
 if [ -n "$VIA" ]; then
   # The plain pass decided: log it, then show its result with the plain spelling first.

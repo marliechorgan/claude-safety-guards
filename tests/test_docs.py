@@ -91,7 +91,7 @@ def check_guards(root):
         problems.append("guards/: no guard files found")
     for name in names:
         for where, body, needle in (("README.md", readme, f"`{name}`"), ("docs/guards.md", full, f"## {name}\n"),
-                                    ("hooks/hooks.json", wiring, f"/{name}.sh")):
+                                    ("hooks/hooks.json", re.sub(r"[/\"\\]", " ", wiring) + " ", f" {name}.sh ")):
             if needle not in body:
                 problems.append(f"{where}: guard {name} is missing")
     return problems

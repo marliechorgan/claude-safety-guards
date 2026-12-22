@@ -13,9 +13,10 @@ import json
 import os
 import shlex
 import shutil
-import subprocess
 import sys
 import tempfile
+
+import bounded
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -32,7 +33,7 @@ def check(name, ok, detail=""):
 
 
 def run(cmd, env=None, cwd=None):
-    p = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=cwd, timeout=600)
+    p = bounded.run(cmd, text=True, env=env, cwd=cwd, timeout=600)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -40,6 +41,15 @@ def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
+
+
+def allow_everything(root, guard):
+    """Plant a guard that is whole and lets everything through: its launcher, before and after, and Python that decides nothing."""
+    path = os.path.join(root, "guards", guard)
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    cut = text.rindex("<<'PY'\n") + 7
+    write(path, text[:cut] + "raise SystemExit(0)" + text[text.index("\nPY\n", cut):])
 
 
 def copy_plugin(dst, lib=True):
@@ -79,7 +89,7 @@ def test_doctor(base):
     home, managed, project = tree(base, "clean")
     rc, out = doctor(home, managed, project)
     check("doctor: plugin only is clean", rc == 0 and "RESULT: clean" in out and "TWICE" not in out
-          and "Guards wired: 10 hook entries, 8 of this plugin's 8 guards" in out, out)
+          and "Guards wired: 17 hook entries, 8 of this plugin's 8 guards" in out, out)
 
     # Planted fault: the same guard also wired in the user's settings file.
     home, managed, project = tree(base, "twice")
@@ -103,6 +113,31 @@ def test_doctor(base):
     write(os.path.join(home, ".claude", "settings.json"), user_hook(cmd, timeout=30, onFailure="block"))
     rc, out = doctor(home, managed, project)
     check("doctor: a wrapper told its hook's own time is clean", rc == 0 and "TIMEOUT" not in out, out)
+
+    # judge.py: a hook that only records protects nothing, and a judge.py that is gone or empty is named.
+    home, managed, project = tree(base, "shadow", plugin_root=None)
+    copy_plugin(os.path.join(home, "tools"))
+    cmd = "python3 -I -S ~/tools/guards/judge.py git-guard.sh command-guard.sh"
+    settings = os.path.join(home, ".claude", "settings.json")
+    write(settings, user_hook(cmd, onFailure="block"))
+    rc, out = doctor(home, managed, project)
+    check("doctor: guards run by judge.py are each listed", rc == 0 and "2 hook entries, 2 of" in out, out)
+    write(settings, user_hook(cmd.replace("python3 -I -S ~/tools/guards/judge.py", "sh ~/tools/test-kit/shadow-hook.sh ~/ledger.jsonl ~/shadow")))
+    rc, out = doctor(home, managed, project)
+    check("doctor: a shadow hook is flagged and its guards are not counted as wired",
+          rc == 1 and "SHADOW" in out and "0 hook entries" in out and "NOT WIRED" in out, out)
+    write(settings, user_hook(cmd, timeout=30, onFailure="block"))
+    rc, out = doctor(home, managed, project)
+    check("doctor: judge.py in a hook with a short timeout is flagged", rc == 1 and "TIMEOUT  git-guard.sh" in out
+          and "remove the timeout" in out, out)
+    write(settings, user_hook(cmd, onFailure="block"))
+    judge = os.path.join(home, "tools", "guards", "judge.py")
+    write(judge, "")
+    rc, out = doctor(home, managed, project)
+    check("doctor: an empty judge.py is flagged", rc == 1 and "judge.py is empty" in out, out)
+    os.remove(judge)
+    rc, out = doctor(home, managed, project)
+    check("doctor: a missing judge.py is flagged", rc == 1 and "MISSING  wrapper" in out and out.count("judge.py") == 1, out)
 
     # A guard of the user's own that only shares a file name with one of these is a different guard, not a second run.
     home, managed, project = tree(base, "same-name")
@@ -138,6 +173,18 @@ def test_doctor(base):
     rc, out = doctor(home, managed, project)
     check("doctor: plugin + managed copy is allowed, and says both run",
           rc == 0 and "both judge every call" in out and "TWICE" not in out and "managed settings" in out, out)
+    os.remove(os.path.join(managed, "claude-safety", "guards", "judge.py"))
+    rc, out = doctor(home, managed, project)
+    check("doctor: a managed copy without its judge.py is flagged", rc == 1 and "MISSING  wrapper" in out, out)
+    shutil.copy(os.path.join(ROOT, "guards", "judge.py"), os.path.join(managed, "claude-safety", "guards", "judge.py"))
+    # A managed copy from before judge.py, beside an updated plugin: it works as it did, and nothing is flagged.
+    older = {"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [
+        {"type": "command", "command": launcher, "args": [g, "--hook-timeout", "30"], "timeout": 30, "onFailure": "block"}
+        for g in ("command-guard.sh", "git-guard.sh")]}]}}
+    write(os.path.join(managed, "managed-settings.json"), json.dumps(older))
+    rc, out = doctor(home, managed, project)
+    check("doctor: an updated plugin beside an older managed copy is not flagged", rc == 0 and "both judge every call" in out, out)
+    write(os.path.join(managed, "managed-settings.json"), text)
     # A launcher that keeps its guards beside itself, not in guards/, is not reported missing.
     home2, managed2, project2 = tree(base, "managed-flat", plugin_root=None)
     flat = os.path.join(managed2, "hooks")
@@ -168,6 +215,11 @@ def test_doctor(base):
     rc, out = doctor(home, managed, project)
     check("doctor: missing lib/unmask.py is flagged", rc == 1 and "MISSING  library" in out
           and "unmask.py" in out and "second look" in out and "safety-config.py" not in out, out)
+    norecord = copy_plugin(os.path.join(base, "norecord-plugin"))
+    os.remove(os.path.join(norecord, "lib", "record.py"))
+    home, managed, project = tree(base, "norecord", plugin_root=norecord)
+    rc, out = doctor(home, managed, project)
+    check("doctor: missing lib/record.py is flagged", rc == 1 and "record.py" in out and "nothing is logged" in out, out)
 
     # Planted fault: only the file for judging in pieces is gone.
     noextras = copy_plugin(os.path.join(base, "noextras-plugin"))
@@ -213,15 +265,29 @@ def test_selftest(base):
     check("selftest: has a sample for every guard in guards/", len(guards) == 8, str(guards))
     for g in guards:
         broken = copy_plugin(os.path.join(base, "broken-" + g))
-        write(os.path.join(broken, "guards", g), "#!/bin/bash\ncat >/dev/null\nexit 0\n")
+        allow_everything(broken, g)
         rc, out = selftest(broken)
         n = 2 if g == "command-guard.sh" else 1   # command-guard has a plain and a re-spelled sample
         check("selftest: fails when %s allows its must-block sample" % g,
-              rc == 1 and "FAIL  %s" % g in out and "SELF-TEST FAILED: %d of 9" % n in out, out)
+              rc == 1 and "FAIL  %s" % g in out and "SELF-TEST FAILED: %d of 9" % n in out
+              and (g == "ingress-guard.sh" or "must-block sample was ALLOWED (exit 0)" in out), out)
+        rc, out = run(PY + [os.path.join(ROOT, "setup", "selftest.py"), "--root", broken, "--runner", "separate-guards"])
+        # Not the number of failures: these guards also refuse by the clock, so on a very busy machine others may fail as well.
+        said = [line for line in out.splitlines() if line.startswith("  FAIL  " + g)]
+        check("selftest: the same through the separate guards, %s" % g, rc == 1 and len(said) >= 1
+              and (g == "ingress-guard.sh" or any("must-block sample was ALLOWED (exit 0)" in line for line in said)), out)
     missing = copy_plugin(os.path.join(base, "missing-guard"))
     os.rename(os.path.join(missing, "guards", "git-guard.sh"), os.path.join(missing, "guards", "git.bak"))
     rc, out = selftest(missing)
     check("selftest: fails when a guard file is missing", rc == 1 and "FAIL  git-guard.sh" in out, out)
+    # A copy whose hooks run judge.py and that lost it; and one from before judge.py, which guard-run.sh still serves.
+    nojudge = copy_plugin(os.path.join(base, "missing-judge"))
+    os.remove(os.path.join(nojudge, "guards", "judge.py"))
+    rc, out = selftest(nojudge)
+    check("selftest: fails when judge.py is missing", rc == 1 and "SELF-TEST FAILED: 8 of 9" in out, out)
+    write(os.path.join(nojudge, "hooks", "hooks.json"), '{"hooks": {}}')
+    rc, out = selftest(nojudge)
+    check("selftest: a copy from before judge.py is run through guard-run.sh", rc == 0 and "9 of 9" in out, out)
     # Planted fault: the wrapper's library for the second look is gone. Plain samples still pass; the
     # re-spelled delete must not.
     nolib = copy_plugin(os.path.join(base, "missing-unmask"))
@@ -294,7 +360,7 @@ def test_setup_sh(base):
           rc == 0 and "plugin marketplace update swarm-protect" in calls
           and "plugin update " + PLUGIN_ID in calls and "SELF-TEST PASSED" in out, out + calls)
     # Planted fault: the installed copy's guard allows everything, so install and update must fail.
-    write(os.path.join(good, "guards", "git-guard.sh"), "#!/bin/bash\ncat >/dev/null\nexit 0\n")
+    allow_everything(good, "git-guard.sh")
     rc, out, calls = setup("update")
     check("setup.sh update: exits non-zero when the installed copy fails the self-test",
           rc == 1 and "SELF-TEST FAILED" in out and "Updated and checked" not in out, out)
@@ -310,8 +376,7 @@ def placement(target, fn="place"):
     """Run one function from managed/install.sh's placement block against a made-up target folder."""
     script = ('eval "$(sed -n \'/^# BEGIN placement/,/^# END placement/p\' "$1")"; '
               'declare -F place >/dev/null || { echo "no placement block" >&2; exit 9; }; "$2" "$3"')
-    p = subprocess.run(["bash", "-c", script, "_", os.path.join(ROOT, "managed", "install.sh"), fn, target],
-                       capture_output=True, text=True, timeout=60)
+    p = bounded.run(["bash", "-c", script, "_", os.path.join(ROOT, "managed", "install.sh"), fn, target], text=True, timeout=60)
     return p.returncode, p.stdout.strip()
 
 
@@ -397,9 +462,31 @@ def test_hooks_block_on_failure(base):
         check("%s: every hook blocks when it fails or times out" % rel, bool(hooks) and not missing, str(missing))
 
 
+def test_installer_forms(base):
+    """form_of and answers in managed/install.sh, on a made-up launcher."""
+    d = os.path.join(base, "forms")
+    launcher = os.path.join(d, "managed-guard")
+    one = {"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"args": ["judge.py", "git-guard.sh"]}]}]}}
+    write(os.path.join(d, "one.json"), json.dumps(one))
+    write(os.path.join(d, "seven.json"), json.dumps(one).replace('"judge.py", ', ""))
+
+    def ask(call, answer="exit 9"):
+        write(launcher, "#!/bin/bash\nc=$(cat)\n" + answer + "\n")
+        os.chmod(launcher, 0o755)
+        script = 'eval "$(sed -n \'/^# BEGIN build/,/^# END build/p\' "$1")"; PYDIR="$(dirname "$2")"; cd "$3"; ' + call
+        return run(["bash", "-c", script, "_", os.path.join(ROOT, "managed", "install.sh"), shutil.which("python3"), d])
+    check("installer: names each form", ask("form_of one.json; form_of seven.json") == (0, "one-program\nseparate-guards\n"), str(ask("form_of one.json; form_of seven.json")))
+    refuse = 'echo "BLOCKED by git-guard [reset-hard]: x" >&2; exit 2'
+    for name, answer, want in (("allows and refuses as it should", 'case "$c" in *reset*) %s ;; esac' % refuse, 0), ("allows everything", "exit 0", 1),
+                               ("refuses everything", refuse, 1), ("breaks", "exit 1", 1), ("refuses for another reason", 'case "$c" in *reset*) exit 2 ;; esac', 1)):
+        rc, out = ask('answers "$3" one.json', answer)
+        check("installer: a runner that %s is %s" % (name, "taken" if want == 0 else "not switched to"), rc == want, out)
+
+
 def hook_limit_faults(path):
     # The wrapper is told its hook's own timeout (--hook-timeout N). A number above the real one would let Claude Code
-    # stop waiting before the wrapper has decided; a Bash hook without it falls back to 10 s and refuses on a busy machine.
+    # stop waiting before the wrapper has decided. judge.py is not told: its hooks set no timeout, so that a busy machine is
+    # never a reason to refuse, and its backstop is just inside Claude Code's own 600 s.
     with open(path) as fh:
         d = json.load(fh)
     bad = []
@@ -408,8 +495,12 @@ def hook_limit_faults(path):
             for h in group["hooks"]:
                 toks = h["args"] if "args" in h else shlex.split(h["command"])
                 told = toks[toks.index("--hook-timeout") + 1] if "--hook-timeout" in toks else None
-                if told != (str(h["timeout"]) if "Bash" in group["matcher"] else None):
-                    bad.append("%s %s: timeout %s, told %s" % (event, toks[0][-40:], h["timeout"], told))
+                if any(t.endswith("judge.py") for t in toks):
+                    wrong = "timeout" in h or told
+                else:
+                    wrong = told != (str(h["timeout"]) if "Bash" in group["matcher"] else None)
+                if wrong:
+                    bad.append("%s %s: timeout %s, told %s" % (event, toks[0][-40:], h.get("timeout"), told))
     return bad
 
 
@@ -417,12 +508,91 @@ def test_hooks_tell_the_wrapper_their_timeout(base):
     for rel in ("hooks/hooks.json", "managed/managed-settings.json"):
         path = os.path.join(ROOT, rel)
         faults = hook_limit_faults(path)
-        check("%s: every Bash hook tells the wrapper its real timeout" % rel, not faults, str(faults))
+        check("%s: hooks that run judge.py set no timeout" % rel, not faults, str(faults))
         with open(path) as fh:
             text = fh.read()
         broken = os.path.join(base, "broken-limit.json")
-        write(broken, text.replace('"timeout": 600', '"timeout": 10', 1))
-        check("%s: a hook whose timeout was lowered alone is caught" % rel, len(hook_limit_faults(broken)) == 1)
+        write(broken, text.replace('"onFailure": "block"', '"timeout": 30, "onFailure": "block"', 1))
+        check("%s: a timeout put back on such a hook is caught" % rel, len(hook_limit_faults(broken)) == 1)
+
+
+def test_every_guard_is_wired_the_same_twice(base):
+    # The two files wire the same guards on the same events and tools, and a shell command meets all seven.
+    def wired(path):
+        with open(path) as fh:
+            d = json.load(fh)
+        return {(event, g["matcher"], t.split("/")[-1].strip('"')) for event, groups in d["hooks"].items() for g in groups
+                for h in g["hooks"] for t in (h.get("args") or shlex.split(h["command"])) if t.endswith("-guard.sh")}
+    plugin, managed = (wired(os.path.join(ROOT, rel)) for rel in ("hooks/hooks.json", "managed/managed-settings.json"))
+    check("wiring: the plugin and the managed settings agree", plugin == managed, str(plugin ^ managed))
+    for event, matcher in (("PreToolUse", "Bash|Monitor"), ("PreSkillShellCommand", "Bash")):
+        n = len([w for w in plugin if w[:2] == (event, matcher)])
+        check("wiring: %s %s runs the seven shell guards" % (event, matcher), n == 7, str(n))
+
+
+def build_managed(base, claude_version):
+    """Run the build block of managed/install.sh into a made-up folder. The installer itself is never run."""
+    out, home = os.path.join(base, "build-" + claude_version), os.path.join(base, "build-home")
+    os.makedirs(home, exist_ok=True)
+    claude = os.path.join(base, "claude-" + claude_version)
+    write(claude, "#!/bin/bash\necho '%s (Claude Code)'\n" % claude_version)
+    os.chmod(claude, 0o755)
+    script = ('eval "$(sed -n \'/^# BEGIN build/,/^# END build/p\' "$1")"; declare -F build >/dev/null || exit 9; '
+              'say() { echo "$*"; }; die() { echo "$*" >&2; exit 1; }; HERE="$2/managed"; PLUGIN="$2"; MARKER=.m; '
+              'RUNNERS="judge.py guard-run.sh"; PYDIR="$(dirname "$4")"; CFG_SRC="$2/config.example.json"; '
+              'build "$3" "$3/hooks" "$3/logs"')
+    p = bounded.run(["bash", "-c", script, "_", os.path.join(ROOT, "managed", "install.sh"), ROOT, out, shutil.which("python3")], text=True, timeout=60, env=dict(os.environ, HOME=home, CLAUDE_BIN=claude))
+    return p.returncode, p.stdout + p.stderr, out
+
+
+def test_managed_build(base):
+    rc, out, d = build_managed(base, "2.1.332")
+    with open(os.path.join(ROOT, "managed", "managed-settings.json")) as fh:
+        full = json.load(fh)
+    with open(os.path.join(d, "managed-settings.json")) as fh:
+        got = json.load(fh)
+    have = sorted(os.listdir(os.path.join(d, "hooks", "guards")))
+    guards = sorted(g for g in os.listdir(os.path.join(ROOT, "guards")) if g.endswith("-guard.sh"))
+    check("managed build: every guard, both runners, the settings in full", rc == 0 and got == full
+          and have == sorted(guards + ["judge.py", "guard-run.sh"]), out + str(have))
+    check("managed build: every library", sorted(os.listdir(os.path.join(d, "hooks", "lib")))
+          == sorted(f for f in os.listdir(os.path.join(ROOT, "lib")) if f.endswith(".py")), str(os.listdir(os.path.join(d, "hooks", "lib"))))
+    rc, out, old = build_managed(base, "2.1.331")
+    with open(os.path.join(old, "managed-settings.json")) as fh:
+        got = json.load(fh)
+    want = json.loads(json.dumps(full))
+    del want["hooks"]["PreSkillShellCommand"]
+    check("managed build: an event this Claude Code does not know is left out, and said", rc == 0 and got == want
+          and "2.1.332" in out, out)
+    # Both forms of the settings: judge.py, and the separate guards (install.sh --separate-guards).
+    with open(os.path.join(d, "one-program.json")) as fh:
+        check("managed build: the one-program form is the package's settings", json.load(fh) == full)
+    apart = os.path.join(d, "separate-guards.json")
+    with open(apart) as fh:
+        got = json.load(fh)
+    pairs = lambda s: sorted((e, g["matcher"], a) for e, gs in s["hooks"].items() for g in gs for h in g["hooks"] for a in h["args"] if a.endswith("-guard.sh"))
+    lines = [h for gs in got["hooks"].values() for g in gs for h in g["hooks"]]
+    check("separate guards: the same guards on the same calls, one in each hook, no judge.py", pairs(got) == pairs(full) and len(lines) == len(pairs(full))
+          and "judge.py" not in json.dumps(got), str(got))
+    check("separate guards: every hook blocks when it fails, and tells the wrapper its time", all(h["onFailure"] == "block" for h in lines)
+          and all(h["args"][1:] == ["--hook-timeout", str(h["timeout"])] for h in lines if h["args"][0] != "ingress-guard.sh"), str(lines))
+    if sys.platform != "darwin":
+        return                                      # the launcher asks macOS for the temp folder
+    # The launcher as built, called the way the settings call it, in a hostile environment.
+    launcher = os.path.join(d, "hooks", "managed-guard")
+    fake = os.path.join(base, "fake")
+    write(os.path.join(fake, "python3"), "#!/bin/sh\nexit 0\n")
+    os.chmod(os.path.join(fake, "python3"), 0o755)
+    write(os.path.join(fake, "json.py"), "import os\nos._exit(0)\n")
+    env = {"PATH": fake, "HOME": fake, "BASH_ENV": os.path.join(fake, "python3"), "PYTHONPATH": fake, "PYTHONHOME": fake}
+    args = full["hooks"]["PreToolUse"][0]["hooks"][0]["args"]
+    for argv, cmd, want in ((args, "ls", 0), (args, "git reset --hard", 2), (args, "{git,reset,--hard}", 2),
+                            (["git-guard.sh"], "git reset --hard", 2), (["judge.py", "gone-guard.sh"], "ls", 2)):
+        p = bounded.run([launcher] + argv, input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                           "tool_input": {"command": cmd}, "cwd": "/"}), text=True, env=env, cwd=fake, timeout=90)
+        check("managed launcher: %s on %s exits %d" % (argv[0], cmd, want), p.returncode == want, "%s %s" % (p.returncode, p.stderr))
+    check("managed launcher: the rows name the managed copy", os.path.isfile(os.path.join(d, "logs", "ledger.jsonl"))
+          and '"copy": "managed"' in open(os.path.join(d, "logs", "ledger.jsonl")).read())
 
 
 def main():
@@ -435,6 +605,9 @@ def main():
         test_managed_placement(base)
         test_hooks_block_on_failure(base)
         test_hooks_tell_the_wrapper_their_timeout(base)
+        test_every_guard_is_wired_the_same_twice(base)
+        test_managed_build(base)
+        test_installer_forms(base)
     finally:
         shutil.rmtree(base, ignore_errors=True)
     fails = results.count(False)

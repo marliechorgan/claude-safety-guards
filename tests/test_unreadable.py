@@ -4,14 +4,16 @@
 Each guard is run on a harmless call (allowed), on a call it must refuse, and on the same two with input it cannot read:
 broken JSON, JSON that is not an object, and an extra field nested far deeper than Python 3.9's reader goes. A newer
 Python can read the nested call, and then has to give the ordinary answer. The oldest Python on the machine is used as
-well when there is one (macOS: the Command Line Tools). Commands are text and are never run.
+well when there is one (macOS: the Command Line Tools). Both programs that run guards are tried. Commands are text and are never run.
 """
+import itertools
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
+
+import bounded
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -40,11 +42,12 @@ def main():
         paths.append(OLD + ":" + paths[0])
     fails = ran = 0
 
-    def judge(guard, text, path):
+    def judge(guard, text, path, runner):
         env = {"HOME": home, "TMPDIR": base + "/tmp", "PATH": path, "CLAUDE_SAFETY_LOG_DIR": base + "/logs",
                "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"}
-        p = subprocess.run(["bash", os.path.join(ROOT, "guards", "guard-run.sh"), os.path.join(ROOT, "guards", guard + ".sh")],
-                           input=text, capture_output=True, text=True, env=env, cwd=home, timeout=60)
+        cmd = (["python3", "-I", "-S", os.path.join(ROOT, "guards", "judge.py"), guard + ".sh"] if runner == "judge.py" else
+               ["bash", os.path.join(ROOT, "guards", "guard-run.sh"), os.path.join(ROOT, "guards", guard + ".sh")])
+        p = bounded.run(cmd, input=text, text=True, env=env, cwd=home, timeout=60)
         return p.returncode, p.stderr
 
     def call(command, extra=""):
@@ -57,26 +60,24 @@ def main():
     disguised = [("command-guard", "{rm,-rf,~/Documents}"), ("git-guard", "{git,reset,--hard}")]
     depths = [900, 20000, 60000, 100000, 200000]
     try:
-        for path in paths:
-            for guard, bad in REFUSED.items():
-                checks = [("harmless", call("ls"), (0,)), ("refused", call(bad), (2,)),
-                          ("refused, nested field", call(bad, deep), (2,)),
-                          ("harmless, nested field", call("ls", deep), (0, 2)),     # read by a newer Python, or refused
-                          ("broken JSON", call(bad)[:-3], (2,)), ("not an object", "[1, 2]", (2,))]
-                for name, text, want in checks:
-                    rc, err = judge(guard, text, path)
-                    ran += 1
-                    if rc not in want or (rc == 2 and "DO THIS INSTEAD" not in err):
-                        fails += 1
-                        print("FAIL %s, %s (%s): exit %s, want %s | %s" % (
-                            guard, name, path.split(":")[0], rc, want, err[:120].replace("\n", " ")))
-            for guard, bad in disguised:
-                for n in depths:
-                    rc, err = judge(guard, call(bad, "[" * n + "]" * n), path)
-                    ran += 1
-                    if rc != 2:
-                        fails += 1
-                        print("FAIL %s, disguised, nested %d deep (%s): exit %s, want 2" % (guard, n, path.split(":")[0], rc))
+        for path, runner, (guard, bad) in itertools.product(paths, ("guard-run.sh", "judge.py"), REFUSED.items()):
+            checks = [("harmless", call("ls"), (0,)), ("refused", call(bad), (2,)),
+                      ("refused, nested field", call(bad, deep), (2,)),
+                      ("harmless, nested field", call("ls", deep), (0, 2)),     # read by a newer Python, or refused
+                      ("broken JSON", call(bad)[:-3], (2,)), ("not an object", "[1, 2]", (2,))]
+            for name, text, want in checks:
+                rc, err = judge(guard, text, path, runner)
+                ran += 1
+                if rc not in want or (rc == 2 and "DO THIS INSTEAD" not in err):
+                    fails += 1
+                    print("FAIL %s, %s, %s (%s): exit %s, want %s | %s" % (
+                        runner, guard, name, path.split(":")[0], rc, want, err[:120].replace("\n", " ")))
+        for path, runner, (guard, bad), n in itertools.product(paths, ("guard-run.sh", "judge.py"), disguised, depths):
+            rc, err = judge(guard, call(bad, "[" * n + "]" * n), path, runner)
+            ran += 1
+            if rc != 2:
+                fails += 1
+                print("FAIL %s, %s, disguised, nested %d deep (%s): exit %s, want 2" % (runner, guard, n, path.split(":")[0], rc))
     finally:
         shutil.rmtree(base, ignore_errors=True)
     print("%d checks, %d wrong" % (ran, fails))

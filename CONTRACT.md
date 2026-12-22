@@ -8,7 +8,7 @@ Every guard in this plugin follows this contract, so the wrapper, the tests and 
 - **Allow:** exit 0, print nothing.
 - **Block:** exit 2, and print to stderr one message that starts `BLOCKED by <guard-name>` followed by the class in brackets, what was refused and why, then a line starting `DO THIS INSTEAD:` with a safe alternative. Claude reads this message, so write it for Claude.
 - **Uncertain about a command:** fail open (exit 0). A guard that blocks everything it cannot parse gets switched off. The wrapper, not the guard, fails closed when the guard itself is missing or damaged. The exceptions are the time and size budget below, the two refusals of the plain-spelling second pass, a tool call the guard cannot read at all (`[UNREADABLE]`: Claude Code always sends readable ones) and a command nested too deeply to judge.
-- Any other exit code is a **break**. The wrapper records it. Every shipped hook sets `"onFailure": "block"`, so on Claude Code 2.1.295 or later a break, a guard that cannot start and a hook that times out all block the call. Without that setting (an older Claude Code, or a hook wired by hand without it) Claude Code treats a break as non-blocking, so the guard protected nothing.
+- Any other exit code is a **break**. The wrapper records it. `judge.py` turns a break into a refusal itself. Every shipped hook also sets `"onFailure": "block"`, so on Claude Code 2.1.295 or later a break, a guard that cannot start and a hook that times out all block the call. Without that setting (an older Claude Code, or a hook wired by hand without it) Claude Code treats a break as non-blocking, so the guard protected nothing.
 - Stdlib only: bash 3.2 and python3. Call python as `python3 -I -S` so nothing in the current directory, `PYTHONPATH` or a user site can shadow a module. No network, no writes outside the log directory.
 
 ## Time and size budget
@@ -45,14 +45,34 @@ Every guard in this plugin follows this contract, so the wrapper, the tests and 
 
 ## Judged in pieces
 
-- A guard's launcher looks for `<<`, `$(`, a backtick, `${`, `<(`, `>(` or `#` in the payload. Without one, the guard's Python runs as it always has. With one, `lib/extras.py` runs that same Python, on standard input, in the same process.
+- A guard's launcher looks for `<<`, `$(`, a backtick, `${`, `<(`, `>(`, `#` or an operator after a quote or a backslash, with or without digits between, in the payload. Without one, the guard's Python runs as it always has. With one, `lib/extras.py` runs that same Python, on standard input, in the same process.
 - The whole command is judged first, by unchanged code. A refusal ends it. So this step can add a refusal and never takes one away. Keep it so: a new way of reading goes into the further texts, not in front of the first judging.
 - The further texts are the command's lines, closed in themselves, and the same lines cut at `;`, `&`, `|` and at brackets that do not pair up. The lines stay together in one text, so a variable keeps its value. A `cd` inside brackets is judged with what is in those brackets. Each text also gets the second look.
+- A quoted or escaped operator that is a word of its own (`'>'`, `\;`) is only a word. If the command holds one, a further text has a plain word in its place, so no guard can take it for an operator. The `\;` of `find -exec` and the `\(` of `find` and `test` are left as they are, in that command only.
 - The body of a here-document is left out only when it is **certain**: every construct before it and around it is on the short list (`HERE_CODE`, `HERE_QUOTED`) that bash 3.2, bash 5 and zsh read alike. Extend that list only with a construct all three were seen to read the same way. After a construct that is not on it, reading starts afresh on the next line once the doubtful lines close by every count (quotes, brackets, backticks) and hold no `<<` and no `case`. Commands the shell runs inside such a body are judged.
 - After a text that was allowed, the guard is asked about the same text with a command it always refuses as the last line (`CANARY`). If that is allowed, the guard broke silently or lost its place: the lines are then judged in smaller groups, down to one, and a piece that still cannot be read is a refusal. A guard that allows its canary by itself is switched off, and is left alone. Nothing of this is logged.
 - Any error, or more than 40,000 pieces, is a refusal, `[TOO_COMPLEX]`. The whole command keeps the guard's own 5 seconds. The pieces are judged in a child with 10 seconds of processor time, so a busy machine is no reason to refuse. The wrapper also hands down how long the hook has left after 5 seconds for the whole command (`CLAUDE_SAFETY_CLOCK_SECONDS`, never less than 1; 20 when a guard is started directly), and the call is refused before the hook itself would be stopped.
 - A missing, empty or cut-off `extras.py` is a refusal, `[library-incomplete]`. The launcher looks at the file's last line before it uses it, so this holds without the wrapper too. `extras.py` ends with exit code 10 when it allows, which the launcher turns into 0; a 0 from it is refused, because a damaged file can end that way. Anything else that starts a guard's Python with this file must do the same.
 - An override counts only at the start of the whole command, as before.
+
+## One program for several guards
+
+`guards/judge.py` judges one call with every guard named in the hook, in one program. The shipped hooks before a call run it; `guards/guard-run.sh` runs one guard, still serves the hook after a web call, and still works for a hook wired by hand. This section says what `judge.py` does; where it says nothing, it does what the rest of this contract says of the wrapper.
+
+```bash
+python3 -I -S guards/judge.py command-guard.sh git-guard.sh < payload
+```
+
+- **How a guard is run.** `judge.py` takes the Python out of the guard's `.sh` file when the call is judged, unchanged, and runs it in a forked child with the payload on descriptor 3. It does the shell part's work itself (reading settings into the guard's variables), so it knows the shape of each guard's shell part: a guard whose launch line sets a variable it does not know, that is not executable, that is cut anywhere, or whose launcher lines are not exactly this release's, is refused: `[guard-absent]`, or `[guard-changed]` when the file is whole and only those lines were changed. Its rules may be edited. `tests/test_judge.py` holds a hash of each shell part and fails when one changes. The library is run once and its answer is used for every guard that allowed. Compiled code is never stored or read from a stored copy: that would be one more file an agent could change.
+- **Exit codes.** Only 0 and 2. If any guard blocks: 2, with the message of every guard that blocked. Else, if any asks: 0 and the first ask. Else 0. A guard that breaks (any other exit code, a signal, output that is not one JSON object) is a refusal by name, `BLOCKED by judge [guard-broke]`, with the end of its error and how to repair the install; the other guards still judge and their blocks are shown beside it. So is a missing guard, a missing or cut-off library when the command needs it (`guard-run.sh` skips the second look when the file is missing), a settings reader that does not load, plugin files or settings that change or go away while the call is judged, an empty payload, a stop signal, and an error in `judge.py` itself. None of these depends on the hook's `onFailure`. A copy of `judge.py` cut off between two lines refuses too, because the file only ever leaves through its last lines.
+- **A second look that broke is a refusal.** A library that ends with any code but 0, or a guard that breaks on the plain spelling, is refused as `[second-look-broke]` (or `[TOO_COMPLEX]` when it reached a limit), with a `break` row for each guard concerned. The first look's allow does not stand: nobody has looked for the disguise.
+- **Time.** Time on the clock is never a reason to refuse. Each guard run and the library may use 20 seconds of processor time, ten times the slowest honest command measured; what reaches it is ended by the system, even inside one long call, and the command is refused as `[TOO_COMPLEX]` by name. `judge.py` sets that limit on the child and moves the guard's own 5 second timer, and the library's 1 second one, out of the way; neither file is changed. The shipped hooks that run it set no `timeout`, so Claude Code's default of 600 seconds applies. One backstop, 570 seconds after the start, refuses by name a guard that hangs without working. Tests lower the two limits with `CLAUDE_SAFETY_CPU_SECONDS` and `CLAUDE_SAFETY_BACKSTOP_SECONDS`; nothing can raise them. A `CLAUDE_SAFETY_BUDGET_SECONDS` in the environment keeps the guards' own clock timer, so it can still only make them stricter.
+- **Input.** A call is read from a pipe, a socket or a file, up to 10 MB, and the 570 second backstop covers the reading. A longer one, or one that does not end, is refused as `[CALL_TOO_LONG]`. Closed input or a device is no input, `[no-payload]`.
+- **Judging in pieces.** `judge.py` does what the launcher does (above): the same marks in the payload, `extras.py` only when its last line is `# guard-end`, exit code 10 as its only allow and a 0 as a refusal, `[library-incomplete]`. It loads `extras.py` in the guard's child, never in itself, so a damaged copy cannot end `judge.py`. The 20 seconds hold for the whole command, and the pieces keep the 10 of their own. `CLAUDE_SAFETY_CLOCK_SECONDS` is what is left of the 570 less 7.
+- **No files.** Children are reached through pipes. A full disk or a missing `TMPDIR` changes no answer, but for a command that is judged in pieces: `extras.py` passes the payload on in an unnamed temporary file, and where none can be made that command is refused.
+- **Rows.** The same files and fields as below, one row per guard, written by a detached process after the answer is out: an allowed call does not wait for it, and any other waits 3 seconds at most. Before judging, one line goes to `started-YYYY-MM-DD.jsonl`: `ts`, `tool_use_id`, `session_id`, `event`, `tool` and the guards' names. A process killed outright writes nothing more, so a start with no row in `calls-*.jsonl` is a call that was killed, not one that was answered. When `judge.py` itself decides for a missing library the row's `guard` is `judge.py`.
+- **Trying a release.** `judge.py` has no mode in which it records without deciding. `test-kit/shadow-hook.sh` has another copy judge some calls beside the live hooks, from a hook of your own, and throws the answer away; `setup.sh doctor` reports such a hook as `SHADOW` and does not count its guards as wired.
+- **Licence.** `command-guard.sh` is AGPL-3.0-or-later and `judge.py` is MIT. `judge.py` and `lib/extras.py` hold none of its code (tested), but they run it in their own process. So the plugin as a whole is under the AGPL, and the MIT files stay MIT on their own ([LICENSE](LICENSE)).
 
 ## Both copies run
 
@@ -82,6 +102,8 @@ It reads the first file that exists of `$CLAUDE_SAFETY_CONFIG`, `$CLAUDE_PLUGIN_
 | `credential_paths` | Files the agent must not read or copy (`credential-guard`). Each entry is `folder/name`: a read of the folder itself, or of anything whose first name below the folder matches `name`, is blocked (the home folder and folders above it are never protected as a whole). An entry starting with `!` exempts a name in its folder; an extension pattern such as `!~/.ssh/*.pub` exempts that file type at any depth. `[]` switches the guard off. A list you set replaces the default, so copy the default and add to it | private keys: `~/.ssh/*` except `config`, `config.d`, `*known_hosts*`, `authorized_keys`, `allowed_signers`, `environment`, `rc`, `*.pub`; `~/.gnupg` private keys (`private-keys-v1.d`, `private-keys*`, `secring*`, `*.key`). Cloud credentials: `~/.aws/credentials`, `~/.aws/sso`, `~/.aws/cli`; `~/.azure/accessTokens.json`, `msal_token_cache*`, `service_principal_entries.json`; `~/.config/gcloud/credentials.db`, `access_tokens.db`, `application_default_credentials.json`, `legacy_credentials`; `~/.oci/*` except `config.d` and `*.pub` |
 | `unattended` | Stricter mode for scheduled or headless runs | `1` when `CLAUDE_SAFETY_UNATTENDED=1`, else `0` |
 
+If the settings reader or the settings file changes or goes away while a call is judged, `guard-run.sh` refuses the call as `[settings-changed]` instead of allowing it, because a guard that finds either gone uses the built-in settings. A block stands. `listen-bind-guard` and `ingress-guard` read no settings, so this does not apply to them. An install that has no settings reader from the start is judged by the built-in settings, and `setup.sh doctor` reports it.
+
 ## Override and unattended mode
 
 - A person can let one blocked command through by prefixing it with `CLAUDE_GUARD_OVERRIDE='<reason>' `. The guard records the reason. **Overrides are refused in unattended mode**, because nobody is there to mean it.
@@ -89,14 +111,14 @@ It reads the first file that exists of `$CLAUDE_SAFETY_CONFIG`, `$CLAUDE_PLUGIN_
 
 ## Logging
 
-The wrapper writes `$CLAUDE_SAFETY_LOG_DIR`, else `$CLAUDE_PLUGIN_DATA`, else `~/.local/state/claude-safety`: a daily `activity-YYYY-MM-DD.tsv` for blocks and breaks (and for an ask the plain-spelling second pass raised), and `ledger.jsonl` with the reason and a redacted subject.
+Both runners write their rows with `lib/record.py`. They go to `$CLAUDE_SAFETY_LOG_DIR`, else `$CLAUDE_PLUGIN_DATA`, else `~/.local/state/claude-safety`: a daily `activity-YYYY-MM-DD.tsv` for blocks and breaks (and for an ask the plain-spelling second pass raised), and `ledger.jsonl` with the reason and a redacted subject.
 
 Every call also gets one row in a daily `calls-YYYY-MM-DD.jsonl`, whatever the verdict, so rates have a total. It never holds the command or any text of it, allowed or not. Fields:
 
 | Field | Meaning |
 |---|---|
 | `ts`, `guard`, `rc`, `tool`, `cwd`, `unattended` | As in `ledger.jsonl` |
-| `outcome` | `allow`, `block` (a guard's own reason), `refuse-time` (any `[TOO_COMPLEX]` refusal, the guard's or the wrapper's), `refuse-integrity` (guard missing or damaged, no payload, a payload over 10 MB, library incomplete), `ask`, `break`, or `stopped` (the wrapper was ended by `TERM`, `HUP` or `INT`, as a hook stopped at its timeout may be; how Claude Code stops one is not documented, and a `SIGKILL` cannot be recorded) |
+| `outcome` | `allow`, `block` (a guard's own reason), `refuse-time` (any `[TOO_COMPLEX]` refusal, the guard's or the wrapper's), `refuse-integrity` (guard missing or damaged, no payload, a payload over 10 MB, library incomplete, the call's temporary folder or the settings gone during the call), `ask`, `break`, or `stopped` (the wrapper was ended by `TERM`, `HUP` or `INT`, as a hook stopped at its timeout may be; how Claude Code stops one is not documented, and a `SIGKILL` cannot be recorded) |
 | `class` | The bracketed class of the reason (`DELETE`, `TOO_COMPLEX`, ...) when the outcome is not `allow` or `stopped` |
 | `session_id`, `tool_use_id`, `event` | From the hook payload, so a row can be joined to the session's transcript and the seven guards' rows for one call grouped |
 | `version`, `copy`, `guard_sha` | The release (`plugin.json`, or the `VERSION` file the managed installer writes), `plugin` or `managed`, and the first 12 hex digits of the SHA-256 of the guard file |
@@ -116,9 +138,10 @@ python3 tests/run_cases.py            # all guards
 python3 tests/run_cases.py command-guard
 ```
 
-The wrapper and the library have their own tests. Nothing in a test payload is executed; the guards only read it as text.
+The runners and the library have their own tests. Nothing in a test payload is executed; the guards only read it as text.
 
 ```bash
+python3 tests/test_judge.py             # judge.py: every case, the same rows as guard-run.sh, every way it can fail
 python3 tests/test_guard_run.py         # the wrapper: pass-through, integrity gate, logging, redaction
 python3 tests/test_guard_run_plain.py   # the plain-spelling second pass in the wrapper
 python3 tests/test_precheck_sound.py    # the wrapper's shortcut skips no tested command the library rewrites

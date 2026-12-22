@@ -383,6 +383,8 @@ def skip_reason(stage, text):
     if stage in ("redirect-prefix", "env-prefix") and starts_compound(text):
         return ("a prefix before a compound command or function definition is a syntax error in the shell, "
                 "so the disguised command would not run")
+    if stage == "array-expand" and text.split()[:1] == ["!"]:
+        return "`c=(! cmd); \"${c[@]}\"` runs a program called !, which there is not, so the disguised command would not run"
     if stage == "var-case":
         words = text.split()
         if words and words[0] != words[0].lower():

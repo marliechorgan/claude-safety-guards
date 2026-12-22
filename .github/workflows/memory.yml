@@ -1,11 +1,10 @@
-name: trial
-# The checks of a release round on themselves: green on the program as it is, red on a planted fault.
+name: five
+# Five checks on one candidate commit, before a release round.
 on:
   push:
     branches: [ci/memory-check]
 permissions:
   contents: read
-  actions: read
 defaults:
   run:
     shell: bash
@@ -13,7 +12,19 @@ concurrency:
   group: memory
   cancel-in-progress: true
 jobs:
-  lists:
+  five:
+    strategy:
+      fail-fast: false
+      matrix:
+        run:
+          - python3 tests/run_cases.py
+          - python3 tests/test_pieces.py && python3 -I -S tests/test_unmask.py && python3 tests/test_docs.py
+          - python3 tests/test_setup.py && python3 tests/test_shadow.py
+          - python3 tests/test_judge.py
+          - python3 tests/test_guard_run_plain.py && python3 tests/test_guard_run.py && python3 tests/test_precheck_sound.py
+          - python3 fuzz/ordinary.py
+          - JUDGE=1 python3 fuzz/ordinary.py
+          - python3 fuzz/accept.py /bin/bash /bin/zsh
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -22,74 +33,5 @@ jobs:
       - run: |
           sudo apt-get install -yq zsh >/dev/null
           git worktree add -q "$RUNNER_TEMP/old" v0.6.5
-          bash fuzz/trial.sh "$PWD" "$RUNNER_TEMP/old"
-  kills:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - run: python3 fuzz/killed.py .
-      - run: |
-          python3 fuzz/plant_allows.py . "$RUNNER_TEMP/allows"
-          if python3 fuzz/killed.py "$RUNNER_TEMP/allows" > out.txt 2>&1; then cat out.txt; exit 1; fi
-          grep "wrong: \[" out.txt
-  planted-loss:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0}
-      - run: git worktree add -q "$RUNNER_TEMP/old" v0.6.5
-      - run: python3 fuzz/planted_loss.py . "$RUNNER_TEMP/old"
-      - if: ${{ !cancelled() }}
-        run: python3 fuzz/planted_judge.py . "$RUNNER_TEMP/old"
-  cases:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      LAST: v0.6.5
-      KEPT_RUN: "51032834132"
-      MADE: 3000
-      WORKERS: 4
-      PART: 1/8
-      KIND: cases
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with: {ref: "${{ env.LAST }}", path: base}
-      - name: The last release's own answers to the same cases, where an earlier run has kept them
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir kept
-          gh run download "$KEPT_RUN" -R "$GITHUB_REPOSITORY" -p "$KIND-ubuntu-latest-*" -D kept || echo "no kept answers: all are judged afresh"
-          SHA=$(gh run view "$KEPT_RUN" -R "$GITHUB_REPOSITORY" --json headSha --jq .headSha || true)
-          gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/compare.yml?ref=$SHA" -H "Accept: application/vnd.github.raw" > compare.txt || true
-          if ! grep -q "BASE: $(git -C base rev-parse HEAD)" compare.txt; then
-            echo "the kept answers are not shown to be $LAST's: all are judged afresh"; mv kept kept-unused; mkdir kept
-          fi
-          python3 fuzz/reuse.py take base kept "$KIND" "$PART" "$MADE" old.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Answers of the last release, of judge.py and of guard-run.sh, every case of this part
-        run: |
-          for side in "base guard-run old" ". judge new-judge" ". guard-run new-run"; do
-            set -- $side
-            python3 test-kit/compare-runners.py run $1 --runner $2 --out $3.jsonl --part "$PART" --disguised "$MADE" $([ "$KIND" = cases ] || echo --unattended) --workers "$WORKERS" --seconds 6000 | tee $3.txt
-            grep -q " 0 left in this part" $3.txt
-          done
-      - name: The sample judged again gives the kept answers
-        if: ${{ !cancelled() }}
-        run: python3 fuzz/reuse.py check old.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Every difference, the last release against judge.py
-        if: ${{ !cancelled() }}
-        run: python3 test-kit/compare-runners.py diff old.jsonl new-judge.jsonl --show 400 --least 250
-      - name: Every difference, the last release against guard-run.sh
-        if: ${{ !cancelled() }}
-        run: python3 test-kit/compare-runners.py diff old.jsonl new-run.jsonl --show 400 --least 250
-      - name: The two ways refuse the same
-        if: ${{ !cancelled() }}
-        run: python3 test-kit/compare-runners.py diff new-run.jsonl new-judge.jsonl --show 100 --least 250 --same
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: cases
-          path: "*.jsonl*"
+          { echo "ROOT=$PWD"; echo "OLD_ROOT=$RUNNER_TEMP/old"; } >> "$GITHUB_ENV"
+      - run: ${{ matrix.run }}

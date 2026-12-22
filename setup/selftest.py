@@ -76,9 +76,12 @@ def judged_by_one_program(root):
     return wired or os.path.isfile(os.path.join(root, "guards", "judge.py"))
 
 
+RUNNER = ""
+
+
 def run(root, guard, payload, env):
     guards = os.path.join(root, "guards")
-    if guard != "ingress-guard.sh" and judged_by_one_program(root):
+    if guard != "ingress-guard.sh" and (RUNNER == "one-program" or not RUNNER and judged_by_one_program(root)):
         names = list(dict.fromkeys(SHELL)) if payload["tool_name"] == "Bash" else [guard]
         cmd = ["python3", "-I", "-S", os.path.join(guards, "judge.py")] + names
     else:
@@ -121,7 +124,10 @@ def main(argv):
     ap = argparse.ArgumentParser(description="Check each guard allows a harmless call and blocks a harmful one.")
     ap.add_argument("--root", default=ROOT, help="folder holding guards/ and lib/")
     ap.add_argument("--config", default=os.path.join(ROOT, "config.example.json"))
+    ap.add_argument("--runner", choices=("one-program", "separate-guards"), help="through judge.py or guard-run.sh (default: as the copy's hooks do)")
     a = ap.parse_args(argv)
+    global RUNNER
+    RUNNER = a.runner or ""
     root = os.path.abspath(a.root)
 
     # Not under /tmp: that is a default delete root, which would make path samples pass vacuously.
@@ -133,7 +139,7 @@ def main(argv):
            "TMPDIR": tmp, "CLAUDE_SAFETY_LOG_DIR": logs, "CLAUDE_SAFETY_CONFIG": os.path.abspath(a.config),
            "CLAUDE_SAFETY_FORCE_PLATFORM": "darwin"}   # the iCloud guard acts only on macOS
     fails = 0
-    print("Self-test of the guards in %s" % root)
+    print("Self-test of the guards in %s%s" % (root, ", " + RUNNER if RUNNER else ""))
     try:
         seen = set()
         for guard, good, bad in SAMPLES:

@@ -411,5 +411,6 @@
   {"name": "here-document body: escaped", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\n\\$(npm run dev -- --host 0.0.0.0)\nEOF"}}, "expect": "allow", "why": "nothing in this body runs"},
   {"name": "here-document body: escaped backticks", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\n\\`npm run dev -- --host 0.0.0.0\\`\nEOF"}}, "expect": "allow", "why": "nothing in this body runs"},
   {"name": "here-document body: plain text", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\nnpm run dev -- --host 0.0.0.0\nEOF"}}, "expect": "allow", "why": "nothing in this body runs"},
-  {"name": "here-document body: quoted here-string", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<< '$(npm run dev -- --host 0.0.0.0)'"}}, "expect": "allow", "why": "nothing in this body runs"}
+  {"name": "here-document body: quoted here-string", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<< '$(npm run dev -- --host 0.0.0.0)'"}}, "expect": "allow", "why": "nothing in this body runs"},
+  {"name": "plain word 1", "payload": {"tool_name": "Bash", "tool_input": {"command": "npm run dev '>' -- --host 0.0.0.0"}}, "expect": "block", "why": "read as the shell reads it"}
 ]

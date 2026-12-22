@@ -43,8 +43,7 @@ Everything below is `root:wheel` and not writable by you.
 | `/Library/Application Support/ClaudeCode/claude-safety/VERSION` | The release, which the managed copy's log rows name |
 
 With the plugin on as well, both copies judge every call and a call needs both to allow it. That
-costs about twice the processor time (measured on one busy Mac: 4.6 s per command for both, 2.7 s
-for the managed copy alone). To run only the managed copy, check that it works
+costs about twice the processor time. To run only the managed copy, check that it works
 (`./install.sh --verify`, then `/status` names the managed settings file as the source), then turn the plugin off:
 `claude plugin disable safety@swarm-protect`. Neither copy ever stands down by itself: Claude Code
 ignores this file when your organisation's server or a device-management profile sends a policy, and
@@ -73,6 +72,7 @@ installed guard copy is handed one harmless and one must-block sample.
 cd managed
 ./install.sh --dry-run    # build and smoke-test everything in a temp dir; no sudo, changes nothing
 ./install.sh              # install or update; shows the plan, asks, then uses sudo
+./install.sh --separate-guards   # and --one-program: see below
 ./canary.sh               # acceptance test: a few short headless runs, one per launch route
 ./install.sh --verify     # any time: ownership, drift from the plugin, smoke test; no sudo
 ./install.sh --uninstall  # asks, then uses sudo
@@ -83,6 +83,20 @@ need your password.
 
 **After you edit a guard, re-run `./install.sh`.** Until then the managed copy keeps the old
 version, and `--verify` names the guards that have drifted.
+
+## Back to the separate guards
+
+Since 0.7.0 one program, `judge.py`, runs all the guards for a call. If that program is ever at fault, for instance because every command is refused, go back to one program per guard, as before 0.7.0:
+
+```bash
+cd managed && ./install.sh --separate-guards
+```
+
+It asks for your password, and it does not go through Claude Code, so it also works while every command is being refused. It first tries the separate guards from the installed folder, and changes nothing if they do not answer. Then it writes this package's settings file and nothing else, in one step. It ends by showing one allowed and one refused command, the version, and which of the two is live. `./install.sh --one-program` goes the other way, a later install keeps the form you chose, and `--verify` names it.
+
+Open sessions keep the form they started with until you restart them. Both work: the installed copy answers both kinds of hook, also while an update is running.
+
+This helps against a fault in `judge.py`. It does not help against a rule that refuses too much, because both forms run the same guards: change the settings for that, or install an older release from its own folder and restart your open sessions.
 
 ## What to know before installing
 

@@ -494,6 +494,76 @@ class PlainPassTest(unittest.TestCase):
         steps = [body.index(x) for x in ("trap - EXIT TERM HUP INT", '( sp=""', "2>&1 &", "_stop_traps")]
         self.assertEqual(steps, sorted(steps))
 
+    # --- the settings go away or change while the guards judge: refused, never judged by the built-in ones -----
+    def settings_guard(self, action, when=1, name="settings-guard.sh"):
+        """A guard that allows every call and, on run `when`, does `action` to the settings."""
+        path = os.path.join(self.root, "guards", name)
+        with open(path, "w") as fh:
+            fh.write('#!/bin/bash\ncat > /dev/null\necho x >> "$STUB_LOG"\n'
+                     '[ "$(wc -l < "$STUB_LOG")" -eq %d ] && %s\nexit 0\n' % (when, action))
+        os.chmod(path, 0o755)
+        return path
+
+    def settings_file(self):
+        path = os.path.join(self.root, "settings.json")
+        with open(path, "w") as fh:
+            fh.write('{"protected_paths": ["~/Papers"]}\n')
+        return path
+
+    def settings_changed(self, p):
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("BLOCKED by guard-run [settings-changed]", p.stderr)
+        self.assertIn("DO THIS INSTEAD", p.stderr)
+        self.assertEqual(self.activity()[-1][1:3], ["guard-run.sh", "absent"])
+
+    def test_settings_reader_removed_while_the_guard_runs(self):
+        reader = os.path.join(self.root, "lib", "safety-config.py")
+        self.settings_changed(self.run_wrapper(bash_payload("ls"), guard=self.settings_guard('mv "%s" "%s.gone"' % (reader, reader))))
+
+    def test_settings_file_removed_or_changed_while_the_guard_runs(self):
+        for action in ('mv "%s" "%s.gone"', 'echo "{}" > "%s" # "%s"'):
+            cfg = self.settings_file()
+            if os.path.exists(self.stublog):
+                os.remove(self.stublog)
+            guard = self.settings_guard(action % (cfg, cfg))
+            self.settings_changed(self.run_wrapper(bash_payload("ls"), guard=guard, env={"CLAUDE_SAFETY_CONFIG": cfg}))
+
+    def test_settings_file_removed_while_the_second_run_judges(self):
+        cfg = self.settings_file()
+        guard = self.settings_guard('mv "%s" "%s.gone"' % (cfg, cfg), when=2)
+        self.settings_changed(self.run_wrapper(bash_payload("{echo,hi}"), guard=guard, env={"CLAUDE_SAFETY_CONFIG": cfg}))
+        self.assertEqual(self.guard_runs(), 2)
+
+    def test_settings_removed_with_no_temporary_folder(self):
+        stand_in = os.path.join(self.base, "stand-in")
+        os.makedirs(stand_in)
+        with open(os.path.join(stand_in, "mktemp"), "w") as fh:
+            fh.write("#!/bin/sh\nexit 1\n")
+        os.chmod(os.path.join(stand_in, "mktemp"), 0o755)
+        env = {"PATH": stand_in + os.pathsep + self.env["PATH"]}
+        cfg = self.settings_file()
+        p = self.run_wrapper(bash_payload("ls"), guard=self.settings_guard("true"), env=dict(env, CLAUDE_SAFETY_CONFIG=cfg))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        os.remove(self.stublog)
+        guard = self.settings_guard('mv "%s" "%s.gone"' % (cfg, cfg))
+        self.settings_changed(self.run_wrapper(bash_payload("ls"), guard=guard, env=dict(env, CLAUDE_SAFETY_CONFIG=cfg)))
+
+    def test_settings_that_stay_change_nothing(self):
+        cfg = self.settings_file()
+        for env in ({}, {"CLAUDE_SAFETY_CONFIG": cfg}, {"CLAUDE_SAFETY_CONFIG": cfg + ".none"}):
+            p = self.run_wrapper(bash_payload("ls"), guard=self.settings_guard("true"), env=env)
+            self.assertEqual((p.returncode, p.stderr), (0, ""))
+
+    def test_a_block_stands_when_the_settings_go(self):
+        cfg = self.settings_file()
+        path = self.settings_guard('mv "%s" "%s.gone"' % (cfg, cfg))
+        with open(path) as fh:
+            text = fh.read()
+        with open(path, "w") as fh:
+            fh.write(text.replace("exit 0", "echo mine >&2\nexit 2"))
+        p = self.run_wrapper(bash_payload("ls"), guard=path, env={"CLAUDE_SAFETY_CONFIG": cfg})
+        self.assertEqual((p.returncode, p.stderr), (2, "mine\n"))
+
     # --- a library that is there but broken is refused, one that is missing is not -----
     def test_library_empty_is_refused(self):
         self.set_library("", raw=True)

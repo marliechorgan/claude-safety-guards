@@ -239,6 +239,46 @@ def texts():
                       ("echo \"$(\n" + over + "git reset --hard", False)):
         got = [bool(extras.OVERRIDE.match(extras.texts(first, lines)[0])) for first, lines, _ in extras.further(c)]
         check("an override starts a text only where it starts the command: %r" % c[:50], got and all(x == starts for x in got), got)
+    for n, (c, want) in enumerate((("git push '>' --force", "git push _ --force"), ("curl -d @a \\> b", "curl -d @a _ b"), ("a '2>' b \";\" c", "a _ b _ c"),
+                                   ("find . -exec ls {} \\;", None), ("find . \\( -name a \\)", None), ("bfs . -exclude \\( -name a \\)", None), ("bfs . -exec ls {} \\; ; git push a ';' --force", "bfs . -exec ls {} \\; ; git push a _ --force"), ("[ \\( a \\) ]", None), ("awk -F'|' x", None),
+                                   ("echo \"a\";\"b\" 'a > b' 2>&1 '' 3", None),
+                                   ("find . -exec ls {} \\; ; git push a ';' --force", "find . -exec ls {} \\; ; git push a _ --force"),
+                                   ("test -f a; git push b '(' --force", "test -f a; git push b _ --force"), ("[ -f a ] && git push b \\( --force", "[ -f a ] && git push b _ --force"),
+                                   ("find . \\( -name a \\) | sort ';' x", "find . \\( -name a \\) | sort _ x"), ("if ! [ \\( a \\) ]; then :; fi", None),
+                                   ("find . -name 'a;b' -exec sh -c 'x; y' {} ';'", None), ("curl '10>' -d @a b", "curl _ -d @a b"), ("curl 0003\\> b", "curl _ b"),
+                                   ("find . -name $'it\\'s' -exec ls {} \\;\ngit push a ';' --force", "find . -name $'it\\'s' -exec ls {} \\;\ngit push a _ --force"),
+                                   ("find . -name $'it\\'s' -exec ls {} \\; ; git push a ';' --force", "find . -name $'it\\'s' -exec ls {} \\; ; git push a _ --force"),
+                                   ("find . -name \"a -exec ls {} \\;\ngit push a ';' --force", "find . -name \"a -exec ls {} \\;\ngit push a _ --force"),
+                                   ("find . -name a \\\n -exec ls {} \\;", None)), 1):
+        check("words %d" % n, extras.plain_words(c) == (want or c), extras.plain_words(c))
+        check("words %d, a text" % n, bool(extras.further(c)) == bool(want), extras.further(c))
+    for start in ('/usr/bin/find', '/opt/homebrew/bin/bfs', '\\find', 'LC_ALL=C find', 'env LC_ALL=C find', "env -i A='b c' find",
+                  'nice find', 'nice -n 10 find', 'nohup find', 'timeout 60 find', 'timeout -k 5 60s find', 'sudo -n -u me find',
+                  'time -p find', 'caffeinate -i find', 'stdbuf -oL find', 'ionice -c3 nice /usr/bin/find', 'command find', '! find',
+                  'if ! /bin/test'):
+        c = start + " a \\( -name b \\) -prune"
+        check("a search or test behind %r keeps its brackets" % start, extras.plain_words(c) == c, extras.plain_words(c))
+    for start in ('nice -n find git push', 'sudo -u find git push', 'sudo -g wheel -u find git push', 'A=find git push', 'env -u find git push', 'timeout find git push',
+                  'timeout -s find git push', 'xfind git push', './findx git push', 'nice git push find', 'echo find', 'env A=b git push find',
+                  'time git push /usr/bin/find', 'A="$(find .)" git push', 'exec -a find git push', 'stdbuf -o find git push'):
+        c = start + " \\( --force"
+        check("no search or test: %r" % start, extras.plain_words(c) == start + " _ --force", extras.plain_words(c))
+    for c in ('x="$(dirname "$(pwd)")"',
+              'x="$(dirname "${y}")"',
+              'echo "a: $(f $((x * 2)))" "$(g "$(h "$(i)")")"',
+              'cat "${a}">"${b}"',
+              'echo "$(a)"&&echo "$(b)"',
+              'cd "$(dirname "$(readlink "$0")")" && ls', 'x="$(f "$1")"; y="$(f "$x ")"', 'x="$(f "$2")">"$1"'):
+        check("the end of a string is left: %r" % c, extras.plain_words(c) == c, extras.plain_words(c))
+    for c, want in (('x="$(f "$1")"; git push 2">" --force', 'x="$(f "$1")"; git push _ --force'), ('git push $(true)">" --force', 'git push $(true)_ --force'),
+                    ('git push ${x}")" --force', 'git push ${x}_ --force'),
+                    ('echo "$(a)"; git push $(true)">" --force', 'echo "$(a)"; git push $(true)_ --force'),
+                    ('x="$(dirname "$(pwd)")"; git push ")" --force', 'x="$(dirname "$(pwd)")"; git push _ --force'),
+                    ('echo \'"\'; git push $(true)">" --force', 'echo \'"\'; git push $(true)_ --force'),
+                    ('echo \\"; git push $(true)">" --force', 'echo \\"; git push $(true)_ --force'),
+                    ('echo a # it"s\ngit push $(true)">" --force', 'echo a # it"s\ngit push $(true)_ --force'),
+                    ('cat <<E\n"\nE\ngit push $(true)">" --force', 'cat <<E\n"\nE\ngit push $(true)_ --force')):
+        check("a quoted word after a bracket: %r" % c, extras.plain_words(c) == want, extras.plain_words(c))
     old, extras.MAX_PIECES = extras.MAX_PIECES, 10
     try:
         extras.further("echo `x`\n" * 20)
@@ -387,7 +427,10 @@ def driver():
 def compiled_copies():
     """A compiled copy planted in lib/__pycache__ is never run in place of the file's text, and a call leaves nothing in lib/."""
     calls = (("git-guard.sh", "echo \\<<EOF\n{git,reset,--hard}\nEOF"), ("git-guard.sh", "echo $(true); git reset --hard"),
-             ("command-guard.sh", "echo $(true); rm -rf ~/Documents"), ("icloud-walk-guard.sh", "echo $(true); ls"))
+             ("command-guard.sh", "echo $(true); rm -rf ~/Documents"), ("icloud-walk-guard.sh", "echo $(true); ls"),
+             # and without an opening, where the launcher starts the guard's Python itself
+             ("command-guard.sh", "ls"), ("command-guard.sh", "rm -rf ~/Documents"), ("git-guard.sh", "git push --force origin main"),
+             ("icloud-walk-guard.sh", "ls"))
     with Folder(prefix="pieces-") as base:
         os.makedirs(os.path.join(base, "stand-in"))
         with open(os.path.join(base, "stand-in", "mktemp"), "w", encoding="utf-8") as fh:

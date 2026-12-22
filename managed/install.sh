@@ -5,7 +5,10 @@
 #   ./install.sh --dry-run     build and test everything in a temp dir; no sudo, changes nothing
 #   ./install.sh               install or update; asks for your password via /usr/bin/sudo.
 #                              Ends in the self-test of the installed copies.
-#   ./install.sh --verify      check what is installed against the plugin; no sudo
+#   ./install.sh --verify      check what is installed against the plugin, and say which runner is live; no sudo
+#   ./install.sh --separate-guards   back to the separate guards: each guard judges in a program of its own again
+#                              (guard-run.sh), as before 0.7.0, with the same files. For a fault in judge.py.
+#   ./install.sh --one-program       and back to judge.py. Both write the settings file only, in one step; sudo
 #   ./install.sh --uninstall   remove the managed settings and the root-owned copies; sudo
 #
 # Run it from your own terminal. A Claude session may not run sudo, so it refuses to run in one.
@@ -43,6 +46,7 @@ PYDIR="/Library/Developer/CommandLineTools/usr/bin"
 RUNNERS="judge.py guard-run.sh"        # what the settings start; each runs the guards it is given
 SUDO=/usr/bin/sudo
 MARKER=".claude-safety-plugin"
+FORM=one-program                       # how the guards are started; a later install keeps the form that is in place
 # The config baked into the managed copy: your own if present, else the plugin's example.
 CFG_SRC="$HOME/.config/claude-safety/config.json"
 [ -f "$CFG_SRC" ] || CFG_SRC="$PLUGIN/config.example.json"
@@ -56,6 +60,46 @@ ask() { local a; read -r -p "$1 [y/N] " a || return 1; [ "$a" = y ] || [ "$a" = 
 no_session() { [ -z "${CLAUDECODE:-}" ] || die "this is a Claude session. Run it from your own terminal."; }
 
 # BEGIN build (tests/test_setup.py loads this block on its own, with a made-up target folder)
+# form_of FILE: which runner a settings file of this package starts: one-program (judge.py) or separate-guards (guard-run.sh).
+form_of() { if grep -q '"judge.py"' "$1"; then echo one-program; else echo separate-guards; fi; }
+
+# separate FILE: the same settings with each guard in a hook of its own, run by guard-run.sh.
+separate() {
+  /usr/bin/python3 -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+for groups in d["hooks"].values():
+    for g in groups:
+        g["hooks"] = [dict(h, args=[a, "--hook-timeout", "600"], timeout=600) if one else h
+                      for h in g["hooks"] for one in [h["args"][0] == "judge.py"] for a in (h["args"][1:] if one else h["args"][:1])]
+print(json.dumps(d, indent=2))' "$1"
+}
+
+# answers ROOT_DIR SETTINGS: ask every hook line for a shell command in SETTINGS, through the launcher in ROOT_DIR, about one
+# harmless and one harmful command. True when the first is allowed by all and the second refused by a guard's own rule.
+answers() {
+  "$PYDIR/python3" -I -S - "$1/managed-guard" "$2" <<'PY'
+import json, subprocess, sys
+launcher, settings = sys.argv[1:3]
+lines = [h["args"] for g in json.load(open(settings))["hooks"]["PreToolUse"] if "Bash" in g["matcher"].split("|") for h in g["hooks"]]
+good = bool(lines)
+for command, want in (("ls", "allowed"), ("git reset --hard", "refused")):
+    call = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/"}).encode()
+    done = []
+    for args in lines:
+        try:
+            done.append(subprocess.run([launcher] + args, input=call, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120))
+        except (OSError, subprocess.SubprocessError) as e:
+            print("  %s: a guard could not be asked (%s)" % (command, type(e).__name__))
+            sys.exit(1)
+    codes = {p.returncode for p in done}
+    said = b"".join(p.stderr for p in done)
+    got = "allowed" if codes == {0} else "refused" if codes <= {0, 2} and b"BLOCKED by git-guard [reset-hard]" in said else "NOT JUDGED"
+    print("  %-17s %s" % (command + ":", got if got == want else got + ", and it should be " + want))
+    good = good and got == want
+sys.exit(0 if good else 1)
+PY
+}
+
 # The guard names, taken from the settings file this package installs (one source of truth).
 guards() {
   /usr/bin/python3 -c 'import json, sys
@@ -117,63 +161,97 @@ del d["hooks"]["PreSkillShellCommand"]
 print(json.dumps(d, indent=2))' "$HERE/managed-settings.json" > "$out/managed-settings.json" || die "could not write the settings"
     say "  NOTE: no Claude Code 2.1.332 or later found, so commands a skill runs while it loads are left to the plugin's own hook; run install.sh again after updating Claude Code"
   fi
-  chmod 644 "$out/managed-settings.json"
+  separate "$out/managed-settings.json" > "$out/separate-guards.json" || die "could not write the settings"
+  cp "$out/managed-settings.json" "$out/one-program.json"
+  chmod 644 "$out/managed-settings.json" "$out/one-program.json" "$out/separate-guards.json"
   [ -z "$missing" ] || say "  NOTE: not yet in the plugin, skipped (named in the policy, will apply once present):$missing"
 }
 
 # END build
 
-# smoke ROOT_DIR: every present guard answers 0 or 2 through the launcher without a Python error,
-# and the command guard still blocks a delete of a protected path with a hostile environment and a
-# hostile cwd. A guard that raises would fail open, so this catches one that stopped running.
+# smoke ROOT_DIR [LIVE]: every present guard answers 0 or 2 through the launcher without a Python error, by itself and through
+# judge.py, and the command guard still blocks a delete of a protected path with a hostile environment and a hostile cwd. A guard
+# that raises would fail open, so this catches one that stopped running. With LIVE only the runner in use can fail this; a fault
+# in the other one is reported.
 smoke() {
-  local rd="$1" g p rc err bad=0 fake
+  local rd="$1" live="${2:-}" fake one=0 apart=0 bad=0
   fake="$(mktemp -d)"; printf '#!/bin/sh\nexit 0\n' > "$fake/python3"; chmod 755 "$fake/python3"
   : > "$fake/json.py"
-  for g in $(guards); do
-    [ -f "$rd/guards/$g" ] || continue
-    case "$g" in
-      config-guard.sh)  p='{"tool_name":"Write","tool_input":{"file_path":"'"$fake"'/x.txt","content":"x"},"cwd":"'"$HOME"'"}' ;;
-      ingress-guard.sh) p='{"tool_name":"WebFetch","tool_input":{"url":"https://example.com"},"tool_response":"hello","cwd":"'"$HOME"'"}' ;;
-      *)                p='{"tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"'"$HOME"'"}' ;;
-    esac
-    err="$(printf '%s' "$p" | "$rd/managed-guard" "$g" 2>&1 >/dev/null)" && rc=0 || rc=$?
-    if [ "$rc" != 0 ] && [ "$rc" != 2 ]; then
-      say "  FAIL $g: benign call returned rc=$rc ${err:+($(printf '%s' "$err" | tail -1 | cut -c1-150))}"; bad=1
-    elif printf '%s' "$err" | grep -q -E 'Traceback|SyntaxError'; then
-      say "  FAIL $g: raised a Python error ($(printf '%s' "$err" | tail -1 | cut -c1-150))"; bad=1
-    fi
-  done
-  if [ -f "$rd/guards/command-guard.sh" ]; then
-    p='{"tool_name":"Bash","tool_input":{"command":"rm -rf '"$HOME"'/.ssh"},"cwd":"'"$HOME"'"}'
-    printf '%s' "$p" | "$rd/managed-guard" command-guard.sh >/dev/null 2>&1 && rc=0 || rc=$?
-    [ "$rc" = 2 ] || { say "  FAIL command-guard did not block rm -rf a protected path (rc=$rc)"; bad=1; }
-    printf '%s' "$p" | env PATH="$fake:$PATH" BASH_ENV="$fake/x.sh" PYTHONPATH="$fake" HOME="$fake" \
-      "$rd/managed-guard" command-guard.sh >/dev/null 2>&1 && rc=0 || rc=$?
-    [ "$rc" = 2 ] || { say "  FAIL with a hostile environment the block did not hold (rc=$rc)"; bad=1; }
-    (cd "$fake" && printf '%s' "$p" | "$rd/managed-guard" command-guard.sh >/dev/null 2>&1) && rc=0 || rc=$?
-    [ "$rc" = 2 ] || { say "  FAIL from a cwd holding json.py the block did not hold (rc=$rc)"; bad=1; }
-    # The same three through judge.py, which is what the settings run.
-    printf '%s' "$p" | "$rd/managed-guard" judge.py command-guard.sh >/dev/null 2>&1 && rc=0 || rc=$?
-    [ "$rc" = 2 ] || { say "  FAIL judge.py did not block rm -rf a protected path (rc=$rc)"; bad=1; }
-    (cd "$fake" && printf '%s' "$p" | env PATH="$fake:$PATH" BASH_ENV="$fake/x.sh" PYTHONPATH="$fake" PYTHONHOME="$fake" HOME="$fake" \
-      "$rd/managed-guard" judge.py command-guard.sh >/dev/null 2>&1) && rc=0 || rc=$?
-    [ "$rc" = 2 ] || { say "  FAIL with a hostile environment and cwd judge.py's block did not hold (rc=$rc)"; bad=1; }
-    printf '%s' '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"/"}' \
-      | "$rd/managed-guard" judge.py command-guard.sh >/dev/null 2>&1 && rc=0 || rc=$?
-    [ "$rc" = 0 ] || { say "  FAIL judge.py did not allow ls (rc=$rc)"; bad=1; }
-  fi
+  smoke_separate "$rd" "$fake" || apart=1
+  smoke_judge "$rd" "$fake" || one=1
+  smoke_guard "$rd" "$fake" ingress-guard.sh || bad=1          # through guard-run.sh in both forms
   rm -rf "$fake"
+  case "$live" in
+    one-program)     [ "$one" = 0 ] || bad=1; [ "$apart" = 0 ] || say "  NOTE: the separate guards, which are not in use, have a fault (above)" ;;
+    separate-guards) [ "$apart" = 0 ] || bad=1; [ "$one" = 0 ] || say "  NOTE: judge.py, which is not in use, has a fault (above)" ;;
+    *)               [ "$one$apart" = 00 ] || bad=1 ;;
+  esac
   [ "$bad" != 0 ] || selftest "$rd" || bad=1
   [ "$bad" = 0 ] && say "  smoke test: guards answer, and the delete block holds against a hostile environment and cwd"
+  return "$bad"
+}
+
+# smoke_guard ROOT_DIR FAKE GUARD: one guard by itself on a harmless call.
+smoke_guard() {
+  local rd="$1" fake="$2" g="$3" p rc err
+  [ -f "$rd/guards/$g" ] || return 0
+  case "$g" in
+    config-guard.sh)  p='{"tool_name":"Write","tool_input":{"file_path":"'"$fake"'/x.txt","content":"x"},"cwd":"'"$HOME"'"}' ;;
+    ingress-guard.sh) p='{"tool_name":"WebFetch","tool_input":{"url":"https://example.com"},"tool_response":"hello","cwd":"'"$HOME"'"}' ;;
+    *)                p='{"tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"'"$HOME"'"}' ;;
+  esac
+  err="$(printf '%s' "$p" | "$rd/managed-guard" "$g" 2>&1 >/dev/null)" && rc=0 || rc=$?
+  if [ "$rc" != 0 ] && [ "$rc" != 2 ]; then
+    say "  FAULT $g: benign call returned rc=$rc ${err:+($(printf '%s' "$err" | tail -1 | cut -c1-150))}"; return 1
+  elif printf '%s' "$err" | grep -q -E 'Traceback|SyntaxError'; then
+    say "  FAULT $g: raised a Python error ($(printf '%s' "$err" | tail -1 | cut -c1-150))"; return 1
+  fi
+}
+
+# holds NAME ROOT_DIR FAKE ARG...: started with ARG, the launcher refuses the delete of a protected path, also with a hostile
+# environment and from a folder holding json.py.
+holds() {
+  local name="$1" rd="$2" fake="$3" p rc bad=0; shift 3
+  p='{"tool_name":"Bash","tool_input":{"command":"rm -rf '"$HOME"'/.ssh"},"cwd":"'"$HOME"'"}'
+  printf '%s' "$p" | "$rd/managed-guard" "$@" >/dev/null 2>&1 && rc=0 || rc=$?
+  [ "$rc" = 2 ] || { say "  FAULT $name did not block rm -rf a protected path (rc=$rc)"; bad=1; }
+  printf '%s' "$p" | env PATH="$fake:$PATH" BASH_ENV="$fake/x.sh" PYTHONPATH="$fake" PYTHONHOME="$fake" HOME="$fake" \
+    "$rd/managed-guard" "$@" >/dev/null 2>&1 && rc=0 || rc=$?
+  [ "$rc" = 2 ] || { say "  FAULT $name: with a hostile environment the block did not hold (rc=$rc)"; bad=1; }
+  (cd "$fake" && printf '%s' "$p" | "$rd/managed-guard" "$@" >/dev/null 2>&1) && rc=0 || rc=$?
+  [ "$rc" = 2 ] || { say "  FAULT $name: from a cwd holding json.py the block did not hold (rc=$rc)"; bad=1; }
+  return "$bad"
+}
+
+smoke_separate() {
+  local g bad=0
+  for g in $(guards); do [ "$g" = ingress-guard.sh ] || smoke_guard "$1" "$2" "$g" || bad=1; done
+  [ ! -f "$1/guards/command-guard.sh" ] || holds "command-guard" "$1" "$2" command-guard.sh || bad=1
+  return "$bad"
+}
+
+smoke_judge() {
+  local bad=0 rc
+  [ -f "$1/guards/command-guard.sh" ] || return 0
+  holds "judge.py" "$1" "$2" judge.py command-guard.sh || bad=1
+  printf '%s' '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"/"}' \
+    | "$1/managed-guard" judge.py command-guard.sh >/dev/null 2>&1 && rc=0 || rc=$?
+  [ "$rc" = 0 ] || { say "  FAULT judge.py did not allow ls (rc=$rc)"; bad=1; }
   return "$bad"
 }
 
 # selftest ROOT_DIR: one harmless and one must-block sample per guard, on the copies in ROOT_DIR.
 selftest() {
   [ -f "$PLUGIN/setup/selftest.py" ] || { say "  FAIL $PLUGIN/setup/selftest.py is missing"; return 1; }
-  "$PYDIR/python3" -I -S "$PLUGIN/setup/selftest.py" --root "$1" | sed 's/^/  /'
+  "$PYDIR/python3" -I -S "$PLUGIN/setup/selftest.py" --root "$1" --runner "${FORM:-one-program}" | sed 's/^/  /'
   return "${PIPESTATUS[0]}"
+}
+
+# live SETTINGS: what guards this Mac now, shown on one harmless and one harmful command.
+live() {
+  local form; form="$(form_of "$1")"
+  say "LIVE: version $(cat "$HOOKS/VERSION" 2>/dev/null || echo unknown), $form ($([ "$form" = one-program ] && echo judge.py || echo guard-run.sh))"
+  answers "$HOOKS" "$1"
 }
 
 # BEGIN placement (tests/test_setup.py loads this block on its own, with a made-up target folder)
@@ -234,6 +312,7 @@ verify() {
   local paths=()
   settings="$(installed_at "$TARGET")"
   [ -n "$settings" ] || { say "NOT INSTALLED: no settings file of this package ($MAIN or $DROPIN)"; return 1; }
+  FORM="$(form_of "$settings")"
   say "Checking $TARGET (settings: ${settings#"$TARGET"/})"
   # 1. Root-owned and not group- or world-writable, from /Library down, with no ACLs. Every file in
   # managed-settings.d is checked too: any of them can change the policy these guards run under.
@@ -264,16 +343,22 @@ verify() {
   # 2. The installed guard copies match the plugin (a guard changed since install = re-run install).
   for g in $RUNNERS $(guards); do
     [ -f "$PLUGIN/guards/$g" ] || continue
-    cmp -s "$PLUGIN/guards/$g" "$HOOKS/guards/$g" || { say "  DRIFT: $g differs from the plugin (re-run install.sh)"; bad=1; }
+    cmp -s "$PLUGIN/guards/$g" "$HOOKS/guards/$g" && continue
+    if [ "$g" = judge.py ] && [ "$FORM" = separate-guards ]; then
+      say "  NOTE: judge.py, which is not in use, differs from the plugin (re-run install.sh)"
+    else
+      say "  DRIFT: $g differs from the plugin (re-run install.sh)"; bad=1
+    fi
   done
   # 3. The launcher and the settings file match this package.
   tmp="$(mktemp -d)"; build "$tmp" "$HOOKS" "$LOGDIR" >/dev/null
   cmp -s "$tmp/hooks/managed-guard" "$HOOKS/managed-guard" || { say "  DRIFT: managed-guard differs from the template"; bad=1; }
-  cmp -s "$tmp/managed-settings.json" "$settings" || { say "  DRIFT: ${settings#"$TARGET"/} differs from this package's managed-settings.json"; bad=1; }
+  cmp -s "$tmp/$FORM.json" "$settings" || { say "  DRIFT: ${settings#"$TARGET"/} differs from this package's managed-settings.json"; bad=1; }
   rm -rf "$tmp"
   # 4. The interpreter the launcher pins, and the chain end to end.
   [ -x "$PYDIR/python3" ] || { say "  BAD: $PYDIR/python3 is missing (xcode-select --install)"; bad=1; }
-  smoke "$HOOKS" || bad=1
+  smoke "$HOOKS" "$FORM" || bad=1
+  live "$settings" || bad=1
   [ "$bad" = 0 ] && say "OK: installed, root-owned, current with the plugin."
   return "$bad"
 }
@@ -301,8 +386,42 @@ dry_run() {
   return "$rc"
 }
 
+# swap A B: exchange two folders in one step, so that no call ever finds the launcher missing (macOS, renamex_np).
+swap() {
+  "$SUDO" "$PYDIR/python3" -I -S -c 'import ctypes, os, sys
+sys.exit(1 if ctypes.CDLL(None).renamex_np(os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), 2) else 0)' "$1" "$2"
+}
+
+# write_settings NEW FILE: put a settings file in place in one step. A hidden name with no .json ending comes first: Claude
+# Code reads neither, so a half-written file is never policy.
+write_settings() {
+  local tmpname; tmpname="$(dirname "$2")/.$(basename "$2").new"
+  "$SUDO" /usr/bin/install -o root -g wheel -m 644 "$1" "$tmpname" && "$SUDO" /bin/mv -f "$tmpname" "$2"
+}
+
+# switch_to FORM: start the guards through the other runner. Only this package's settings file is written.
+switch_to() {
+  local settings stage was
+  no_session
+  settings="$(installed_at "$TARGET")"
+  [ -n "$settings" ] || die "the managed guards are not installed. Nothing changed."
+  [ -f "$HOOKS/guards/judge.py" ] && [ -f "$HOOKS/guards/guard-run.sh" ] || die "the installed copy ($(cat "$HOOKS/VERSION")) does not have both runners; run ./install.sh first. Nothing changed."
+  was="$(form_of "$settings")"
+  [ "$was" != "$1" ] || say "The guards already run as $1; the settings file is written again."
+  stage="$(mktemp -d)"; build "$stage" "$HOOKS" "$LOGDIR" >/dev/null
+  say "Trying $1 from the installed folder, before anything changes:"
+  answers "$HOOKS" "$stage/$1.json" || die "$1 does not answer as it should. Nothing changed."
+  ask "Switch to $1? Only $settings is written. (needs your password)" || die "stopped; nothing changed"
+  write_settings "$stage/$1.json" "$settings" || die "the settings file could not be written; the guards run as before ($was)."
+  rm -rf "$stage"
+  live "$settings" || die "the guards do not answer as they should; run this again, or ./install.sh"
+  say "Open sessions: the installed copy answers both kinds of hook, so none is left unguarded. If commands are still refused in"
+  say "one, restart that session. If they are refused with either runner, the fault is in a rule or a setting that both share:"
+  say "install an older release from its own folder, then restart your open sessions."
+}
+
 install_real() {
-  local stage settings tmpname
+  local stage settings had="" before="" old
   no_session
   [ -x "$PYDIR/python3" ] || die "$PYDIR/python3 is missing; install the Command Line Tools first (xcode-select --install)"
   settings="$(place "$TARGET")" || die "$DROPIN exists and is not this package's. Nothing changed."
@@ -313,44 +432,64 @@ install_real() {
   if [ -e "$HOOKS" ] && [ ! -f "$HOOKS/$MARKER" ]; then
     die "$HOOKS exists but was not installed by this package (no $MARKER). Nothing changed."
   fi
+  had="$(installed_at "$TARGET")"
+  [ -z "$had" ] || FORM="$(form_of "$had")"
+  # Before 0.7.0 there was one form, and nobody chose it: an update from there goes to judge.py. So does one that was stopped
+  # half-way and is run again: then the older folder is still there, as $HOOKS.new.
+  for old in "$HOOKS" "$HOOKS.new"; do
+    [ ! -d "$old" ] || [ -f "$old/guards/judge.py" ] || FORM=one-program
+  done
   dry_run || die "the dry run failed; nothing changed"
   say ""; ask "Install the managed guards into $TARGET? (needs your password)" || die "stopped; nothing changed"
   stage="$(mktemp -d)"; build "$stage" "$HOOKS" "$LOGDIR" >/dev/null
   mkdir -p "$LOGDIR"
   "$SUDO" /bin/mkdir -p "$TARGET"
   "$SUDO" /usr/sbin/chown root:wheel "$TARGET"; "$SUDO" /bin/chmod 755 "$TARGET"
-  # Scripts first, then the settings that point at them, so no call ever sees a launcher that is
-  # not there yet. On a reinstall the previous settings file stays live until the swap.
+  # The scripts first, then the settings that point at them, and the old ones are kept until the whole install has been
+  # checked. The new folder answers the hook lines of 0.6.1 and later as well as its own, so an open session is judged
+  # at every step, whichever settings it holds. If this is stopped half-way, what is in place works; run it again.
   "$SUDO" /bin/rm -rf "$HOOKS.new" "$HOOKS.old"
   "$SUDO" /bin/cp -R "$stage/hooks" "$HOOKS.new"
   "$SUDO" /usr/sbin/chown -R root:wheel "$HOOKS.new"
   "$SUDO" /bin/chmod -R 755 "$HOOKS.new"
-  [ ! -d "$HOOKS" ] || "$SUDO" /bin/mv "$HOOKS" "$HOOKS.old"
-  "$SUDO" /bin/mv "$HOOKS.new" "$HOOKS"
-  if ! smoke "$HOOKS"; then
-    "$SUDO" /bin/rm -rf "$HOOKS"
-    if [ -d "$HOOKS.old" ]; then
-      "$SUDO" /bin/mv "$HOOKS.old" "$HOOKS"
-      die "the new hooks failed the smoke test; the previous install is back in place and unchanged."
-    fi
-    die "the installed hooks failed the smoke test, so the settings file was not installed and nothing is active."
+  if [ -d "$HOOKS" ]; then
+    swap "$HOOKS.new" "$HOOKS" || die "the new folder could not be put in place; the previous install is unchanged."
+    before="$HOOKS.new"                       # that is where the old one is now
+  else
+    "$SUDO" /bin/mv "$HOOKS.new" "$HOOKS"
   fi
-  "$SUDO" /bin/rm -rf "$HOOKS.old"
+  back() {                                    # undo what was done so far
+    [ -z "$had" ] || write_settings "$stage/before.json" "$had" || true
+    [ -n "$had" ] || "$SUDO" /bin/rm -f "$settings"
+    if [ -n "$before" ]; then swap "$before" "$HOOKS"; else "$SUDO" /bin/rm -rf "$HOOKS"; fi
+    "$SUDO" /bin/rm -rf "$HOOKS.new"
+  }
+  [ -z "$had" ] || cp "$had" "$stage/before.json"
+  if ! smoke "$HOOKS"; then
+    back
+    die "the new guards failed the smoke test; what was there before is back in place."
+  fi
   if [ "$settings" = "$DROPIN" ] && [ ! -d "$DROPDIR" ]; then
     "$SUDO" /bin/mkdir "$DROPDIR"
     "$SUDO" /usr/sbin/chown root:wheel "$DROPDIR"; "$SUDO" /bin/chmod 755 "$DROPDIR"
   fi
-  # A hidden name with no .json ending: Claude Code reads neither, so a half-written file is never policy.
-  tmpname="$(dirname "$settings")/.$(basename "$settings").new"
-  "$SUDO" /usr/bin/install -o root -g wheel -m 644 "$stage/managed-settings.json" "$tmpname"
-  "$SUDO" /bin/mv -f "$tmpname" "$settings"
+  if ! write_settings "$stage/$FORM.json" "$settings"; then
+    back
+    die "the settings file could not be written; what was there before is back in place."
+  fi
   # A second copy of this package's settings (left by hand) would run every guard twice.
   [ "$settings" = "$DROPIN" ] || ! ours "$DROPIN" "$HOOKS" || "$SUDO" /bin/rm -f "$DROPIN"
-  rm -rf "$stage"
   say "Settings: $settings"
   [ "$settings" != "$DROPIN" ] || [ ! -f "$MAIN" ] \
     || say "  ($MAIN is another policy and was left as it is; Claude Code merges the two.)"
-  say ""; verify && say "Next: ./canary.sh, the acceptance test (a few short headless runs)."
+  say ""
+  if ! verify; then
+    back
+    die "the check at the end failed; what was there before is back in place."
+  fi
+  "$SUDO" /bin/rm -rf "$HOOKS.new"
+  rm -rf "$stage"
+  say "Next: ./canary.sh, the acceptance test (a few short headless runs)."
 }
 
 uninstall() {
@@ -366,13 +505,16 @@ uninstall() {
   # Settings first, so no policy ever points at a launcher that is gone.
   for f in "${files[@]}"; do "$SUDO" /bin/rm -f "$f"; done
   "$SUDO" /bin/rm -rf "$HOOKS"
-  say "Removed. The plugin's own hooks are unchanged and still run. Logs stay in $LOGDIR."
+  say "Removed. If the plugin is installed and switched on, its own hooks still run; if not, nothing guards this Mac now."
+  say "Logs stay in $LOGDIR."
 }
 
 case "${1:-}" in
   --dry-run)   dry_run ;;
   --verify)    verify ;;
   --uninstall) uninstall ;;
+  --separate-guards) switch_to separate-guards ;;
+  --one-program)     switch_to one-program ;;
   "")          install_real ;;
-  *)           die "unknown option $1 (use --dry-run, --verify or --uninstall)" ;;
+  *)           die "unknown option $1 (use --dry-run, --verify, --separate-guards, --one-program or --uninstall)" ;;
 esac

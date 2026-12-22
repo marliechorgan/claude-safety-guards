@@ -44,12 +44,12 @@ def write(path, text):
 
 
 def allow_everything(root, guard):
-    """Plant a guard that is whole and lets everything through: its shell part, and Python that decides nothing."""
+    """Plant a guard that is whole and lets everything through: its launcher, before and after, and Python that decides nothing."""
     path = os.path.join(root, "guards", guard)
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
     cut = text.rindex("<<'PY'\n") + 7
-    write(path, text[:cut] + "raise SystemExit(0)\nPY\n")
+    write(path, text[:cut] + "raise SystemExit(0)" + text[text.index("\nPY\n", cut):])
 
 
 def copy_plugin(dst, lib=True):
@@ -269,7 +269,13 @@ def test_selftest(base):
         rc, out = selftest(broken)
         n = 2 if g == "command-guard.sh" else 1   # command-guard has a plain and a re-spelled sample
         check("selftest: fails when %s allows its must-block sample" % g,
-              rc == 1 and "FAIL  %s" % g in out and "SELF-TEST FAILED: %d of 9" % n in out, out)
+              rc == 1 and "FAIL  %s" % g in out and "SELF-TEST FAILED: %d of 9" % n in out
+              and (g == "ingress-guard.sh" or "must-block sample was ALLOWED (exit 0)" in out), out)
+        rc, out = run(PY + [os.path.join(ROOT, "setup", "selftest.py"), "--root", broken, "--runner", "separate-guards"])
+        # Not the number of failures: these guards also refuse by the clock, so on a very busy machine others may fail as well.
+        said = [line for line in out.splitlines() if line.startswith("  FAIL  " + g)]
+        check("selftest: the same through the separate guards, %s" % g, rc == 1 and len(said) >= 1
+              and (g == "ingress-guard.sh" or any("must-block sample was ALLOWED (exit 0)" in line for line in said)), out)
     missing = copy_plugin(os.path.join(base, "missing-guard"))
     os.rename(os.path.join(missing, "guards", "git-guard.sh"), os.path.join(missing, "guards", "git.bak"))
     rc, out = selftest(missing)
@@ -456,6 +462,27 @@ def test_hooks_block_on_failure(base):
         check("%s: every hook blocks when it fails or times out" % rel, bool(hooks) and not missing, str(missing))
 
 
+def test_installer_forms(base):
+    """form_of and answers in managed/install.sh, on a made-up launcher."""
+    d = os.path.join(base, "forms")
+    launcher = os.path.join(d, "managed-guard")
+    one = {"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [{"args": ["judge.py", "git-guard.sh"]}]}]}}
+    write(os.path.join(d, "one.json"), json.dumps(one))
+    write(os.path.join(d, "seven.json"), json.dumps(one).replace('"judge.py", ', ""))
+
+    def ask(call, answer="exit 9"):
+        write(launcher, "#!/bin/bash\nc=$(cat)\n" + answer + "\n")
+        os.chmod(launcher, 0o755)
+        script = 'eval "$(sed -n \'/^# BEGIN build/,/^# END build/p\' "$1")"; PYDIR="$(dirname "$2")"; cd "$3"; ' + call
+        return run(["bash", "-c", script, "_", os.path.join(ROOT, "managed", "install.sh"), shutil.which("python3"), d])
+    check("installer: names each form", ask("form_of one.json; form_of seven.json") == (0, "one-program\nseparate-guards\n"), str(ask("form_of one.json; form_of seven.json")))
+    refuse = 'echo "BLOCKED by git-guard [reset-hard]: x" >&2; exit 2'
+    for name, answer, want in (("allows and refuses as it should", 'case "$c" in *reset*) %s ;; esac' % refuse, 0), ("allows everything", "exit 0", 1),
+                               ("refuses everything", refuse, 1), ("breaks", "exit 1", 1), ("refuses for another reason", 'case "$c" in *reset*) exit 2 ;; esac', 1)):
+        rc, out = ask('answers "$3" one.json', answer)
+        check("installer: a runner that %s is %s" % (name, "taken" if want == 0 else "not switched to"), rc == want, out)
+
+
 def hook_limit_faults(path):
     # The wrapper is told its hook's own timeout (--hook-timeout N). A number above the real one would let Claude Code
     # stop waiting before the wrapper has decided. judge.py is not told: its hooks set no timeout, so that a busy machine is
@@ -537,6 +564,18 @@ def test_managed_build(base):
     del want["hooks"]["PreSkillShellCommand"]
     check("managed build: an event this Claude Code does not know is left out, and said", rc == 0 and got == want
           and "2.1.332" in out, out)
+    # Both forms of the settings: judge.py, and the separate guards (install.sh --separate-guards).
+    with open(os.path.join(d, "one-program.json")) as fh:
+        check("managed build: the one-program form is the package's settings", json.load(fh) == full)
+    apart = os.path.join(d, "separate-guards.json")
+    with open(apart) as fh:
+        got = json.load(fh)
+    pairs = lambda s: sorted((e, g["matcher"], a) for e, gs in s["hooks"].items() for g in gs for h in g["hooks"] for a in h["args"] if a.endswith("-guard.sh"))
+    lines = [h for gs in got["hooks"].values() for g in gs for h in g["hooks"]]
+    check("separate guards: the same guards on the same calls, one in each hook, no judge.py", pairs(got) == pairs(full) and len(lines) == len(pairs(full))
+          and "judge.py" not in json.dumps(got), str(got))
+    check("separate guards: every hook blocks when it fails, and tells the wrapper its time", all(h["onFailure"] == "block" for h in lines)
+          and all(h["args"][1:] == ["--hook-timeout", str(h["timeout"])] for h in lines if h["args"][0] != "ingress-guard.sh"), str(lines))
     if sys.platform != "darwin":
         return                                      # the launcher asks macOS for the temp folder
     # The launcher as built, called the way the settings call it, in a hostile environment.
@@ -568,6 +607,7 @@ def main():
         test_hooks_tell_the_wrapper_their_timeout(base)
         test_every_guard_is_wired_the_same_twice(base)
         test_managed_build(base)
+        test_installer_forms(base)
     finally:
         shutil.rmtree(base, ignore_errors=True)
     fails = results.count(False)

@@ -20,6 +20,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import resource
 import shutil
 import signal
@@ -45,13 +46,13 @@ SHELL = ["command-guard", "config-guard", "egress-guard", "git-guard", "listen-b
 PARENT = "/var/tmp" if os.access("/var/tmp", os.W_OK) else None      # see run_cases.py
 # The shell part of each guard (its lines before the Python, comments and blank lines left out). judge.py does this work
 # itself (SETTINGS, source() and start_all() there). When one changes, change judge.py to match, then the hash here.
-SHELL_PARTS = {"command-guard": "396a519aaa034725",
-               "config-guard": "c91cd2ac2529583b",
-               "egress-guard": "4dacc9be510d5947",
-               "git-guard": "2c58f0c6d1341786",
-               "listen-bind-guard": "93621b10daf12e3a",
-               "icloud-walk-guard": "c2aa8b42b1adcb37",
-               "credential-guard": "160c3273f0f39d85"}
+SHELL_PARTS = {"command-guard": "b458765a39191349",
+               "config-guard": "de840916a43fc232",
+               "egress-guard": "af0f691d8f577192",
+               "git-guard": "48f48213457d3ae1",
+               "listen-bind-guard": "1e6085cc75bb565f",
+               "icloud-walk-guard": "bbeef025ef291f01",
+               "credential-guard": "12c1ea556ca91c4a"}
 
 
 def shell_part(guard):
@@ -61,6 +62,14 @@ def shell_part(guard):
     text = text[:start] + text[text.index("\nPY\n", start):]        # the lines before its Python and the lines after it
     lines = [s for s in text.splitlines() if s.strip() and not s.lstrip().startswith("#")]
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
+
+
+def shape(guard):
+    """The launcher's lines from JUDGE=- to the start line, and the lines after the Python, as a number (LAUNCHERS in judge.py)."""
+    with open(os.path.join(ROOT, "guards", guard + ".sh"), encoding="utf-8") as fh:
+        text = fh.read()
+    begin = text.rindex("<<'PY'\n") + 7
+    return hashlib.sha256((text[text.index("\nJUDGE=-\n") + 1:begin] + text[text.index("\nPY\n", begin) + 1:]).encode()).hexdigest()[:16]
 
 
 def payload(command, **extra):
@@ -362,18 +371,24 @@ class Broken(Bench):
             "cut off": lambda: self.edit(g, lambda t: t[:len(t) // 2]),
             "cut off between two lines": lambda: self.edit(g, lambda t: t[:t.index("\n", len(t) // 2) + 1]),
             "not executable": lambda: os.chmod(self.path(g), 0o644),
-            "a new variable from the shell part": lambda: self.edit(g, lambda t: t.replace('\npython3 -I -S "$JUDGE"', '\nNEW="$NEW" python3 -I -S "$JUDGE"')),
+            "a new variable from the shell part": lambda: self.edit(g, lambda t: t.replace('\npython3 -I -S "$@"', '\nNEW="$NEW" python3 -I -S "$@"')),
+            "a start line changed": lambda: self.edit(g, lambda t: t.replace("import functools, importlib.util", "import importlib.util")),
             "something after the Python": lambda: self.edit(g, lambda t: t + "exit 0\nPY\n"),
             "a line after the Python changed": lambda: self.edit(g, lambda t: t.replace('exit "$RC"\n', 'exit 0\n')),
             "another shape": lambda: self.edit(g, lambda t: "#!/bin/bash\nexit 0\n"),
+            "a blank line in the start lines": lambda: self.edit(g, lambda t: t.replace("\nJUDGE=-\n", "\nJUDGE=-\n\n")),
         }
+        changed = ("a new variable from the shell part", "a start line changed", "a blank line in the start lines")
         for name, plant in faults.items():
             with self.subTest(fault=name):
                 self.copy()
                 self.allowed(self.judge(payload("ls")))
                 plant()
                 p = self.judge(payload("ls"))
-                self.refused(p, "BLOCKED by judge [guard-absent]", "'git-guard'", BACK)
+                if name in changed:
+                    self.refused(p, "BLOCKED by judge [guard-changed]", "'git-guard' is whole", "--separate-guards")
+                else:
+                    self.refused(p, "BLOCKED by judge [guard-absent]", "'git-guard'", BACK)
                 # another guard's block is still shown, and said to be its own
                 self.refused(self.judge(payload("rm -rf ~/Documents")), "BLOCKED by command-guard [PROTECTED]", "'git-guard'")
 
@@ -1020,6 +1035,11 @@ class Kept(unittest.TestCase):
         self.assertEqual({g: shell_part(g) for g in SHELL}, SHELL_PARTS,
                          "a guard's shell part changed: judge.py does that work itself, so bring it in line, then change SHELL_PARTS")
 
+    def test_each_guards_start_and_ending_are_the_ones_judge_py_knows(self):
+        with open(os.path.join(ROOT, "guards", "judge.py"), encoding="utf-8") as fh:
+            known = dict(re.findall(r'^    "([a-z-]+)": "([0-9a-f]{16})",$', fh.read(), re.M))
+        self.assertEqual({g: shape(g) for g in SHELL}, known, "look at what changed in the launcher, then put the new number in LAUNCHERS")
+
     def test_judge_py_never_looks_for_a_managed_copy(self):
         # An installed managed copy is not proof that Claude Code runs it: a policy from an organisation's server or from
         # device management takes the place of the managed settings file, and then this copy is the only one that judges.
@@ -1033,7 +1053,7 @@ class Kept(unittest.TestCase):
         # command-guard.sh is AGPL and judge.py is MIT: judge.py runs the file and holds none of it.
         with open(os.path.join(ROOT, "guards", "command-guard.sh"), encoding="utf-8") as fh:
             theirs = {s.strip() for s in fh.read().splitlines() if len(s.strip()) > 40}
-        for rel in ("guards/judge.py", "lib/record.py"):
+        for rel in ("guards/judge.py", "lib/record.py", "lib/extras.py"):
             with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
                 self.assertEqual(theirs & {s.strip() for s in fh.read().splitlines()}, set(), rel)
 

@@ -64,8 +64,10 @@ fi
 # Only a command that is easily misread is judged once more in pieces (lib/extras.py). Any other runs as it always has.
 JUDGE=-
 case "$HOOK_INPUT" in
-  *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'*) JUDGE="$(dirname "$0")/../lib/extras.py" ;;
+  *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'* | *[\'\"\\][\<\>\;\&\|\(\)]*) JUDGE="$(dirname "$0")/../lib/extras.py" ;;
 esac
+DIGITS='["'\''\][0-9]+[<>]'                       # a quoted 2> or 10>: a glob cannot say "any number of digits"
+[[ $HOOK_INPUT =~ $DIGITS ]] && JUDGE="$(dirname "$0")/../lib/extras.py"
 if [ "$JUDGE" != - ] && [ "$(tail -n 1 "$JUDGE" 2>/dev/null)" != "# guard-end" ]; then
   echo "BLOCKED by credential-guard [library-incomplete]: the safety plugin's library 'extras.py' is missing, empty or cut off, so this command cannot be judged and is refused." >&2
   echo "DO THIS INSTEAD: stop and tell the user: the guards' files need repair (reinstall or update the plugin)." >&2

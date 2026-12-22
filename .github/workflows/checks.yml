@@ -1,5 +1,5 @@
 name: checks
-on: workflow_dispatch      # this branch runs memory.yml instead
+on: workflow_dispatch      # this branch runs everything.yml instead
 permissions:
   contents: read
 # A newer push to a branch replaces the run of the older one. Main is never cut short.

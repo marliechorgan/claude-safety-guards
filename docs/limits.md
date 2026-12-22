@@ -18,7 +18,7 @@ An agent that can write and run code can in principle do anything your user acco
 
 ## Speed
 
-- A shell command waited 0.36 s for all seven guards and cost 0.41 s of processor time (medians of 40 ordinary commands on one busy Mac, load 46 to 57).
+- A shell command waits about 0.2 s for all seven guards: 0.18 s for `ls` and 0.24 s for a commit with a long message, at 0.19 s and 0.52 s of processor time (medians of seven, on one Mac at a load of 4 to 8). At a load of 85, `ls` waited 0.20 s.
 - On a busy machine the wait is longer, and that is all: a guard that waits for its turn is not a reason to refuse. A shell command, edit or fetch before it runs is judged for as long as the machine needs.
 - What is limited is work. A command that takes a guard, or the second look, more than 20 seconds of processor time is refused as `[TOO_COMPLEX]`, harmful or not. The slowest honest command measured, about 230 KB of quoted code, took under 2.
 - So a command built to be slow can hold its own call for minutes on a busy machine before it is refused.

@@ -134,7 +134,8 @@ class Guards(object):
         """The driver's own code, as the launcher uses it. lib/extras.py is absent from older versions."""
         if self.extras is None and os.path.exists(self.root + "/lib/extras.py"):
             self.extras = load_extras(self.root)
-        if not self.extras or not re.search(r"<<|\$\(|`|\$\{|[<>]\(|#", command):
+        marks = r"<<|\$\(|`|\$\{|[<>]\(|#" + (r"""|['"\\][0-9]*[<>;&|()]""" if hasattr(self.extras, "plain_words") else "")      # the launcher's
+        if not self.extras or not re.search(marks, command):
             return self.once(guard, command)
         if guard not in self.code:
             self.once(guard, "ls")
@@ -187,7 +188,7 @@ class Calls(object):
             p.communicate()
             return 9, set(), "no answer in 300 s"
         said = re.findall(r"^BLOCKED by ([\w-]+?)(?:-guard)? \[([\w-]+)", err, re.M)
-        broken = {"library-incomplete", "second-look-broke", "guard-broke", "guard-absent"}
+        broken = {"library-incomplete", "second-look-broke", "settings-changed", "guard-broke", "guard-changed", "guard-absent"}
         return p.returncode, {"broken" if why in broken else g for g, why in said}, err
 
     def says(self, guard, command):

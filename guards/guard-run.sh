@@ -259,6 +259,39 @@ _folder_there() {
   exit 2
 }
 
+# _read_settings: the settings reader and the settings file as they are now, into SETTINGS, with no process started. The
+# file is found as lib/safety-config.py finds it. Three guards read them in their own process and use the built-in
+# settings without a word when either is gone, as when an update replaces the plugin during a call.
+_read_settings() {
+  local f text cfg=""
+  SETTINGS=""
+  case "${GUARD##*/}" in listen-bind-guard.sh|ingress-guard.sh) return 0 ;; esac      # they read no settings
+  for f in "${CLAUDE_SAFETY_CONFIG:-}" "${CLAUDE_PLUGIN_DATA:+$CLAUDE_PLUGIN_DATA/config.json}" ~/.config/claude-safety/config.json; do
+    if [ -n "$f" ] && [ -f "$f" ]; then cfg="$f"; break; fi
+  done
+  for f in "${GUARD%/*}/../lib/safety-config.py" "$cfg"; do
+    text=""
+    if [ -n "$f" ] && [ -f "$f" ] && { IFS= read -r -d '' text < "$f" || [ -n "$text" ]; } 2>/dev/null; then
+      text="there:$text"
+    fi
+    SETTINGS="$SETTINGS|$f|$text"
+  done
+}
+
+# _same_settings: refuse the call when the settings a guard may have read are not the ones it started with.
+_same_settings() {
+  local before="$SETTINGS"
+  _read_settings
+  [ "$SETTINGS" = "$before" ] && return 0
+  echo "BLOCKED by guard-run [settings-changed]: the safety plugin's settings reader or settings file changed or went away" \
+       "while this call was judged, so it may have been judged by other settings and is refused rather than waved" \
+       "through." >&2
+  echo "DO THIS INSTEAD: run the same command again. If it keeps happening, ask the user to reinstall the safety plugin or" \
+       "restore its settings file." >&2
+  GR_FINAL=1 GR_AS=guard-run.sh _record absent 2
+  exit 2
+}
+
 # _start_library: ask the library for the plain spelling, in the background. Sets LIB.
 _start_library() {
   python3 -I -S "$UNMASK" --payload "$WORK/in" < /dev/null > "$WORK/in2" 2> "$WORK/err2" &
@@ -486,11 +519,11 @@ cd / 2>/dev/null || true
 # _extras_whole <payload>: a guard hands a command that is easily misread to lib/extras.py. A cut-off copy of that file could end
 # early and allow. The guard's launcher looks too; here the refusal is recorded as a damaged install.
 _extras_whole() {
-  local extras="${GUARD%/*}/../lib/extras.py"
+  local extras="${GUARD%/*}/../lib/extras.py" digits='["'\''\][0-9]+[<>]'
   [ "${GUARD##*/}" != ingress-guard.sh ] && [ -e "$extras" ] || return 0
   case "$1" in
-    *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'*) _unmask_intact "$extras" && return 0 ;;
-    *) return 0 ;;
+    *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'* | *[\'\"\\][\<\>\;\&\|\(\)]*) _unmask_intact "$extras" && return 0 ;;
+    *) if ! [[ $1 =~ $digits ]] || _unmask_intact "$extras"; then return 0; fi ;;
   esac
   echo "BLOCKED by guard-run [library-incomplete]: the safety plugin's library 'extras.py' is empty or cut off, so this" \
        "command cannot be judged and is refused rather than waved through unchecked." >&2
@@ -510,8 +543,10 @@ if [ -z "$WORK" ]; then
   fi
   _extras_whole "$CALL"
   export CLAUDE_SAFETY_CLOCK_SECONDS="$((LIMIT > 7 ? LIMIT - 7 : 1))"
+  _read_settings
   printf '%s' "$CALL" | "$GUARD" "$@"
   RC=${PIPESTATUS[1]}
+  [ "$RC" != 0 ] || _same_settings
   case "$RC" in 0) ;; 2) GR_FINAL=1 _record block 2 ;; *) GR_FINAL=1 _record break "$RC" ;; esac
   exit $RC
 fi
@@ -543,6 +578,7 @@ if [ "${SIZE:-$((MAX_CALL + 1))}" -gt "$MAX_CALL" ]; then           # a size tha
   GR_FINAL=1 _record absent 2
   exit 2
 fi
+_read_settings
 # A command that may be disguised has the library started now, beside the first run. Its answer is read
 # only if that run allows; otherwise it is stopped on the way out.
 MAY_HIDE=0
@@ -582,6 +618,8 @@ if [ "$RC" = 0 ] && [ "$MAY_HIDE" = 1 ]; then
   [ "$FIRST_ALLOWS" = 1 ] && _second_pass "$@"
   [ "$RC" != 0 ] || _folder_there                # nothing is allowed on answers that may have been lost
 fi
+
+[ "$RC" != 0 ] || _same_settings                 # nor on settings a guard may not have seen
 
 if [ -n "$VIA" ]; then
   # The plain pass decided: log it, then show its result with the plain spelling first.

@@ -32,5 +32,17 @@
  "v=$(jq -r '.version | \"v\\(.)\"' package.json)\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
  "case \"$(uname)\" in Darwin) echo \"it's a Mac\";; *) echo other;; esac\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
  "n=$(echo \"$x\" | tr -d '()' | tr '[:upper:]' '[:lower:]')\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
- "git commit -m \"Fix #12: don't crash (again)\"\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF"
+ "git commit -m \"Fix #12: don't crash (again)\"\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "echo 'a -> b' '=>' \"-->\"; echo '>' done",
+ "grep -n '>' notes.txt | grep -v '<' ; grep -c '|' a.csv",
+ "sed -e 's/>/\\&gt;/g' -e 's/</\\&lt;/g' a.html > b.html",
+ "awk -F ';' '$2 > 3 {print $1}' a.csv | cut -d '|' -f 1 | tr '&' '\\n'",
+ "jq '.a | select(.b > 3) | .c' a.json",
+ "git commit -m 'Rename a -> b; drop the old one (see #3)'",
+ "printf '%s\\n' '<ul>' '<li>a & b</li>' '</ul>' >> index.html",
+ "find . \\( -name '*.tmp' -o -name '*.bak' \\) -exec ls -l {} \\;",
+ "if expr 5 '>' 3 >/dev/null; then echo \"yes\"; fi",
+ "echo '>' pushing; git push origin main",
+ "curl -s \"https://api.example.net/a?x=1&y=2\" -H 'Accept: a;q=1'",
+ "sort -t ';' -k 2 a.csv | uniq -c"
 ]

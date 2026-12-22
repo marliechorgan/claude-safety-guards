@@ -332,7 +332,7 @@ def judge(args):
                     # Only a here-document in doubt, or a reader that has none, is this comparison's business. The rest is
                     # the guard's own splitting of odd quotes, counted apart.
                     doubt = read_doubt["here_documents"](s)[2]
-                    if doubt is not None and "<<" not in s[doubt:]:
+                    if "<<" not in s or (doubt is not None and "<<" not in s[doubt:]):
                         t["other " + g] = t.get("other " + g, 0) + len(hidden)
                         shown.append(("other %s lines %s" % (g, sorted(hidden)), s))
                         hidden = set()

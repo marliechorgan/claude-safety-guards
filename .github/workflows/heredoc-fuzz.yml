@@ -14,13 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 31}
-          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 32}
-          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 33}
-          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 34}
-          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 35}
-          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 36}
-          - {os: macos-latest, shell: the two of macOS, count: 4000, whole: 600, seed: 37}
+          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 41}
+          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 42}
+          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 43}
+          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 44}
+          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 45}
+          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 46}
+          - {os: macos-latest, shell: the two of macOS, count: 4000, whole: 600, seed: 47}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

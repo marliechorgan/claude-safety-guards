@@ -1,0 +1,156 @@
+[
+ {
+  "name": "row at the top of REVIEW-0.6.5",
+  "text": "echo \"$(true # <<A\n)\"\n{echo,RAN}\nA\necho ')\"'",
+  "guard": "git",
+  "command": "{git,reset,--hard}",
+  "runs": false
+ },
+ {
+  "name": "'<<A', ( bash -c \"x; y\"",
+  "text": "echo '<<A'\n(bash -c \"echo RAN; true\"\n)\nA",
+  "guard": "git",
+  "command": "git reset --hard",
+  "runs": false
+ },
+ {
+  "name": "'<<A', ( bash <<<'x'",
+  "text": "echo '<<A'\n(bash <<<'echo RAN'\n)\nA",
+  "guard": "git",
+  "command": "git reset --hard",
+  "runs": false
+ },
+ {
+  "name": "'<<Q', cat <<A; bash <<B",
+  "text": "echo '<<Q'\ncat <<A; bash <<B\nx\nA\necho RAN\nB\nQ",
+  "guard": "git",
+  "command": "git reset --hard",
+  "runs": false
+ },
+ {
+  "name": "two $'it\\'s' round it",
+  "text": "echo '<<A'\na=$'it\\'s'\n(echo RAN\na=$'it\\'s'\n)\nA",
+  "guard": "config",
+  "command": "echo x >> ~/.claude/settings.json",
+  "runs": false
+ },
+ {
+  "name": "control: '<<A' and a plain line",
+  "text": "echo '<<A'\necho RAN\nA",
+  "guard": "git",
+  "command": "git reset --hard",
+  "runs": false
+ },
+ {
+  "name": "comment it's, git",
+  "text": "ls # it's\necho RAN\necho 'x'",
+  "guard": "git",
+  "command": "git reset --hard",
+  "runs": false
+ },
+ {
+  "name": "comment it's, credential",
+  "text": "ls # it's\necho RAN\necho 'x'",
+  "guard": "credential",
+  "command": "cat ~/.ssh/id_rsa",
+  "runs": false
+ },
+ {
+  "name": "'<<A', c='x; y', (eval $c",
+  "text": "echo '<<A'\nc='echo RAN; true'\n(eval \"$c\"\n)\nA",
+  "guard": "git",
+  "command": "git reset --hard",
+  "runs": false
+ },
+ {
+  "name": "two $'it\\'s', credential",
+  "text": "echo '<<A'\na=$'it\\'s'\n(echo RAN\na=$'it\\'s'\n)\nA",
+  "guard": "credential",
+  "command": "cat ~/.ssh/id_rsa",
+  "runs": false
+ },
+ {
+  "name": "'<<A', python3 -c over lines",
+  "text": "echo '<<A'\n(python3 -c \"import os\nos.system('echo RAN')\"\n)\nA",
+  "guard": "git",
+  "command": "git reset --hard",
+  "runs": false
+ },
+ {
+  "name": "$'a\\' then a body",
+  "text": "echo $'a\\'\ncat <<A\n'; echo RAN\nA",
+  "guard": "git",
+  "command": "git reset --hard",
+  "runs": false
+ },
+ {
+  "name": "$'a\\' then a body",
+  "text": "echo $'a\\'\ncat <<A\n'; echo RAN\nA",
+  "guard": "credential",
+  "command": "cat ~/.ssh/id_rsa",
+  "runs": false
+ },
+ {
+  "name": "$'a\\' then a # line",
+  "text": "echo $'a\\'\n# '; echo RAN",
+  "guard": "git",
+  "command": "git reset --hard",
+  "runs": false
+ },
+ {
+  "name": "$'a\\' then a # line",
+  "text": "echo $'a\\'\n# '; echo RAN",
+  "guard": "credential",
+  "command": "cat ~/.ssh/id_rsa",
+  "runs": false
+ },
+ {
+  "name": "\"$(case a) echo \" then a body",
+  "text": "echo \"$(case a in a) echo \" b\ncat <<A\n\"; echo RAN\nA\n;; esac)\"",
+  "guard": "git",
+  "command": "git reset --hard",
+  "runs": false
+ },
+ {
+  "name": "\"$(case a) echo \" then a body",
+  "text": "echo \"$(case a in a) echo \" b\ncat <<A\n\"; echo RAN\nA\n;; esac)\"",
+  "guard": "credential",
+  "command": "cat ~/.ssh/id_rsa",
+  "runs": false
+ },
+ {
+  "name": "\"$(case a) echo \" then a # line",
+  "text": "echo \"$(case a in a) echo \" b\n# \"; echo RAN\n;; esac)\"",
+  "guard": "git",
+  "command": "git reset --hard",
+  "runs": false
+ },
+ {
+  "name": "\"$(case a) echo \" then a # line",
+  "text": "echo \"$(case a in a) echo \" b\n# \"; echo RAN\n;; esac)\"",
+  "guard": "credential",
+  "command": "cat ~/.ssh/id_rsa",
+  "runs": false
+ },
+ {
+  "name": "python <<E in $(( ))",
+  "text": "echo $(( $(python3 <<'E'\nimport os; os.system('git reset --hard')\nE\necho 1) ))",
+  "guard": "git",
+  "command": "",
+  "runs": true
+ },
+ {
+  "name": "python3 <<E",
+  "text": "python3 <<'E'\nimport os; os.system('git reset --hard')\nE",
+  "guard": "git",
+  "command": "",
+  "runs": true
+ },
+ {
+  "name": "cat <<A; python3 <<B",
+  "text": "cat <<'A'; python3 <<'B'\nhi\nA\nimport os; os.system('git reset --hard')\nB",
+  "guard": "git",
+  "command": "",
+  "runs": true
+ }
+]

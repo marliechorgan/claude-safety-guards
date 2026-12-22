@@ -1,0 +1,19 @@
+[
+ "[[ $t =~ ^v[0-9]+$ ]] || exit 1\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "cd app # don't build yet\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "msg=${1:-\"no message\"}\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "case \"$1\" in a) x=1;; esac\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "diff <(ls a) <(ls b)\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "m=$(( (a+b)/2 ))\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "cd app # don't build yet\ngh pr create --title \"Undo\" --body \"Use \\`git reset --hard\\` to undo; see the docs\"",
+ "for f in $(git ls-files '*.md'); do wc -l \"$f\"; done\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "sed -i.bak \"s/it's/it is/\" a.txt # fix the text\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "greet() { echo \"hi ${1:-there}\"; }\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "files=(a.txt \"b c.txt\")\necho \"${files[@]}\" \"${#files[@]}\"\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "while read -r l; do echo \"$l\"; done < <(git log --oneline | head -3)\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "cd \"$(git rev-parse --show-toplevel)\" || exit 1 # don't go on\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "v=$(jq -r '.version | \"v\\(.)\"' package.json)\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "case \"$(uname)\" in Darwin) echo \"it's a Mac\";; *) echo other;; esac\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "n=$(echo \"$x\" | tr -d '()' | tr '[:upper:]' '[:lower:]')\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF",
+ "git commit -m \"Fix #12: don't crash (again)\"\ncat > NOTES.md <<'EOF'\nTo undo everything:\ngit reset --hard\nEOF"
+]

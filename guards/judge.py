@@ -556,10 +556,10 @@ class Call:
         if lib.rc is None:
             return
         x.marks[2] = time.monotonic_ns()
-        if lib.rc > 128:
-            x.refuse("working out what it would run was stopped before it finished")
-        elif lib.rc == 3:
+        if lib.rc in (3, 128 + signal.SIGXCPU):         # it gave up, or the system ended it at the processor limit
             x.refuse("working out what it would run took more work than the check allows")
+        elif lib.rc > 128:
+            x.refuse("working out what it would run was stopped before it finished")
         elif lib.rc != 0:                       # the library itself broke: the first result stands, the break is on record
             self.note_break(x, lib.rc, lib.text[1], "the plain-spelling library broke: exit %d; " % lib.rc)
             x.decide("allow", 0, x.out, x.err, "broke")

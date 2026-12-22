@@ -4,7 +4,7 @@ import json
 import os
 import sys
 
-ITEMS = {"gate": "0 the five-minute gate", "checks": "0 the project's own checks, both systems", "same-code": "1 the guards' Python is the last release's, on the release commit",
+ITEMS = {"gate": "0 the five-minute gate", "checks": "0 the project's own checks, both systems", "same-code": "1 only the guards that are meant to change have changed",
          "cases-linux": "2 nothing the last release refuses is allowed, both runners, Linux",
          "cases-macos": "2 nothing the last release refuses is allowed, judge.py, macOS",
          "plan": "2 how much guard-run.sh is asked on macOS",

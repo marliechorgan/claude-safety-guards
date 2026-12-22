@@ -47,19 +47,18 @@ jobs:
         with: {fetch-depth: 0}
       - run: ${{ matrix.run }}
   same-code:
-    name: 1 the guards' Python is the last release's
+    name: 1 only the guards that are meant to change have changed
     needs: [gate]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
-      - name: This branch is the release commit and nothing else but tests
+      - name: These are the release commit's files, and nothing else
         run: |
-          C=$(cat fuzz/RELEASE); echo "release commit $C"
-          git merge-base --is-ancestor "$C" HEAD
-          git diff --stat "$C" HEAD
-          git diff --quiet "$C" HEAD -- . ':!fuzz' ':!.github/workflows'
+          echo "release commit $(git rev-parse HEAD^1)"       # the round's own commit only joins the branch
+          git merge-base --is-ancestor "$LAST" HEAD^1
+          git diff --quiet HEAD^1 HEAD
       - run: |
           git worktree add -q "$RUNNER_TEMP/old" "$LAST"
           python3 fuzz/same_code.py . "$RUNNER_TEMP/old"

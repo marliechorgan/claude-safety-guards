@@ -42,7 +42,7 @@ jobs:
           export ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/old; bad=0
           for s in $SHELLS; do python3 fuzz/fuzz.py run $s ${{ matrix.count }} ${{ matrix.seed }} new --show 12 || bad=1; done; exit $bad
       - name: Whole guards, both looks
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           export ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/old; bad=0
           for s in $SHELLS; do python3 fuzz/fuzz.py guards $s ${{ matrix.whole }} 1${{ matrix.seed }} new --show 12 || bad=1; done; exit $bad
@@ -56,25 +56,25 @@ jobs:
           git worktree add -q "$RUNNER_TEMP/a" 181bfb5
           git worktree add -q "$RUNNER_TEMP/b" d15b7da
       - name: The old way of reading must fail
-        if: always()
+        if: ${{ !cancelled() }}
         run: ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/a python3 fuzz/fuzz.py run /bin/bash 2000 21 old --show 0
       - name: The first form of the new reader must fail
-        if: always()
+        if: ${{ !cancelled() }}
         run: ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/b python3 fuzz/fuzz.py run /bin/bash 4000 22 old --show 1
       - name: One planted break must fail
-        if: always()
+        if: ${{ !cancelled() }}
         run: ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/a python3 fuzz/fuzz.py run /bin/bash 8000 23 planted --show 1
       - name: Time on long input
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           export ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/a
           python3 fuzz/fuzz.py time
           python3 fuzz/longtime.py . "$RUNNER_TEMP/a"
       - name: Commit messages and pull request texts
-        if: always()
+        if: ${{ !cancelled() }}
         run: python3 fuzz/prose.py . "$RUNNER_TEMP/a" --all
       - name: The reviewer's rows
-        if: always()
+        if: ${{ !cancelled() }}
         run: python3 fuzz/accept.py . "$RUNNER_TEMP/a"
   tests:
     strategy:

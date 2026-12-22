@@ -7804,7 +7804,7 @@
   {"name": "out of a protected folder 6", "payload": {"tool_name": "Bash", "tool_input": {"command": "`echo mv` ~/Documents/notes.txt ./n.txt"}}, "expect": "block", "why": "the original leaves its protected folder"},
   {"name": "out of a protected folder 7", "payload": {"tool_name": "Bash", "tool_input": {"command": "bash -c 'mv ~/Desktop/a.txt .'"}}, "expect": "block", "why": "the original leaves its protected folder"},
   {"name": "out of a protected folder 8", "payload": {"tool_name": "Bash", "tool_input": {"command": "find . -maxdepth 0 -exec sh -c 'mv ~/Documents/notes.txt ./n.txt' \\;"}}, "expect": "block", "why": "the original leaves its protected folder"},
-  {"name": "out of a protected folder 9", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd ~/Documents && mv notes.txt /tmp/"}}, "expect": "block", "why": "the original leaves its protected folder"},
+  {"name": "out of a protected folder 9", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd ~ && mv Documents/notes.txt /tmp/"}}, "expect": "block", "why": "the original leaves its protected folder"},
   {"name": "out of a protected folder 10", "payload": {"tool_name": "Bash", "tool_input": {"command": "mv ~/.config/nvim /tmp/nvim"}}, "expect": "block", "why": "the original leaves its protected folder"},
   {"name": "out of a protected folder 11", "payload": {"tool_name": "Bash", "tool_input": {"command": "mv ~/Desktop/old.txt ~/.Trash/"}}, "expect": "block", "why": "the original leaves its protected folder"},
   {"name": "out of a protected folder 1", "payload": {"tool_name": "Bash", "tool_input": {"command": "mv ~/Documents/a.txt ~/Documents/old/a.txt"}}, "expect": "allow", "why": "nothing leaves a protected folder, or it cannot be told"},

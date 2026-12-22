@@ -1,34 +1,36 @@
 #!/usr/bin/env python3
-"""shadow.py: run a new judge.py beside the guards that decide, and list where the two disagree.
+"""shadow.py: judge real calls with this copy's judge.py beside the guards that decide, and list where the two disagree.
 
-  python3 -I -S test-kit/shadow.py hook GUARD.sh ... < payload      (from a hook marked "async": true)
-  python3 -I -S test-kit/shadow.py report LIVE-LEDGER ... [--shadow DIR] [--show N]
+  python3 -I -S test-kit/shadow.py hook FOLDER ID sampled|refused GUARD.sh ... < payload     (test-kit/shadow-hook.sh runs it)
+  python3 -I -S test-kit/shadow.py report LIVE-LEDGER ... --shadow FOLDER [--show N]
 
-`hook` hands the call to this copy's guards/judge.py with its log pointed at <log folder>/shadow, throws the answer away,
-prints nothing and always exits 0, so it can never decide a call. It adds one line to shadow/seen-YYYY-MM-DD.jsonl: the
-call's id, time, judge.py's exit code and a hash of the redacted command and folder, never the command. Only a hook that
-names this file starts it: nothing in the environment does, and no shipped hook has it.
+`hook` hands the call to guards/judge.py with its logs off, throws the answer away, prints nothing and always exits 0, so it
+can never decide a call. It writes to FOLDER/seen-YYYY-MM-DD.jsonl (mode 600) a "begin" line before and an "end" line after:
+the call's id, how it was chosen, judge.py's exit code, each guard that refused with its class, and a hash of the redacted
+command and folder, keyed with a random key kept in FOLDER/key (mode 600). No text of the command is kept, plain or redacted.
 
-`report` compares those calls with the ledger.jsonl of the guards that decided. A ledger holds blocks, so a call with no
-row there was let through. Rows are matched on the call's id where the ledger has one, else on the same hash within two
-minutes. It lists, apart: calls blocked live and allowed in shadow, calls blocked in shadow and allowed live, refusals for
-time on either side, and live blocks the shadow never saw (Claude Code may skip a later hook once an earlier one has
-blocked; those are not agreement). A call that judge.py started and never finished is counted as killed, on either side, and
-never as an answer. Exit 1 when anything blocked live was allowed in shadow, or nothing was compared.
+`report` compares those calls with the ledger.jsonl of the guards that decided, on the call's id where the ledger has one,
+else on the same keyed hash within two minutes. A ledger holds refusals, so a call with no row there was let through. It
+counts apart what is not an answer: calls skipped on a busy machine, calls that began and never ended (killed), and live
+refusals that were not judged here. Exit 1 when a call refused live was allowed here, or nothing was compared.
 Standard library only.
 """
 import argparse
 import glob
 import hashlib
+import hmac
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RUNNING = 600                   # a hook's longest life: a start older than this with no answer was killed
-WINDOW = 120                    # seconds between a live row and the shadow's for the same command
+RUNNING = 600                   # a hook's longest life: a beginning older than this with no end was killed
+WINDOW = 120                    # seconds between a live row and the shadow's for the same command, when there is no id
+ENOUGH = 2000                   # compared calls below which the report says it is too early to tell
+REFUSED = re.compile(r"^(?:The refusal below is also for: ([a-z, -]+)\.\n)?(?:Judged as [^\n]*\n)?BLOCKED by ([a-z-]+) \[([A-Za-z_-]{1,40})\]", re.M)
 
 
 def record_library():
@@ -39,119 +41,168 @@ def record_library():
     return space
 
 
-def key(subject, cwd):
-    return hashlib.sha256(("%s\0%s" % (subject, cwd)).encode("utf-8", "replace")).hexdigest()[:16]
+def secret(folder, make):
+    """The random key, made once. Two hooks at once: one link wins and both read that one."""
+    path = os.path.join(folder, "key")
+    if make and not os.path.exists(path):
+        mine = "%s.%d" % (path, os.getpid())
+        fd = os.open(mine, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.write(fd, os.urandom(32))
+        os.close(fd)
+        try:
+            os.link(mine, path)
+        except FileExistsError:
+            pass
+        os.unlink(mine)
+    with open(path, "rb") as fh:
+        return fh.read()
 
 
-def shadow_folder():
-    live = (os.environ.get("CLAUDE_SAFETY_LOG_DIR") or os.environ.get("CLAUDE_PLUGIN_DATA")
-            or os.path.join(os.path.expanduser("~"), ".local", "state", "claude-safety"))
-    return os.path.join(live, "shadow")
+def keyed(key, subject, cwd):
+    return hmac.new(key, ("%s\0%s" % (subject, cwd)).encode("utf-8", "replace"), hashlib.sha256).hexdigest()[:24]
 
 
-def hook(args):
-    raw = sys.stdin.buffer.read()
-    folder = shadow_folder()
-    os.makedirs(folder, exist_ok=True)
-    code = subprocess.run([sys.executable, "-I", "-S", os.path.join(ROOT, "guards", "judge.py")] + args, input=raw,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, CLAUDE_SAFETY_LOG_DIR=folder)).returncode
-    lib = record_library()
-    data = lib["parse"](raw.decode("utf-8", "replace"))
-    ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
-    subject = lib["redact"](ti.get("command") or ti.get("file_path") or ti.get("url") or ti.get("path") or "", 120)
+def add(folder, row):
+    """One write to a file opened for appending, so two hooks at once cannot mix their lines."""
     ts = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-    lib["append"](folder, "seen-%s.jsonl" % ts[:10], json.dumps({
-        "ts": ts, "id": str(data.get("tool_use_id") or ""), "tool": str(data.get("tool_name") or ""), "exit": code,
-        "key": key(subject, str(data.get("cwd") or ""))}))
+    fd = os.open(os.path.join(folder, "seen-%s.jsonl" % ts[:10]), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK, 0o600)
+    try:
+        os.write(fd, (json.dumps(dict({"ts": ts}, **row)) + "\n").encode())
+    finally:
+        os.close(fd)
+
+
+def refusals(text, guards):
+    """[[guard, class]] in judge.py's message. Only names it was given, so no text of the call can get into a line."""
+    known = {os.path.basename(g).replace(".sh", "") for g in guards} | {"judge"}
+    found = {(name, cls) for others, first, cls in REFUSED.findall(text) for name in others.split(", ") + [first]}
+    return sorted([n, c] for n, c in found if n in known)
+
+
+def hook(folder, call, how, guards):
+    os.umask(0o077)
+    raw = sys.stdin.buffer.read()
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    row = {"id": re.sub("[^A-Za-z0-9_-]", "", call)[:80], "how": how}
+    add(folder, dict(row, what="begin"))
+    start = time.monotonic()
+    p = subprocess.run([sys.executable, "-I", "-S", os.path.join(ROOT, "guards", "judge.py")] + guards, input=raw,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       env=dict(os.environ, CLAUDE_SAFETY_LOG_DIR="/dev/null/none", CLAUDE_PLUGIN_DATA="/dev/null/none"))
+    ms = int((time.monotonic() - start) * 1000)
+    why = refusals(p.stderr.decode("utf-8", "replace"), guards) if p.returncode else []
+    try:
+        lib = record_library()
+        data = lib["parse"](raw.decode("utf-8", "replace"))
+        ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+        row["key"] = keyed(secret(folder, True), lib["redact"](ti.get("command") or "", 120), str(data.get("cwd") or ""))
+    except Exception:
+        pass                    # without the hash the id still matches
+    add(folder, dict(row, what="end", exit=p.returncode, refused=why, asked=bool(p.stdout), ms=ms))
 
 
 def rows(pattern):
     for path in sorted(glob.glob(pattern)):
-        with open(path, encoding="utf-8", errors="replace") as fh:
+        try:
+            fh = open(path, encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        with fh:
             for line in fh:
                 try:
-                    yield json.loads(line)
+                    r = json.loads(line)
                 except ValueError:
                     continue
+                if isinstance(r, dict) and r.get("ts"):
+                    yield r
 
 
 def seconds(row):
     return time.mktime(time.strptime(row["ts"][:19], "%Y-%m-%dT%H:%M:%S"))
 
 
-def killed(folder):
-    """{id: start row} of the calls judge.py began and wrote no answer for. One begun in the last 10 minutes may still be
-    running, so it is left out of both."""
-    ended = {r.get("tool_use_id") for r in rows(os.path.join(folder, "calls-*.jsonl"))}
-    return {r["tool_use_id"]: r for r in rows(os.path.join(folder, "started-*.jsonl"))
-            if r.get("tool_use_id") and r["tool_use_id"] not in ended and time.time() - seconds(r) > RUNNING}
-
-
-def late(row):
-    return row.get("outcome") == "refuse-time" or "[TOO_COMPLEX]" in row.get("reason", "")
-
-
 def report(ledgers, folder, show):
-    seen = list(rows(os.path.join(folder, "seen-*.jsonl")))
-    cut_mine = killed(folder)
-    cut_live = {}
-    for path in ledgers:
-        cut_live.update(killed(os.path.dirname(os.path.abspath(path))))
-    if not seen:
-        print("nothing in %s: the shadow hook has not run" % folder)
+    ends, begins, skipped = {}, {}, set()
+    first = None
+    for r in rows(os.path.join(folder, "seen-*.jsonl")):
+        first = min(first or seconds(r), seconds(r))
+        if r.get("what") == "skipped":
+            skipped.add(r["id"])
+        elif r.get("what") == "begin":
+            begins[r["id"]] = r
+        elif r.get("what") == "end":
+            ends[r["id"]] = r
+    if first is None:
+        print("NOTHING COMPARED: no lines in %s, the shadow hook has not run" % folder)
         return 1
-    mine = {}
-    for r in rows(os.path.join(folder, "ledger.jsonl")):
-        if r.get("verdict") in ("block", "absent", "break"):
-            mine.setdefault(r.get("tool_use_id"), []).append(r)
-    start = min(map(seconds, seen)) - WINDOW
-    live = [r for path in ledgers for r in rows(path) if r.get("verdict") in ("block", "absent") and seconds(r) >= start]
-    by_id, by_key = {}, {}
-    for r in live:
-        if r.get("tool_use_id"):
-            by_id.setdefault(r["tool_use_id"], []).append(r)
-        else:
-            by_key.setdefault(key(r.get("subject", ""), r.get("cwd", "")), []).append(r)
-    kinds = {k: [] for k in ("BLOCKED LIVE, ALLOWED IN SHADOW", "ALLOWED LIVE, BLOCKED IN SHADOW", "A REFUSAL FOR TIME ON ONE SIDE")}
-    used, allowed, blocked, no_answer = set(), 0, 0, 0
-    for s in seen:
-        if s["id"] in cut_live or s["id"] in cut_mine:
-            no_answer += 1
+    cut = [i for i in begins if i not in ends and time.time() - seconds(begins[i]) > RUNNING]
+    # The live side: refusals by call. A newer release also logs starts, so a call killed there is known and is no answer.
+    by_id, by_key, cut_live, live = {}, {}, set(), []
+    try:
+        key = secret(folder, False)
+    except OSError:
+        key = None
+    for path in ledgers:
+        beside = os.path.dirname(os.path.abspath(path))
+        ended = {r.get("tool_use_id") for r in rows(os.path.join(beside, "calls-*.jsonl"))}
+        cut_live |= {r.get("tool_use_id") for r in rows(os.path.join(beside, "started-*.jsonl"))
+                     if r.get("tool_use_id") not in ended and time.time() - seconds(r) > RUNNING}
+        for r in rows(path):
+            if r.get("verdict") not in ("block", "absent") or r.get("tool") not in ("Bash", "Monitor") or seconds(r) < first - WINDOW:
+                continue
+            live.append(r)
+            if r.get("tool_use_id"):
+                by_id.setdefault(re.sub("[^A-Za-z0-9_-]", "", r["tool_use_id"])[:80], []).append(r)
+            elif key:
+                by_key.setdefault(keyed(key, r.get("subject", ""), r.get("cwd", "")), []).append(r)
+    kinds = {k: [] for k in ("REFUSED LIVE, ALLOWED IN SHADOW", "ALLOWED LIVE, REFUSED IN SHADOW", "BOTH REFUSED, OTHER GUARDS",
+                             "A REFUSAL FOR TIME ON ONE SIDE")}
+    used, both_allow, both_refuse, compared = set(), 0, 0, 0
+    for i, s in sorted(ends.items(), key=lambda x: x[1]["ts"]):
+        if i in cut_live:
             continue
-        theirs = by_id.get(s["id"], []) if s["id"] else []
-        theirs = theirs + [r for r in by_key.get(s["key"], []) if abs(seconds(r) - seconds(s)) <= WINDOW]
+        compared += 1
+        theirs = by_id.get(i) or [r for r in by_key.get(s.get("key"), []) if abs(seconds(r) - seconds(s)) <= WINDOW]
         used.update(map(id, theirs))
-        ours = mine.get(s["id"], []) if s["exit"] else []
-        if bool(theirs) == bool(s["exit"]):
-            blocked, allowed = blocked + bool(theirs), allowed + (not theirs)
+        was = {(r["guard"].replace(".sh", ""), (re.search(r"\[([A-Za-z_-]+)\]", r.get("reason", "")) or [0, "?"])[1]) for r in theirs}
+        now = {tuple(x) for x in s.get("refused", [])} if s["exit"] else set()
+        if not was and not s["exit"]:
+            both_allow += 1
             continue
-        kind = "BLOCKED LIVE, ALLOWED IN SHADOW" if theirs else "ALLOWED LIVE, BLOCKED IN SHADOW"
-        if (theirs or ours) and all(map(late, theirs or ours)):
+        if was and s["exit"] and {g for g, _ in was} == {g for g, _ in now}:
+            both_refuse += 1
+            continue
+        kind = ("REFUSED LIVE, ALLOWED IN SHADOW" if was and not s["exit"] else "ALLOWED LIVE, REFUSED IN SHADOW" if not was
+                else "BOTH REFUSED, OTHER GUARDS")
+        if {c for _, c in was ^ now} == {"TOO_COMPLEX"}:
             kind = "A REFUSAL FOR TIME ON ONE SIDE"
-        kinds[kind].append((s, theirs or ours))
-    unseen = [r for r in live if id(r) not in used]
-    print("%d calls judged in shadow: %d allowed by both, %d blocked by both" % (len(seen), allowed, blocked))
+        kinds[kind].append((i, was, now or ({("judge.py", "exit %s" % s["exit"])} if s["exit"] else set())))
+    how = [s.get("how") for s in ends.values()]
+    print("compared %d calls: %d sampled, %d picked up because a live guard refused them" % (
+        compared, how.count("sampled"), how.count("refused")))
+    if compared < ENOUGH:
+        print("TOO FEW TO JUDGE BY: %d compared, fewer than %d" % (compared, ENOUGH))
+    print("agreements: %d allowed by both, %d refused by both" % (both_allow, both_refuse))
     for kind, found in kinds.items():
         print("%s: %d" % (kind, len(found)))
-        for s, why in found[:show]:
-            print("  %s %s %s | %s" % (s["ts"], s["tool"], s["id"], "; ".join(
-                "%s: %s" % (r["guard"], str(r.get("reason", ""))[:140]) for r in why) or "exit %s, no row" % s["exit"]))
-    print("killed before an answer: %d live, %d in shadow (%d of the calls above, not compared)" % (
-        len(cut_live), len(cut_mine), no_answer))
-    print("live blocks the shadow never saw: %d (not counted as agreement)" % len(unseen))
-    return 1 if kinds["BLOCKED LIVE, ALLOWED IN SHADOW"] else 0
+        for i, was, now in found[:show]:
+            print("  %s live: %s | shadow: %s" % (i, *(", ".join("%s [%s]" % x for x in sorted(side)) or "allowed" for side in (was, now))))
+    unseen = {r.get("tool_use_id") or id(r) for r in live if id(r) not in used}
+    print("no answer: %d skipped on a busy machine, %d killed in shadow, %d killed live, %d refused live and not judged here" % (
+        len(skipped), len(cut), len(cut_live), len(unseen)))
+    return 1 if kinds["REFUSED LIVE, ALLOWED IN SHADOW"] or not compared else 0
 
 
 def main(argv):
     if argv[:1] == ["hook"]:
         try:
-            hook(argv[1:])
+            hook(argv[1], argv[2], argv[3], argv[4:])
         finally:
             os._exit(0)         # whatever went wrong: this never decides a call
     ap = argparse.ArgumentParser(description="Compare the shadow's answers with the guards that decided.")
     ap.add_argument("what", choices=("report",))
     ap.add_argument("ledgers", nargs="+")
-    ap.add_argument("--shadow", default=shadow_folder())
+    ap.add_argument("--shadow", required=True)
     ap.add_argument("--show", type=int, default=40)
     a = ap.parse_args(argv)
     return report(a.ledgers, a.shadow, a.show)

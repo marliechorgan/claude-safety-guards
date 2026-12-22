@@ -63,20 +63,22 @@ python3 test-kit/compare-runners.py diff old.jsonl new.jsonl
 
 ## Try a release on real calls
 
-`test-kit/shadow.py` judges real calls with another copy of the plugin and only records. Add this hook to your own settings beside the ones that decide, with the folder of the copy you are trying:
+`test-kit/shadow-hook.sh` has another copy of the plugin judge some of your real calls, and only records. It never decides a call. To keep the cost down it judges one call in ten, and any call the live guards refused; while the machine is busy (a load of 80 or more) it notes the call as skipped.
+
+It needs a folder nobody edits, holding `guards/`, `lib/` and `test-kit/` of the release you are trying. Then add a hook of your own beside the ones that decide:
 
 ```json
 {"matcher": "Bash|Monitor",
  "hooks": [{"type": "command", "async": true,
-            "command": "python3 -I -S \"$HOME/src/swarm-protect/test-kit/shadow.py\" hook command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh"}]}
+            "command": "sh \"$HOME/shadow-copy/test-kit/shadow-hook.sh\" \"$HOME/.local/state/claude-safety/ledger.jsonl\" \"$HOME/.local/state/swarm-shadow\" command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh"}]}
 ```
 
-Then compare with the log of the guards that decided. It exits 1 when a call they blocked was allowed by the new copy:
+The first path is the log of the guards that decide, the second the folder for its own lines: the call's id, the answer, and a keyed hash. No text of a command is kept. Compare the two with:
 
 ```bash
-python3 test-kit/shadow.py report ~/.local/state/claude-safety/ledger.jsonl
+python3 test-kit/shadow.py report ~/.local/state/claude-safety/ledger.jsonl --shadow ~/.local/state/swarm-shadow
 ```
 
-It never decides a call and keeps no command text. Live blocks it never saw are counted apart: they are not agreement. Neither is a call that was killed before it was answered. Remove the hook afterwards; `setup.sh doctor` reports it until you do.
+It exits 1 when a call refused live was allowed by the new copy, and says so when fewer than 2,000 calls were compared. Calls that were skipped, killed, or refused live but not judged are counted apart: they are not agreement. Remove the hook afterwards; `setup.sh doctor` reports it until you do.
 
 How a guard must behave (exit codes, messages, time budget, logging) is in [CONTRACT.md](../CONTRACT.md).

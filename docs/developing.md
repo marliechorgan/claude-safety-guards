@@ -7,7 +7,7 @@ For people changing the guards or checking them. To report a way round one, see 
 ## Run the tests
 
 ```bash
-python3 tests/run_cases.py              # every guard against its test cases
+python3 tests/run_cases.py              # every guard against its test cases (-j 8: eight at a time)
 python3 tests/test_guard_run.py         # the wrapper
 python3 tests/test_guard_run_plain.py   # the wrapper's second look at the plain spelling
 python3 tests/test_precheck_sound.py    # its shortcut skips no tested command the library rewrites

@@ -16,12 +16,12 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 J, R, O = "guards/judge.py", "lib/record.py", "lib/onecopy.py"
-# name, file, text to replace, replacement, tests that must fail
+# name, file, text to replace, replacement (or a list of each), tests that must fail
 BREAKS = [
     ('compiled copies kept and read by the guards', J,
      'sys.dont_write_bytecode, sys.pycache_prefix = True, "/dev/null/none"',
      'sys.dont_write_bytecode, sys.pycache_prefix = False, None',
-     ['Around.test_nothing_is_left_behind']),
+     ['Around.test_nothing_is_left_behind', 'Around.test_a_compiled_copy_beside_a_library_is_not_read']),
     ('breaks let through', J,
      'if x.verdict in ("block", "absent", "break")]',
      'if x.verdict in ("block", "absent")]',
@@ -122,10 +122,6 @@ BREAKS = [
      '            tempfile.tempdir = "/tmp" ',
      '            raise ',
      ['Around.test_no_room_on_disk']),
-    ('libraries imported, compiled copies read', J,
-     '    space = {"__name__": name[:-3], "__file__": path, "__builtins__": __builtins__}\n    exec(compile(text, path, "exec"), space)\n    return space\n',
-     '    import importlib.util as u\n    s = u.spec_from_file_location(name[:-3], path)\n    m = u.module_from_spec(s)\n    s.loader.exec_module(m)\n    return vars(m)\n',
-     ['Around.test_a_compiled_copy_beside_a_library_is_not_read', 'Around.test_nothing_is_left_behind']),
     ('any one wired guard is enough', O,
      'if not set(names) <= set(wired):',
      'if not set(names) & set(wired):',
@@ -182,9 +178,10 @@ BREAKS = [
      '        if self.settings_on_disk() != self.settings:\n',
      '        if False:\n',
      ['Broken.test_files_that_go_away_while_it_judges']),
-    ('a closed output is left as it is', J,
-     '    if getattr(sys, _name) is None:\n        setattr(sys, _name, stream(_fd))\n',
-     '',
+    ('a closed output is left as it is', J,     # two layers, in this process and in each child: both go
+     ['    if getattr(sys, _name) is None:\n        setattr(sys, _name, stream(_fd))\n',
+      '            sys.stdin, sys.stdout, sys.stderr = stream(0), stream(1), stream(2)     # its own, whatever this process had\n'],
+     ['', ''],
      ['Around.test_closed_output']),
     ('a library that broke is an allow', J,
      'x.refuse("working out what it would run ended in an error (exit %d)" % lib.rc, BACK, "second-look-broke", "broke")',
@@ -224,7 +221,8 @@ def main(argv):
             continue
         with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
             text = fh.read()
-        if old not in text:
+        pairs = [(old, new)] if isinstance(old, str) else list(zip(old, new))
+        if not all(a in text for a, _ in pairs):
             missed += 1
             print("MISSED %2d %s: the text to break is not in %s" % (i, name, path))
             continue
@@ -233,7 +231,9 @@ def main(argv):
             copy = os.path.join(base, "repo")
             shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".git", "__pycache__", "base", "*.jsonl"))
             with open(os.path.join(copy, path), "w", encoding="utf-8") as fh:
-                fh.write(text.replace(old, new, 1))
+                for a, b in pairs:
+                    text = text.replace(a, b, 1)
+                fh.write(text)
             for t in tests:
                 p = subprocess.run([sys.executable, os.path.join(copy, "tests", "test_judge.py"), "--faults", t],
                                    capture_output=True, text=True, timeout=400)

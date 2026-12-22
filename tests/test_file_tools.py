@@ -28,7 +28,7 @@ def main():
         rows = [("Read", {"file_path": p}, want) for p, want in (
             (work + "/notes.md", 2), (work + "/folder/id_rsa", 2), (work + "/twice.md", 2), (work + "/settings.txt", 2), (work + "/public.txt", 0), (work + "/plain.txt", 0),
             (work + "/broken.txt", 0), (work + "/loop.txt", 0), (work + "/sub/../.env", 2), (work + "/.env.example", 0), (home + "/.ssh/../.ssh/id_rsa", 2),
-            (home.upper() + "/.ssh/id_rsa", 2 if os.path.exists(home.upper()) else 0), (home + "/.SSH/ID_RSA", 2), (work + "/.ENV", 2), ("~/.ssh/id_rsa", 2), (".env", 2), ("folder/id_rsa", 2))]
+            (home.upper() + "/.ssh/id_rsa", 2), (home + "/.SSH/ID_RSA", 2), (work + "/.ENV", 2), ("~/.ssh/id_rsa", 2), (".env", 2), ("folder/id_rsa", 2))]
         rows += [("Grep", {"pattern": "A", "path": p, "output_mode": mode}, want) for p, mode, want in (
             (work + "/notes.md", "content", 2), (work + "/folder", "content", 2), (work + "/settings.txt", "content", 2), (work + "/settings.txt", "count", 0),
             (work + "/notes.md", "files_with_matches", 0), (work + "/plain.txt", "content", 0), (home + "/.SSH/ID_RSA", "content", 2))]

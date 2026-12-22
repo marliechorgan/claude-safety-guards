@@ -529,6 +529,22 @@ _refuse_in_time() {
   HINT=block
 }
 
+# _refuse_broken <what>: the refusal for a second look that broke. Nobody has looked for the disguise, so the first run's
+# allow does not stand. The break itself is recorded by the caller.
+_refuse_broken() {
+  local gn="${GUARD##*/}"
+  gn="${gn%.sh}"
+  SL=broke
+  : > "$WORK/out"
+  printf '%s\n%s\n' \
+    "BLOCKED by $gn [second-look-broke]: $1, so it is refused rather than let through unchecked." \
+    "DO THIS INSTEAD: try the call once more. If plain commands are refused too, stop and tell the user: the guards' files need repair, and every call they judge is refused until then. In their own terminal, \`claude plugin uninstall safety@swarm-protect\` and then \`claude plugin install safety@swarm-protect\` puts the files back, \`claude plugin disable safety@swarm-protect\` works without them meanwhile, and for a managed copy managed/install.sh does both (--uninstall removes it)." \
+    > "$WORK/err"
+  RC=2
+  VIA=plain
+  HINT=block
+}
+
 # _second_pass: the first run allowed a Bash command that may be disguised. Take the plain spelling from
 # the library, which was started beside the first run, and let the same guard judge it. Sets, when the
 # plain pass decided, RC and the saved out/err to the second run's (or a refusal), VIA=plain, HINT (what
@@ -575,9 +591,9 @@ _second_pass() {
     return 0
   fi
   if [ "$LIM_RC" != 0 ]; then
-    # Any other exit is the library broken: the first result stands and the break is on record.
-    SL=broke
+    # Any other exit is the library broken: put on record, and refused.
     GR_ERRN=err2 GR_PREFIX="the plain-spelling library broke: exit $LIM_RC; " _record break "$LIM_RC"
+    _refuse_broken "working out what it would run ended in an error (exit $LIM_RC)"
     return 0
   fi
   SL=nothing
@@ -587,7 +603,9 @@ _second_pass() {
     0) ;;
     3) _refuse_in_time "the call is nested too deeply to check"
        return 0 ;;
-    *) return 0 ;;
+    1) return 0 ;;                               # nothing to see: the same command, or not an answer to this call
+    *) _refuse_broken "checking what it would run ended in an error"
+       return 0 ;;
   esac
   SL=refused
   e=$((SECONDS + 1))
@@ -630,8 +648,8 @@ _second_pass() {
          *)    return 0 ;;
        esac ;;
     2) HINT=block ;;
-    *) SL=broke
-       GR_ERRN=err2 GR_PREFIX="the plain-spelling run broke: " _record break "$LIM_RC"
+    *) GR_ERRN=err2 GR_PREFIX="the plain-spelling run broke: " _record break "$LIM_RC"
+       _refuse_broken "this guard ended in an error on what the command would run (exit $LIM_RC)"
        return 0 ;;
   esac
   mv "$WORK/out2" "$WORK/out"

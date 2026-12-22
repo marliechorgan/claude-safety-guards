@@ -40,10 +40,10 @@ def functions(path, names, head=""):
     for n in names:
         m = re.search(r"^def %s\(.*?(?=^\S)" % n, src, re.M | re.S)
         text += "\n\n" + m.group(0)
-    if head == "planted":                                # one construct put on the certain list that is not: a ( in a $( )
-        cut = 'if stack and c == "(" or waiting and c in "()":'
+    if head == "planted":                                # one doubt taken out: any # outside a word starts a comment
+        cut = 'if before not in ("blank", "newline", "operator") or stack:'
         assert text.count(cut) == 1
-        text = text.replace(cut, 'if waiting and c in "()":')
+        text = text.replace(cut, "if stack:")
     exec(compile(text, path, "exec"), space)
     return space
 

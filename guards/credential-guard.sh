@@ -286,7 +286,7 @@ def here_more(text, docs, doubt):
     before += text[k:line]
     programs.append(re.sub(r"(?<!<)<<(?!<)", "< <", before))      # what comes before the doubt, whole
     plain, inside = [], []
-    rows = [r.rstrip("\r") for r in tail.split("\n")] + [r for r in re.sub(r"\\\n", " ", tail).split("\n") if "\\\n" in tail]
+    rows = [r.rstrip("\r") for r in tail.split("\n")] + (tail.replace("\\\n", " ").split("\n") if "\\\n" in tail else [])
     for row in rows[:]:                     # what follows a $( or ` that this line leaves open is a command too
         rows += [row[m.end():] for m in list(HERE_OPENS.finditer(row))[:9] if not (
             here_close(row, m.end()) if m.group(0) != "`" else row.count("`") % 2 == 0)]

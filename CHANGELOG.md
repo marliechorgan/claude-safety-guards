@@ -11,7 +11,7 @@ In short: the guards are about four times lighter on your machine, and three way
 
 **Safer**
 
-- **Security fix: some quoted characters could hide the rest of a command** from `git-guard` and `egress-guard`. Such a command is now judged a second time with those characters made plain. Whatever 0.6.5 refuses is still refused.
+- **Security fix: some quoted characters could hide the rest of a command** from `git-guard` and `egress-guard`. Such a command is now judged a second time with those characters made plain. Whatever a rule of 0.6.5 refuses is still refused. A command that 0.6.5 refused only for want of time can now be judged to the end.
 - **A call is refused, `[settings-changed]`, when the safety settings change or go away while it is judged,** as an update in the middle of a call can cause. Three guards used to go on with the built-in settings, without the folders you had added. Running the command again is enough.
 - The guards run their settings reader from its text on every call. A compiled copy that something else had put beside it could have run in its place.
 - **New hook: commands a skill runs while it loads are judged** by the seven shell guards, through the `PreSkillShellCommand` event of Claude Code 2.1.332 or later. They do not pass the hooks for tool calls, so nothing judged them before. `managed/install.sh` leaves this out when it finds an older Claude Code, and says so.

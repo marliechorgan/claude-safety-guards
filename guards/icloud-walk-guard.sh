@@ -294,6 +294,7 @@ HERE_CODE = re.compile(r"""(?P<blank>[ \t]+)|(?P<newline>\n)|(?P<joined>\\\n)|(?
                        r"""|(?P<bare>\w[\w.-]*))(?=[ \t\n;|&>]))|(?P<operator>[;|&]|(?<![<>])(?<![\s;|&]=)\((?!\()|\)|<(?![<(])|>(?!\())""", re.A)
 HERE_QUOTED = re.compile(r"""(?P<word>[^"\\$`]+|\\(?:.|\n)|""" + HERE_VAR + "|" + HERE_SUM + r"""|\$(?=["\s]))|(?P<close>")|(?P<sub>\$\((?!\())""", re.A)
 HERE_RUNS = re.compile(r"\\|`|\$\(")
+HERE_OPENS = re.compile(r"[$<>]\(|`")
 HERE_CLOSERS = re.compile(r"[\\'\"()]")
 HERE_GUESS = re.compile(r"<<-?[ \t]*\\?(['\"]?)([^\s'\";|&<>()]+)")
 HERE_SHELLS = re.compile(r"(?:ba|z|k|da|a|fi|c|tc|mk)?sh")
@@ -350,7 +351,7 @@ def here_tick(text, i):
 
 def here_runs(body):
     """The commands in $(...) and `...` in a body whose end word is not quoted: the shell runs them to fill it in."""
-    found, i = [], 0
+    found, i, rest = [], 0, False
     while True:
         m = HERE_RUNS.search(body, i)
         if not m:
@@ -363,10 +364,12 @@ def here_runs(body):
             found.append(run)
         elif not body.startswith("(", i):   # $(( 1 + $(cmd) )): go on inside it
             j = here_close(body, i)
-            if not j or re.search(r"\bcase\b|#|<<", body[i:j]):
-                return found + [body[i:]]   # its end is not certain: the rest of the body is judged with it
-            found.append(body[i:j - 1])
-            i = j
+            if j and not re.search(r"\bcase\b|#|<<", body[i:j]):
+                found.append(body[i:j - 1])
+                i = j
+            elif not rest:                  # its end is not certain: the rest of the body is judged with it, once
+                rest = True
+                found.append(body[i:])
 
 
 def here_documents(text):
@@ -491,6 +494,9 @@ def here_more(text, docs, doubt):
     programs.append(re.sub(r"(?<!<)<<(?!<)", "< <", before))      # what comes before the doubt, whole
     plain, inside = [], []
     rows = [r.rstrip("\r") for r in tail.split("\n")] + [r for r in re.sub(r"\\\n", " ", tail).split("\n") if "\\\n" in tail]
+    for row in rows[:]:                     # what follows a $( or ` that this line leaves open is a command too
+        rows += [row[m.end():] for m in list(HERE_OPENS.finditer(row))[:9] if not (
+            here_close(row, m.end()) if m.group(0) != "`" else row.count("`") % 2 == 0)]
     for row in dict.fromkeys(rows):
         for start, out in (("", plain), ("'", inside), ('"', inside)):
             if start and start not in row:

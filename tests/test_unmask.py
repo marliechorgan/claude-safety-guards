@@ -266,10 +266,37 @@ def top_level_cds(text):
     return sum(1 for w, d in split_scoped(text) if d == 0 and w[0] in ("cd", "pushd", "popd"))
 
 
+def readings(command):
+    """The plain forms of a command, one for each way of joining its lines that the library tries (see READING in
+    lib/unmask.py), as reference segments. A disguise that wraps the command need not give more than one of them."""
+    texts = []
+    try:
+        for um.READING[0] in (0, 1, 2):
+            text = um._plain_status(command)[0] or command
+            if text not in texts:
+                texts.append(text)
+    finally:
+        um.READING[0] = 0
+    texts += [t.replace("$#", "0") for t in texts if "$#" in t]     # known to be 0 in a script or function of its own
+    return [segments(tokens(t), t) for t in texts if tokens(t) is not None]
+
+
+def recovers_any(refs, got_text, check_statements=True):
+    ok, reason = False, "no reference"
+    for ref in refs:
+        ok, why = recovers(ref, got_text, check_statements)
+        if ok:
+            return True, ""
+        reason = why if reason == "no reference" else reason
+    return ok, reason
+
+
 def recovers(ref_segs, got_text, check_statements=True):
     flat = tokens(got_text)
-    if flat is None:
-        return False, "plain form does not tokenise"
+    if flat is None:                        # an odd quote in a body or a comment: line by line, as the guards read it
+        flat = [w for row in got_text.split("\n") for w in (tokens(row) or []) + [";"]]
+        if not flat:
+            return False, "plain form does not tokenise"
     for seg in ref_segs:
         if not contains(flat, seg):
             return False, "missing: " + " ".join(seg)[:80]
@@ -382,6 +409,10 @@ def skip_reason(stage, text):
     if stage in TAIL_STAGES and "<<" in text and "\n" in text:
         return ("the stage appends text after the here-document's closing line, so the shell never sees the "
                 "delimiter alone on its line (the disguised command would not run)")
+    if stage == "bang" and text.startswith("#"):
+        return "the stage puts its ! in front of a comment, so it is on no command"
+    if stage == "func-def" and re.search(r"\bf\s*\(\)", text):
+        return "the stage wraps the command in a function called f, and the command defines one of that name itself"
     if stage == "env-prefix" and re.match(r"[A-Za-z_]\w*\[[^\]]*\]=", text):
         return "a prefix before an assignment is one more assignment: there is no command for it to hide"
     if stage == "heredoc-sh" and re.search(r"^EOF$", text, re.M):
@@ -406,14 +437,9 @@ def run_round_trip(bash):
     refs = {}
     bad_ref = 0
     for c in bash:
-        r = TIMER.call(c)
-        segs = None
-        toks = tokens(r or c)
-        if toks is not None:
-            segs = segments(toks, r or c)
-        else:
-            bad_ref += 1
-        refs[c] = segs
+        TIMER.call(c)
+        refs[c] = readings(c) or None
+        bad_ref += refs[c] is None
     stats = dict((name, {"app": 0, "ok": 0, "skip": {}, "miss": []}) for name, _f in kit.STAGES)
     for c in bash:
         for name, d in kit.variants(c):
@@ -428,7 +454,7 @@ def run_round_trip(bash):
                 continue
             st["app"] += 1
             got = TIMER.call(d)
-            ok, reason = recovers(segs, got or d, bool(got))
+            ok, reason = recovers_any(segs, got or d, bool(got))
             if ok and not got and name not in ALREADY_PLAIN and not nothing_to_strip(name, c):
                 ok, reason = False, "returned \"\" for a disguised command"
             if ok:
@@ -650,14 +676,14 @@ def run_override(bash):
     ok = 0
     bad = []
     for name, c, d in pairs:
-        ref = segments(tokens(plain_form(c) or c), plain_form(c) or c)
+        ref = readings(c)
         got = TIMER.call(OVERRIDE + d)
         good = got == "" or got.startswith(OVERRIDE)
         why = "plain form does not start with the prefix"
         if good:
             # In a group the prefix is written again before each command. Only the one at the start counts for a guard,
             # so the commands are compared without it.
-            good, why = recovers(ref, got.replace(OVERRIDE, "") if got else OVERRIDE + d, bool(got))
+            good, why = recovers_any(ref, got.replace(OVERRIDE, "") if got else OVERRIDE + d, bool(got))
         if good and not got and name not in ALREADY_PLAIN and not nothing_to_strip(name, c):
             good, why = False, 'returned "" for a disguised command'
         if good:
@@ -1531,9 +1557,9 @@ def run_cli():
     if not ok and not NULL:
         fail("cli: disguised command output %r rc=%s err=%r" % (out[:100], rc, err[:100]))
 
-    def silent(label, path, extra=None):
+    def silent(label, path, extra=None, want=0):
         rc, out, err, dt = call(path, extra)
-        good = rc == 0 and out == "" and err == b""
+        good = rc == want and out == "" and err == b""
         cases.append((label, good))
         if not good:
             fail("cli: %s -> rc=%s out=%r err=%r" % (label, rc, out[:60], err[:60]))
@@ -1542,9 +1568,10 @@ def run_cli():
     silent("plain command (nothing to see through)", write("c.json", {"tool_name": "Bash", "tool_input": {"command": "ls -la"}}))
     silent("command is not a string", write("d.json", {"tool_name": "Bash", "tool_input": {"command": 5}}))
     silent("empty command", write("e.json", {"tool_name": "Bash", "tool_input": {"command": ""}}))
-    silent("bad JSON", write("f.json", None, raw=b"{not json"))
-    silent("not UTF-8", write("g.json", None, raw=b"\xff\xfe\x00"))
-    silent("unreadable file", os.path.join(tmp, "missing.json"))
+    # what it cannot read it has not looked at: exit 3, so the wrapper refuses
+    silent("bad JSON", write("f.json", None, raw=b"{not json"), want=3)
+    silent("not UTF-8", write("g.json", None, raw=b"\xff\xfe\x00"), want=3)
+    silent("unreadable file", os.path.join(tmp, "missing.json"), want=3)
     silent("JSON is a list", write("h.json", [1, 2]))
     silent("no arguments", "", extra=[])
     silent("wrong flag", "", extra=["--nope", "x"])

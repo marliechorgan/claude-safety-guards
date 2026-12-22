@@ -36,9 +36,10 @@ BREAKS = [
      'if rc != 0 or (out.strip() and not isinstance(parse(out), dict)):',
      'if rc != 0:',
      ['Broken.test_a_guard_that_breaks_blocks_by_name_and_hides_nobody']),
-    ('shell part not checked', J,
-     '    if sorted(given) != sorted(',
-     '    if False and sorted(given) != sorted(',
+    ('shell part not checked', J,       # two layers, the names of the variables and the checksum of the lines: both go
+     ['    if sorted(given) != sorted(list(SETTINGS[name]) + ([WORKED[name]] if name in WORKED else [])):\n',
+      '    if not end or not start or hashlib.sha256((text[start:begin] + text[end:]).encode()).hexdigest()[:16] != LAUNCHERS[name]:\n'],
+     ['    if False:\n', '    if not end or not start:\n'],
      ['Broken.test_a_guard_file_that_is_not_whole']),
     ('text after the Python ignored', J,
      'if not end or not start or hashlib.sha256((text[start:begin] + text[end:]).encode()).hexdigest()[:16] != LAUNCHERS[name]:',

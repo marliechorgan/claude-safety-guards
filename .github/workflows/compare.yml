@@ -26,7 +26,7 @@ jobs:
           - {os: ubuntu-latest, part: 5/6}
           - {os: ubuntu-latest, part: 6/6}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -36,7 +36,7 @@ jobs:
           path: base
       - name: Old and new answers
         run: |
-          python3 test-kit/compare-runners.py run base --runner guard-run --out old.jsonl --part "${{ matrix.part }}" --disguised 3000 --workers 4 --seconds 1500
+          python3 test-kit/compare-runners.py run base --runner guard-run --out old.jsonl --part "${{ matrix.part }}" --disguised 3000 --workers 4 --seconds 2400
           python3 test-kit/compare-runners.py run . --runner judge --out new.jsonl --part "${{ matrix.part }}" --disguised 3000 --workers 4 --seconds 1200
           wc -l old.jsonl new.jsonl
       - name: Every difference, both ways

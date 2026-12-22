@@ -252,6 +252,17 @@ def texts():
                                    ("find . -name a \\\n -exec ls {} \\;", None)), 1):
         check("words %d" % n, extras.plain_words(c) == (want or c), extras.plain_words(c))
         check("words %d, a text" % n, bool(extras.further(c)) == bool(want), extras.further(c))
+    for start in ('/usr/bin/find', '/opt/homebrew/bin/bfs', '\\find', 'LC_ALL=C find', 'env LC_ALL=C find', "env -i A='b c' find",
+                  'nice find', 'nice -n 10 find', 'nohup find', 'timeout 60 find', 'timeout -k 5 60s find', 'sudo -n -u me find',
+                  'time -p find', 'caffeinate -i find', 'stdbuf -oL find', 'ionice -c3 nice /usr/bin/find', 'command find', '! find',
+                  'if ! /bin/test'):
+        c = start + " a \\( -name b \\) -prune"
+        check("a search or test behind %r keeps its brackets" % start, extras.plain_words(c) == c, extras.plain_words(c))
+    for start in ('nice -n find git push', 'sudo -u find git push', 'sudo -g wheel -u find git push', 'A=find git push', 'env -u find git push', 'timeout find git push',
+                  'timeout -s find git push', 'xfind git push', './findx git push', 'nice git push find', 'echo find', 'env A=b git push find',
+                  'time git push /usr/bin/find', 'A="$(find .)" git push', 'exec -a find git push', 'stdbuf -o find git push'):
+        c = start + " \\( --force"
+        check("no search or test: %r" % start, extras.plain_words(c) == start + " _ --force", extras.plain_words(c))
     old, extras.MAX_PIECES = extras.MAX_PIECES, 10
     try:
         extras.further("echo `x`\n" * 20)

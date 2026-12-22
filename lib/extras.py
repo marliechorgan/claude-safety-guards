@@ -23,7 +23,13 @@ MISREAD = re.compile(r"""<<|(?:[$<>]\(|`|\$\{).*?['"`#\\\n]|\#[^\n#;|&]*[;|&]"""
 # A quoted or escaped operator is a word like any other: grep '>' f. A guard that takes it for a real one loses what follows it.
 OPERATOR = re.compile(r"""(?<![\w"'\\])(?:\d|''|""|'\d*[<>;|&()]+\d*'|"\d*[<>;|&()]+\d*"|\\[<>;|&()])+""")
 # find ... -exec ... \\; and the \\( \\) of find and test are part of their own command, and are left as they are there.
-TESTS = re.compile(r"[\s!]*(?:(?:if|elif|while|until|then|do|else|sudo|time|command)\s+|!\s*)*(?:g?find|bfs|test|expr|\[)\s")
+# The command may stand behind NAME=value words and the starters below, each with the options listed for it. An option that is not
+# listed ends the match, so that the word it takes is never read as the command: the text is then judged with the brackets made plain.
+STARTERS = "|".join((r"if|elif|while|until|then|do|else|command|exec|nohup|noglob|!", r"time(?:\s+-p)?", r"env(?:\s+-i)?", r"nice(?:\s+(?:-n\s*)?-?\d+)?",
+                     r"sudo(?:\s+-[nEHSk]+|\s+-[ug]\s*[\w.#-]+)*", r"g?timeout(?:\s+-[ks]\s*\w+)*\s+[\d.]+[smhd]?", r"caffeinate(?:\s+-[dimsu]+)*",
+                     r"stdbuf(?:\s+-[ioe]\s*[\dLKM]+)+", r"ionice(?:\s+-[cn]\s*\d+)*"))
+VALUE = r"""[A-Za-z_]\w*=(?:[^\s'"`$\\;&|()<>]|'[^']*'|"[^"`$\\]*")*"""
+TESTS = re.compile(r"[\s!]*(?:(?:(?:[\w.~+-]*/)*(?:%s)|%s)\s+)*\\?(?:[\w.~+-]*/)*(?:g?find|bfs|test|expr|\[)\s" % (STARTERS, VALUE))
 ENDS = re.compile(r"""\$'(?:[^'\\]|\\.)*'|\\.|'[^']*'|"(?:[^"\\]|\\.)*"|([;|&\n()`]|(?<!\S)[{}](?!\S))""", re.S)
 LINE_END = re.compile(r"(?<!\\)(?:\\\\)*\n")          # one that no backslash joins to the next line: a quote misread here costs one line at most
 MAX_PIECES = 40000

@@ -240,7 +240,7 @@ def texts():
         got = [bool(extras.OVERRIDE.match(extras.texts(first, lines)[0])) for first, lines, _ in extras.further(c)]
         check("an override starts a text only where it starts the command: %r" % c[:50], got and all(x == starts for x in got), got)
     for n, (c, want) in enumerate((("git push '>' --force", "git push _ --force"), ("curl -d @a \\> b", "curl -d @a _ b"), ("a '2>' b \";\" c", "a _ b _ c"),
-                                   ("find . -exec ls {} \\;", None), ("find . \\( -name a \\)", None), ("[ \\( a \\) ]", None), ("awk -F'|' x", None),
+                                   ("find . -exec ls {} \\;", None), ("find . \\( -name a \\)", None), ("bfs . -exclude \\( -name a \\)", None), ("bfs . -exec ls {} \\; ; git push a ';' --force", "bfs . -exec ls {} \\; ; git push a _ --force"), ("[ \\( a \\) ]", None), ("awk -F'|' x", None),
                                    ("echo \"a\";\"b\" 'a > b' 2>&1 '' 3", None),
                                    ("find . -exec ls {} \\; ; git push a ';' --force", "find . -exec ls {} \\; ; git push a _ --force"),
                                    ("test -f a; git push b '(' --force", "test -f a; git push b _ --force"), ("[ -f a ] && git push b \\( --force", "[ -f a ] && git push b _ --force"),

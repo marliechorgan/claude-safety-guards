@@ -23,7 +23,7 @@ MISREAD = re.compile(r"""<<|(?:[$<>]\(|`|\$\{).*?['"`#\\\n]|\#[^\n#;|&]*[;|&]"""
 # A quoted or escaped operator is a word like any other: grep '>' f. A guard that takes it for a real one loses what follows it.
 OPERATOR = re.compile(r"""(?<![\w"'\\])(?:\d|''|""|'\d*[<>;|&()]+\d*'|"\d*[<>;|&()]+\d*"|\\[<>;|&()])+""")
 # find ... -exec ... \\; and the \\( \\) of find and test are part of their own command, and are left as they are there.
-TESTS = re.compile(r"[\s!]*(?:(?:if|elif|while|until|then|do|else|sudo|time|command)\s+|!\s*)*(?:g?find|test|expr|\[)\s")
+TESTS = re.compile(r"[\s!]*(?:(?:if|elif|while|until|then|do|else|sudo|time|command)\s+|!\s*)*(?:g?find|bfs|test|expr|\[)\s")
 ENDS = re.compile(r"""\$'(?:[^'\\]|\\.)*'|\\.|'[^']*'|"(?:[^"\\]|\\.)*"|([;|&\n()`]|(?<!\S)[{}](?!\S))""", re.S)
 LINE_END = re.compile(r"(?<!\\)(?:\\\\)*\n")          # one that no backslash joins to the next line: a quote misread here costs one line at most
 MAX_PIECES = 40000

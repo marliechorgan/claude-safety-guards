@@ -9,9 +9,9 @@ import json
 import os
 import shutil
 import sys
-import tempfile
 
 import bounded
+from folder import Folder
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BEGIN, END = "try:\n    ctx = Ctx([SESSION_CWD], {})\n", "\nif not FINDINGS:\n"
@@ -45,7 +45,7 @@ def main(argv):
 
 def one(guard, k, n):
     bad = used = 0
-    with tempfile.TemporaryDirectory(prefix="safety-tests-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None) as base:
+    with Folder(prefix="safety-tests-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None) as base:
         for part in ("guards", "lib"):
             shutil.copytree(ROOT + "/" + part, base + "/" + part, ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(base + "/home/.ssh")

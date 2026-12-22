@@ -28,12 +28,18 @@ jobs:
           - {what: 'random scripts, bash 2', run: 'python3 fuzz/fuzz.py guards "$(command -v bash)" 250 "$((10000 + GITHUB_RUN_NUMBER))" --show 12'}
           - {what: 'random scripts, zsh 1', run: 'python3 fuzz/fuzz.py guards "$(command -v zsh)" 250 "$((11000 + GITHUB_RUN_NUMBER))" --show 12'}
           - {what: 'random scripts, zsh 2', run: 'python3 fuzz/fuzz.py guards "$(command -v zsh)" 250 "$((12000 + GITHUB_RUN_NUMBER))" --show 12'}
-          - {what: 'nothing refused before is allowed, a slice', run: python3 fuzz/weaker.py --slice 12 && python3 fuzz/weaker.py --control}
+          - {what: 'nothing refused before is allowed, a slice, 1 of 6', run: python3 fuzz/weaker.py 1/6 --slice 12}
+          - {what: 'nothing refused before is allowed, a slice, 2 of 6', run: python3 fuzz/weaker.py 2/6 --slice 12}
+          - {what: 'nothing refused before is allowed, a slice, 3 of 6', run: python3 fuzz/weaker.py 3/6 --slice 12}
+          - {what: 'nothing refused before is allowed, a slice, 4 of 6', run: python3 fuzz/weaker.py 4/6 --slice 12}
+          - {what: 'nothing refused before is allowed, a slice, 5 of 6', run: python3 fuzz/weaker.py 5/6 --slice 12}
+          - {what: 'nothing refused before is allowed, a slice, 6 of 6', run: python3 fuzz/weaker.py 6/6 --slice 12}
+          - {what: 'that list goes red on a planted fault', run: python3 fuzz/weaker.py --control}
           - {what: 'a reader that fails, function by function', run: python3 tests/test_reader_faults.py}
           - {what: an open quote, run: 'python3 tests/test_open_quote.py && python3 tests/test_work_grows.py && python3 fuzz/weaker.py --ends && QUOTES=1 python3 fuzz/fuzz.py guards /bin/bash 160 "$((7000 + GITHUB_RUN_NUMBER))" --show 12'}
           - {what: a planted loss is seen, run: bash fuzz/gate-planted.sh}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}

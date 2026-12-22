@@ -5,9 +5,9 @@ import json
 import os
 import shlex
 import sys
-import tempfile
 
 import bounded
+from folder import Folder
 
 ROOT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUARDS = [g + "-guard.sh" for g in "command config egress git listen-bind icloud-walk credential".split()]
@@ -20,7 +20,7 @@ ENDS = ("\necho 'open", '\necho "open', "\necho $(open")
 
 def main():
     bad = n = unread = 0
-    with tempfile.TemporaryDirectory(prefix="safety-tests-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None) as d:
+    with Folder(prefix="safety-tests-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None) as d:
         os.makedirs(d + "/work")
         os.makedirs(d + "/home/Documents")
         env = dict(os.environ, HOME=d + "/home", TMPDIR=d, CLAUDE_SAFETY_LOG_DIR=d + "/logs", CLAUDE_SAFETY_FORCE_PLATFORM="darwin")

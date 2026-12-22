@@ -6,16 +6,16 @@ guards/guard-run.sh as the separate guards do. Nothing in a file is read or prin
 import json
 import os
 import sys
-import tempfile
 
 import bounded
+from folder import Folder
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def main():
     bad = 0
-    with tempfile.TemporaryDirectory(prefix="safety-tests-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None) as base:
+    with Folder(prefix="safety-tests-", dir="/var/tmp" if os.access("/var/tmp", os.W_OK) else None) as base:
         home, work = base + "/home", base + "/work"
         for d in (home + "/.ssh", home + "/.aws", work + "/sub"):
             os.makedirs(d)

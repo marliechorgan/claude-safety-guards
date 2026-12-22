@@ -1404,5 +1404,10 @@
   {"name": "here-document body: escaped", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\n\\$(echo x >> ~/.zshrc)\nEOF"}}, "expect": "allow", "why": "nothing in this body runs"},
   {"name": "here-document body: escaped backticks", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\n\\`echo x >> ~/.zshrc\\`\nEOF"}}, "expect": "allow", "why": "nothing in this body runs"},
   {"name": "here-document body: plain text", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\necho x >> ~/.zshrc\nEOF"}}, "expect": "allow", "why": "nothing in this body runs"},
-  {"name": "here-document body: quoted here-string", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<< '$(echo x >> ~/.zshrc)'"}}, "expect": "allow", "why": "nothing in this body runs"}
+  {"name": "here-document body: quoted here-string", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<< '$(echo x >> ~/.zshrc)'"}}, "expect": "allow", "why": "nothing in this body runs"},
+  {"name": "a pattern in quotes 1", "payload": {"tool_name": "Bash", "tool_input": {"command": "grep -c '^<<<<<<<\\|^>>>>>>>' a.py b.py"}}, "expect": "allow", "why": "a search for merge conflict marks"},
+  {"name": "a pattern in quotes 2", "payload": {"tool_name": "Bash", "tool_input": {"command": "echo \"marks: $(grep -c '^<<<<<<<\\|^>>>>>>>' a.py | tr '\\n' ' ')\""}}, "expect": "allow", "why": "a search for merge conflict marks"},
+  {"name": "a pattern in quotes 3", "payload": {"tool_name": "Bash", "tool_input": {"command": "grep -rn '^<<<<<<< \\|^=======$' src | head"}}, "expect": "allow", "why": "a search for merge conflict marks"},
+  {"name": "a pattern in quotes 4", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat > n.txt <<'EOF'\nabc\nEOF\ngrep -c '^<<<<<<<\\|^>>>>>>>' a.py b.py"}}, "expect": "allow", "why": "a search for merge conflict marks"},
+  {"name": "a pattern in quotes 5", "payload": {"tool_name": "Bash", "tool_input": {"command": "x=$$; grep -c '^<<<<<<<\\|^>>>>>>>' a.py b.py"}}, "expect": "allow", "why": "a search for merge conflict marks"}
 ]

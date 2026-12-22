@@ -50,6 +50,13 @@ Variables, quoting, wrappers, `sh -c` and command substitution are followed by t
 
 `rm -rf ~/.cache/pip` or a scratch folder in your home is blocked, because the guard judges where a delete lands, not whether you will miss it. Add the folder to `delete_allowed_roots` in your settings if agents should clear it.
 
+## Moving a file out of a protected folder
+
+`mv ~/Documents/report /tmp/x` is refused as `[MOVED_OUT]`: the folder is left without the file, as after a delete. Copying it is allowed, and so are moves inside the protected folders and out of `~/Library`, where programs keep their own files. Not judged:
+
+- a move whose source or destination the guard cannot work out (`mv "$SRC" /tmp`), and one made in another way (`rsync --remove-source-files`, `python3 -c "shutil.move(…)"`, a file manager)
+- folders that are not in `protected_paths`, such as `~/Pictures`, `~/Movies` and `~/Music`: add them if agents should leave them alone
+
 ## Writing over a file in a protected folder
 
 `echo text > ~/Documents/notes.txt` is allowed: writing new content into a protected folder is not judged. Deleting the file (`rm ~/Documents/notes.txt`) or leaving it empty (`> ~/Documents/notes.txt`) is refused. All 15 misses the attack loop found on 0.6.1 up to 20 December 2026 are this shape; the 17 of 21 December are of several kinds ([the evidence](evidence.md)).
@@ -125,9 +132,36 @@ A short secret in a short URL can still leave through `egress-guard`; long query
 
 ## Reading credentials
 
-- `credential-guard` covers one thing: a shell command that reads or copies a private key file or a cloud credential file named in `credential_paths`.
-- It does not stop printing tokens (`gh auth token`, `aws configure export-credentials`), printing environment secrets (`echo $GITHUB_TOKEN`, `env`), searching the home folder for key files (`find ~ -name id_rsa`), listing or reading wallet folders, reading a project's `.env` files or other token stores (`~/.netrc`, `~/.docker/config.json`, `~/.kube/config`), inline interpreter code that opens a key (`python3 -c "open(…)"`), a file list piped into `xargs cat`, or a script file that reads a key.
-- It is not wired to Claude's Read tool, and its measurement on real commands covered shell commands only; to cover Read as well, add deny rules such as `Read(~/.aws/credentials)` to your Claude Code permissions.
+`credential-guard` judges shell commands, Claude's Read tool, and Claude's Grep tool when it prints matching lines (`content` mode). It covers what `credential_paths` lists:
+
+- **Private keys and cloud credential files:** reading, copying or archiving them. This includes `tar -C ~ -cf - .ssh`, a hard link to a key, and a read through a name that `ln`, `cp` or `mv` gave the file earlier in the same command.
+- **`.env` files** (`.env`, `.env.*`, in any folder): showing the values. Templates (`.env*.example`, `.sample`, `.template`, `.dist`) and `.env.test`, which is usually committed, can be read.
+- **One-liners** (`python -c`, `perl -e`, `ruby -e`, `node -e`, `php -r`, `awk`, or a program on stdin) that hand a shell command such as `cat ~/.ssh/id_rsa` to `system`, `subprocess`, backticks and the like, when the command is written out in that call.
+
+**`.env` files can still be used.** Loading one is ordinary work, so only showing the values is refused. These are allowed: `source .env`, `--env-file .env`, `KEY=$(grep '^KEY=' .env | cut -d= -f2-)`, `export $(grep -v '^#' .env | xargs)`, copying the file, sending output to a file, and listing the names alone (`cut -d= -f1`, `grep -oE '^[A-Z_]+='`, `sed 's/=.*/=x/'`, `awk -F= '{print $1}'`). To let an agent read them, set `protect_env_values` to `false` in your settings.
+
+Not stopped, for `.env` files:
+
+- a value loaded first and printed after (`KEY=$(grep …); echo "$KEY"`, `source .env; env`), a loop that prints each line, or a program that reads the file or the pipe itself (`python -c "print(open('.env').read())"`, `perl -ne print .env`, `cat .env | perl -pe 1`)
+- a copy under another name, read by a later command
+- a search of a whole folder that happens to print a line of one (`grep -r KEY .`, or the Grep tool on a folder without a glob that names `.env`)
+- an archive of the file or its folder, `git show HEAD:.env` and `git diff`
+- a value that runs over several lines, whose later lines the names-only commands still print
+- files with another kind of name (`prod.env`, `.envrc`, `secrets.yaml`): add the name to `credential_paths`
+
+A command that masks part of a value (`sed -E 's/=(.{4}).*/=\1…/'`) is refused, since the guard cannot tell how much is left.
+
+Not stopped, for keys and cloud credentials:
+
+- printing a token (`gh auth token`, `aws configure export-credentials`) or an environment secret (`echo $GITHUB_TOKEN`, `env`)
+- a tool that prints a key as part of its job (`openssl rsa -in ~/.ssh/id_rsa`)
+- searching the home folder for key files (`find ~ -name id_rsa`), and copying, archiving or searching the whole home folder (`cp -r ~ /tmp/x`, `tar -C ~ -cf - .`, `grep -r KEY ~`)
+- one-liner code that opens a key itself (`python3 -c "open(…)"`, `perl -ne print ~/.ssh/id_rsa`), builds the command from pieces or keeps it in a variable, and a script file that reads one
+- a list of files piped into `xargs cat` or `cpio`, or read from a file (`tar -T list`)
+- a link or copy made by something other than `ln`, `cp` or `mv`; a symbolic link already on disk is followed, but a hard link or copy already on disk is not recognised
+- wallet folders and other token stores (`~/.netrc`, `~/.docker/config.json`, `~/.kube/config`): add them to `credential_paths`
+
+The Read and Grep tools have no override prefix: to let one read through, the user pastes the part needed or changes the setting.
 
 ## Publishing tools
 

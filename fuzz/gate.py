@@ -1,4 +1,4 @@
-"""gate.py cases OLD_ROOT: the first part of the five-minute gate that stands before a round.
+"""gate.py cases OLD_ROOT [GUARD...]: the first part of the five-minute gate that stands before a round.
 
 Every test case of each guard that changed since OLD_ROOT, through judge.py with its start-up cost paid once (fuzz/warm.py). All guards count
 as changed when judge.py or a library did, or the cases themselves. A refusal must be the guard's own: one by judge.py is an error.
@@ -56,8 +56,8 @@ def some(jobs):
     return out
 
 
-def cases(old):
-    names, jobs = changed(old), []
+def cases(old, only=()):
+    names, jobs = list(only) or changed(old), []
     print("changed since the last release: %s" % (", ".join(names) or "no guard"))
     for n in names or warm.SHELL[:1]:                   # with nothing changed one guard is asked, so that this never says nothing
         for f in sorted(glob.glob("%s/tests/%s.*cases.json" % (ROOT, n))):
@@ -74,4 +74,4 @@ def cases(old):
 
 
 if __name__ == "__main__":
-    sys.exit(cases(os.path.abspath(sys.argv[2])))
+    sys.exit(cases(os.path.abspath(sys.argv[2]), sys.argv[3:]))

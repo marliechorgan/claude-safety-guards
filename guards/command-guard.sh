@@ -1677,6 +1677,30 @@ def compute(data):
                     return ("PROTECTED", "`chmod %s` removing access to the home directory" % mode)
         return None
 
+    def below_guarded(r, itself=False):
+        # The protected folder that holds this path, whatever the session is allowed to delete. Not the home folder, which holds
+        # everything, not a control file, and not ~/Library, where programs keep moving their own files.
+        lib = os.path.join(os.path.expanduser("~"), "Library").lower()
+        for p, is_control in all_guarded():
+            q = p.rstrip("/").lower()
+            if not is_control and q not in HOMES and q != lib and (under(r, p) or itself and r.rstrip("/").lower() == q):
+                return p
+        return None
+
+    def taken_out(srcs, dest):
+        # A file or folder that leaves a protected folder is gone from it, as after a delete. A destination that cannot be
+        # worked out is left alone, and so is a move from one protected folder to another place in one.
+        d = resolve(dest) if dest else None
+        if d is None or any(below_guarded(f) or (self_or_ancestor(f, False) or "").rstrip("/").lower() not in HOMES | {""} for f in link_forms(d, dest)):
+            return None
+        for s in srcs:
+            for sp in spellings(s):
+                r = resolve(sp)
+                p = below_guarded(literal_prefix(r) if is_pattern(r) else r, is_pattern(r)) if r and under_guarded(r) else None
+                if p:
+                    return ("MOVED_OUT", "`mv` taking %s out of a protected folder (%s)" % (r, p))
+        return None
+
     def check_relocate(base, args):
         # mv carries a tree away as surely as rm; mv, ln, cp and install can put something
         # else in a control file's place.
@@ -1711,7 +1735,7 @@ def compute(data):
                 if os.path.isfile(r) and not inside_allowed(r) and under_guarded(r):
                     return ("PROTECTED", "`%s` replacing a file inside a protected path (%s)"
                             % (base, r))
-        return None
+        return taken_out(srcs, dest) if base == "mv" else None
 
     def session_folder_itself(vals):
         # `rm -rf .` from the session folder would delete the checkout being worked in. A folder
@@ -3252,6 +3276,9 @@ REMEDY = {
         "command. If the person you are working for wants this "
         "delete, they can let it through once by re-running it as: "
         "CLAUDE_GUARD_OVERRIDE='<why this is safe>' <command>"),
+    "MOVED_OUT": (
+        "DO THIS INSTEAD: copy it (`cp -R`) and leave the original where it is. If it really has to leave the protected "
+        "folder, ask the user to move it."),
     "PROTECTED": (
         "DO THIS INSTEAD: leave this path in place. Protected paths (protected_paths and "
         "control_files in the safety config) are never deleted, moved away, emptied or "

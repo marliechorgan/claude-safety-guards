@@ -89,7 +89,7 @@ def test_doctor(base):
     home, managed, project = tree(base, "clean")
     rc, out = doctor(home, managed, project)
     check("doctor: plugin only is clean", rc == 0 and "RESULT: clean" in out and "TWICE" not in out
-          and "Guards wired: 17 hook entries, 8 of this plugin's 8 guards" in out, out)
+          and "Guards wired: 18 hook entries, 8 of this plugin's 8 guards" in out, out)
 
     # Planted fault: the same guard also wired in the user's settings file.
     home, managed, project = tree(base, "twice")

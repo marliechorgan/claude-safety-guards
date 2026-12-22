@@ -587,6 +587,7 @@ class Judge(object):
 
     def __init__(self, code, raw, name):
         self.code, self.raw, self.name, self.data, self.spelled = code, raw, name, None, None
+        self.piece = False                      # whether the text judged now is a piece, cut from what stood around it
 
     def run(self, raw):
         """Its exit code for one payload. An exception it lets out goes on to the caller."""
@@ -599,7 +600,7 @@ class Judge(object):
             os.dup2(spare, 3)
             os.close(spare)
         try:
-            exec(self.code, {"__name__": "__main__", "__builtins__": __builtins__})
+            exec(self.code, {"__name__": "__main__", "__builtins__": __builtins__, "PIECE": self.piece})
         except SystemExit as e:
             return e.code if isinstance(e.code, int) else 0 if e.code is None else 1
         return 0
@@ -675,7 +676,7 @@ class Judge(object):
         lost = not self.sees(command)
         for one in found:
             first, lines, whole = one
-            self.added = isinstance(one, Added)
+            self.added, self.piece = isinstance(one, Added), not whole
             names = list(dict.fromkeys(x for x in lines if NAMED.fullmatch(x)))
             for text in texts(first, lines):
                 if not self.followed(text):

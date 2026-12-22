@@ -1,28 +1,39 @@
 #!/bin/bash
-# credential-guard.sh: PreToolUse guard for Bash that stops an agent reading or copying private key
-# files and cloud credential files.
+# credential-guard.sh: PreToolUse guard for Bash, Monitor, Read and Grep that stops an agent reading
+# private keys and cloud credentials, and printing .env files.
 #
-# The other guards stop an agent writing, deleting or sending secret files. This one covers the read
-# side for the two kinds of file whose contents are a credential outright: the effect it prevents is
-# a private key or a cloud secret entering the agent's context, a copy or an archive.
+# The other guards stop an agent writing, deleting or sending secret files. This one covers the read side:
+# the effect it prevents is a secret entering the agent's context, or for a key or cloud credential also a
+# copy or an archive.
 #
 #   PRIVATE-KEY        ~/.ssh (everything except config, config.d, known_hosts, authorized_keys,
 #                      allowed_signers, environment, rc and *.pub) and ~/.gnupg private keys
 #   CLOUD-CREDENTIALS  ~/.aws/credentials, sso and cli caches; ~/.azure tokens; ~/.config/gcloud
 #                      credentials and tokens; ~/.oci (except config.d and *.pub)
-#   CREDENTIAL-FILE    any other entry a user adds to the credential_paths setting
+#   CREDENTIAL-FILE    any other folder/name entry a user adds to the credential_paths setting
+#   SECRET-FILE        an entry with no folder: a file of that name anywhere. By default .env and .env.*,
+#                      except the templates .env*.example, .sample, .template and .dist, and .env.test
 #
 # "Read" means a command whose job is to put file contents on stdout, into a copy or into an archive:
-# cat head tail less bat strings xxd od base64 cut sort diff ..., grep rg ag ack, sed awk jq yq,
-# cp install rsync ditto scp, tar/zip/7z create, curl/wget uploads (-d @f, -F f=@f, -T f), a < redirect
-# and find -exec with one of those. Reading the folder itself (cp -r ~/.ssh, tar ~/.aws) counts too.
+# cat head tail less bat strings xxd od base64 gzip cut sort diff dd ..., grep rg ag ack, sed awk jq yq,
+# cp install rsync ditto scp ln (a hard link is a copy), tar/zip/7z/pax create, curl/wget uploads
+# (-d @f, -F f=@f, -T f), a < redirect and find -exec with one of those. Reading the folder itself
+# (cp -r ~/.ssh, tar -C ~ -cf - .ssh) counts too.
 # Commands that use a key without showing it (ssh -i, scp -i, ssh-add, ssh-keygen, git, chmod, ls,
 # stat, source) are not reads, and neither are grep -c/-q/-l, which print no line of the file.
 #
-# Judged on the RESOLVED path: ~, $HOME, variables set earlier in the command, cd, quoting, braces,
-# symlinks on disk, wrappers (sudo, env, timeout, ...), sh -c, eval, $(...), find -exec and xargs.
+# A SECRET-FILE is refused only when its values would be shown, because loading one is ordinary work.
+# Allowed: source .env, --env-file, KEY=$(grep ^KEY= .env | cut -d= -f2-), export $(... .env ...), a copy,
+# output sent to a file, a pipeline that ends in something other than a text filter (| shasum, | docker ...),
+# and commands that print the names alone (cut -d= -f1, grep -o '^[A-Z_]*=', sed 's/=.*/=x/', awk -F= '{print $1}').
+#
+# Judged on the RESOLVED path: ~, $HOME, variables set earlier in the command, cd, tar -C, quoting, braces,
+# symlinks on disk, second names given earlier in the same command by ln, cp, mv or > (SECRET-FILE copies),
+# wrappers (sudo, env, timeout, ...), sh -c, eval, $(...), find -exec, xargs, and a shell command written out
+# in the call that runs it in python -c, perl -e, ruby -e, node -e, php -r or awk code (system, subprocess, backticks).
 # A path that cannot be resolved is allowed unless its visible tail names a protected file under the
-# home folder ($X/.ssh/id_rsa).
+# home folder ($X/.ssh/id_rsa), or a protected file name ($X/.env).
+# The Read tool's file and the Grep tool's path and glob (when it shows lines) are judged the same way.
 #
 # The protected files come from the credential_paths setting (see CONTRACT.md). Each entry is a file
 # pattern `folder/name`: a read of the folder itself, or of anything whose first name below the folder
@@ -31,10 +42,7 @@
 # and an extension pattern (*.pub) also matches a file's own name at any depth. An empty list switches
 # the guard off.
 #
-# Not caught: printing tokens (gh auth token, aws configure export-credentials), printing environment
-# secrets, searching the home folder for key files, wallet folders, project .env files, other token
-# stores (~/.netrc, ~/.docker/config.json, ~/.kube/config), find ... | xargs cat across a pipe, a script
-# file or inline interpreter code that opens a key, and the Read tool (this guard is wired to Bash only).
+# Not caught: docs/limits.md, "Reading credentials", has the list.
 #
 # The shell reader (tokenizer, heredocs, wrapper stripping, scan loop) is copied from config-guard.sh.
 # Contract (CONTRACT.md): exit 0 allows, exit 2 blocks with a message on stderr. A command it cannot
@@ -320,11 +328,13 @@ except Exception:                   # RecursionError too: Python 3.9 stops at ab
     sys.exit(2)
 check_size(data)
 
-if (data.get("tool_name") or "") not in ("Bash", "Monitor"):
+TOOL = data.get("tool_name") or ""
+if TOOL not in ("Bash", "Monitor", "Read", "Grep"):
     allow()
+SHELL_TOOL = TOOL in ("Bash", "Monitor")
 ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
-cmd = ti.get("command") or ""
-if not isinstance(cmd, str) or not cmd.strip():
+cmd = (ti.get("command") or "") if SHELL_TOOL else ""
+if SHELL_TOOL and (not isinstance(cmd, str) or not cmd.strip()):
     allow()
 PERL_ENV[0] = perl_env_named(cmd)     # a PERL* variable: perl may run code before exec
 
@@ -342,7 +352,7 @@ def fold(p):
 
 
 # ---------------------------------------------------------------- what is a credential file
-PRIV, CLOUD, OTHER = "PRIVATE-KEY", "CLOUD-CREDENTIALS", "CREDENTIAL-FILE"
+PRIV, CLOUD, OTHER, SECRET = "PRIVATE-KEY", "CLOUD-CREDENTIALS", "CREDENTIAL-FILE", "SECRET-FILE"
 # Used only when lib/safety-config.py cannot be read; keep in step with its credential_paths default.
 DEFAULT_PATHS = [
     "~/.ssh/*", "!~/.ssh/config", "!~/.ssh/config.d", "!~/.ssh/*known_hosts*", "!~/.ssh/authorized_keys",
@@ -353,6 +363,7 @@ DEFAULT_PATHS = [
     "~/.config/gcloud/credentials.db", "~/.config/gcloud/access_tokens.db",
     "~/.config/gcloud/application_default_credentials.json", "~/.config/gcloud/legacy_credentials",
     "~/.oci/*", "!~/.oci/config.d", "!~/.oci/*.pub",
+    ".env", ".env.*", "!.env*.example", "!.env*.sample", "!.env*.template", "!.env*.dist", "!.env.test",
 ]
 CLASS_OF = {".ssh": PRIV, ".gnupg": PRIV, ".aws": CLOUD, ".azure": CLOUD, ".config/gcloud": CLOUD, ".oci": CLOUD}
 
@@ -375,14 +386,20 @@ def under_home(p):
     return None
 
 
+NAMED = ([], [])      # entries with no folder: (file names protected in any folder, exempt names)
+
+
 def build_stores():
     # {folder: [folder spellings (folded parts), positive names, exempt names, class, folder itself protected]}
     stores = {}
     for e in entries():
         neg = e.startswith("!")
+        if "/" not in e and e.strip("!~"):
+            NAMED[neg].append(fold(e[neg:]))
+            continue
         p = os.path.expanduser(e[1:] if neg else e)
         if not p.startswith("/"):
-            continue                  # only absolute and ~/ entries are understood
+            continue                  # only names, absolute and ~/ entries are understood
         p = os.path.normpath(p)
         folder, name = os.path.dirname(p), os.path.basename(p)
         if not name or folder == p:
@@ -400,7 +417,7 @@ def build_stores():
 
 
 STORES = build_stores()
-if not STORES:
+if not STORES and not NAMED[0]:
     allow()
 
 
@@ -445,25 +462,41 @@ def variants(path):
     return out
 
 
+def named_hit(path):
+    # a file protected by its name alone. Never a folder of that name (a virtualenv called .env), and a
+    # wildcard matches a dot file only when it starts with a dot, as in the shell.
+    names = [fold(os.path.basename(v)) for v in variants(path)]
+    if any(fnmatch.fnmatch(names[-1], g) for g in NAMED[1]) or os.path.isdir(path):
+        return None
+    return any(name_match(n, [g]) for n in names if n for g in NAMED[0] if n[0] == "." or g[0] != ".")
+
+
 def classify_read(path):
     # (class, what) for one absolute path that a command reads, or None
     for v in variants(path):
         r = store_hit(v)
         if r:
             return r, v
+    if named_hit(path):
+        return SECRET, path
     return None
+
+
+NOWHERE = "/folder-not-known"      # stands for a current folder that cannot be worked out
 
 
 def tail_hit(text):
     # an operand with an unresolved expansion: judge the visible tail after the last one, as if under home
-    m = re.split(r"\$\{[^}]*\}|\$\w+|\$\(|`", text)
-    tail = m[-1] if m else text
+    m = re.split(r"\$\{[^}]*\}|\$\w+|\$\([^()]*\)|`[^`]*`|\$\(|`", text)
+    tail = m[-1].lstrip(")") if m else text
     if not tail or tail == text:
         return None
     t = tail.strip("\"'").lstrip("/")
     if not t:
         return None
     r = store_hit(os.path.join(HOME, t))
+    if not r and tail.startswith("/") and named_hit(os.path.join(NOWHERE, t)):
+        r = SECRET
     if r:
         return r, "..." + "/" + t
     return None
@@ -717,15 +750,17 @@ def var_value(text, env):
 
 
 class Ctx(object):
-    def __init__(self, cwds, env, written=None):
+    def __init__(self, cwds, env, written=None, links=None, used=False):
         self.cwds = list(cwds)
         self.env = dict(env)
         self.written = {} if written is None else written   # file written from a heredoc body -> body
+        self.links = {} if links is None else links         # a file's second name, given in this command -> its first names
+        self.used = used                                    # inside a $(...) whose text is used, not printed
         self.pending_cd = None
 
-    def child(self):
+    def child(self, used=False):
         # a subshell: sees the parent's cwd and variables, and its cd does not leak back
-        return Ctx(self.cwds, self.env, self.written)
+        return Ctx(self.cwds, self.env, self.written, self.links, self.used or used)
 
 
 
@@ -754,7 +789,10 @@ FINDINGS = []
 
 
 def add(cls, why, verb):
-    FINDINGS.append((cls, why, verb))
+    # lib/extras.py sets PIECE while it judges a piece by itself. Whether a .env value is shown or only used depends on what stood
+    # around it, KEY=$(grep ...), so the whole command and its whole lines decide that. A key is refused in a piece as well.
+    if not (cls == SECRET and globals().get("PIECE")):
+        FINDINGS.append((cls, why, verb))
 
 
 def brace_expand(t, limit=32):
@@ -778,23 +816,82 @@ def paths_of(text, ctx):
     return [os.path.normpath(os.path.join(c, v)) for c in (ctx.cwds or [])]
 
 
-def judge_word(w, ctx, verb):
-    # one operand word that the command reads
+def word(text):
+    w = Word()
+    w.text = w.raw = text
+    return w
+
+
+def places(text, ctx):
+    # as paths_of, but a relative name in an unknown folder is placed in NOWHERE instead of nowhere at all
+    ps = paths_of(text, ctx)
+    v = None if ps or ctx.cwds else var_value(text, ctx.env)
+    return ps or ([os.path.normpath(os.path.join(NOWHERE, v))] if v else [])
+
+
+def link_key(p):
+    return fold(os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p)))
+
+
+def classify_linked(path, ctx):
+    # classify_read of a path, and of what it names once the second names this command gave are followed
+    todo, seen = [path], set()
+    while todo and len(seen) < 256:
+        p = todo.pop()
+        if p in seen:
+            continue
+        seen.add(p)
+        r = classify_read(p)
+        if r:
+            return r
+        k = link_key(p) if ctx.links else ""
+        for link, firsts in ctx.links.items():
+            if k == link or k.startswith(link + "/") or (GLOBCH.search(k) and fnmatch.fnmatch(link, k)):
+                todo += [os.path.normpath(f + (p[len(p) - len(k) + len(link):] if k.startswith(link + "/") else ""))
+                         for f in firsts]
+    return None
+
+
+def judge_word(w, ctx, verb, copying=False):
+    # one operand word that the command reads (copying: into a file or an archive, not onto the screen)
     text = w.text if isinstance(w, Word) else w
     if not text or text.startswith("\0") or text == "-":
         return
     for t in brace_expand(text):
-        ps = paths_of(t, ctx)
-        if not ps:
-            r = tail_hit(t)
-            if r:
-                add(r[0], r[1], verb)
-            continue
-        for p in ps:
-            r = classify_read(p)
-            if r:
-                add(r[0], r[1], verb)
-                break
+        found = [r for r in (classify_linked(p, ctx) for p in places(t, ctx)) if r]
+        if not found and not ctx.cwds and var_value(t, ctx.env):
+            found = [classify_read(os.path.normpath(os.path.join(HOME, var_value(t, ctx.env))))]    # .ssh/id_rsa after cd "$X"
+        r = found[0] if found else tail_hit(t) if not paths_of(t, ctx) else None
+        if r and not (r[0] == SECRET and (copying or ctx.used)):
+            add(r[0], r[1], verb)
+
+
+def do_link(verb, args, ctx):
+    # ln, cp and mv give a file a second name: remember it, so a later read of that name is judged as a
+    # read of the first. A hard link to a key is a copy no later command could recognise, so it is judged here.
+    sym = verb in ("ln", "gln") and any(a.text == "--symbolic" or re.match(r"-[A-Za-z]*s", a.text) for a in args)
+    tdir = None
+    for k2, a in enumerate(args):
+        if a.text in ("-t", "--target-directory") and k2 + 1 < len(args):
+            tdir = args[k2 + 1].text
+        elif a.text.startswith("--target-directory="):
+            tdir = a.text.split("=", 1)[1]
+    ops = operands(args, {"-t", "--target-directory", "-S", "--suffix"})
+    if tdir is None:
+        tdir = ops.pop().text if len(ops) > 1 else "."
+        into = len(ops) != 1 or tdir.endswith("/")
+    else:
+        into = True
+    for src in ops:
+        if verb in ("ln", "gln", "link") and not sym:
+            judge_word(src, ctx, verb, copying=True)
+        for d in places(tdir, ctx):
+            v = var_value(src.text, ctx.env) or ""
+            link = os.path.join(d, os.path.basename(v.rstrip("/"))) if into or os.path.isdir(d) else d
+            # a symbolic link's relative target starts from the folder the link is in
+            firsts = [os.path.normpath(os.path.join(os.path.dirname(link), v))] if sym and v else places(src.text, ctx)
+            if len(ctx.links) < 64:
+                ctx.links.setdefault(link_key(link), []).extend(firsts)
 
 
 def root_paths(words, ctx):
@@ -806,7 +903,7 @@ def root_paths(words, ctx):
 
 CAT_LIKE = {"cat", "tac", "head", "tail", "less", "more", "most", "bat", "batcat", "nl", "strings", "xxd", "hexdump",
             "od", "base64", "b64encode", "uuencode", "cut", "sort", "uniq", "paste", "column", "fold", "fmt", "rev",
-            "plutil", "diff", "cmp", "vimdiff", "pr", "expand", "unexpand", "tee_"}
+            "plutil", "diff", "cmp", "vimdiff", "pr", "expand", "unexpand", "tee_", "gzip", "bzip2", "xz", "zstd"}
 VALOPTS = {"head": {"-n", "-c", "--lines", "--bytes"}, "tail": {"-n", "-c", "--lines", "--bytes"},
            "cut": {"-d", "-f", "-c", "-b"}, "sort": {"-k", "-t", "-o", "-S", "-T"}, "strings": {"-n", "-t", "-e"},
            "xxd": {"-l", "-s", "-c", "-g", "-o"}, "hexdump": {"-n", "-s", "-e", "-f"},
@@ -818,6 +915,8 @@ GREP_VAL = {"-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file"
             "--exclude", "--exclude-dir", "--context", "--after-context", "--before-context", "-g", "--glob",
             "-t", "--type", "-T", "--type-not", "--max-depth"}
 SCRIPTERS = {"sed", "gsed", "awk", "gawk", "mawk", "jq", "yq"}
+FILTERS = CAT_LIKE | GREPS | SCRIPTERS | {"tr", "tee", "dd", "iconv"}      # pass what they read on to stdout
+PRINTERS = {"echo", "printf", "print"}
 COPY_READERS = {"cp", "gcp", "install", "ginstall", "rsync", "ditto", "scp"}
 COPY_VAL = {"cp": {"-t", "--target-directory", "-S", "--suffix"}, "scp": {"-i", "-F", "-o", "-P", "-l", "-c", "-J", "-S", "-D"},
             "rsync": {"-e", "--rsh", "--exclude", "--include", "--filter", "-f", "--backup-dir", "--exclude-from",
@@ -825,10 +924,56 @@ COPY_VAL = {"cp": {"-t", "--target-directory", "-S", "--suffix"}, "scp": {"-i", 
             "install": {"-m", "-o", "-g", "-S", "-t", "--target-directory"}, "ditto": {}}
 
 
-def do_grep(verb, args, ctx):
+# One piece of a pattern that matches names only, and a grep -o pattern made of them: ^[A-Z_]+=, ^(A|B)=, ^A_[A-Z]*\|^B_[A-Z]*
+ATOM = r"(?:\[[\w-]+\]|\[\^=\]|\\[ws+?]|[\w*+?#])"
+NAME = r"\^(?:%s|\\?\((?:%s|\\?\|)*\\?\))*=?" % (ATOM, ATOM)
+NAME_PATTERN = re.compile(NAME + r"(?:\\?\|" + NAME + r")*\Z")
+# A sed script whose first act on each line it prints is to drop or replace everything after the =
+SED_MASK = re.compile(r"(?:/[^/]*/d\s*;\s*)*s([/|#,:])(?:=\.[*+]\1|\^\\?\(" + ATOM + r"+=?\\?\)=?\.\*\1\\1)"
+                      r"(?:(?!\1)[^\\&\n])*\1[gp]*\s*(?:;|\Z)")
+
+
+def hides_values(verb, args):
+    # True when the output cannot hold a value from NAME=value lines: a count, a yes or no, or the names alone.
+    # (A value that runs over several lines still shows its later lines: docs/limits.md.)
+    ts = [a.text for a in args]
+    line = " " + " ".join(ts) + " "
+    if verb in GREPS:
+        quiet, only, pats = grep_parts(verb, args)[:3]
+        return quiet or bool(only and pats and all(NAME_PATTERN.match(p) for p in pats))
+    if verb == "cut":
+        return bool(re.search(r" (?:-d ?|--delimiter[= ])= ", line) and re.search(r" (?:-f ?|--fields[= ])1 ", line)
+                    and "--complement" not in ts)
+    if verb in ("sed", "gsed"):
+        script = next((ts[k + 1] for k, t in enumerate(ts[:-1]) if t in ("-e", "--expression")), None)
+        return bool(SED_MASK.match(script or next((t for t in ts if not t.startswith("-")), "")))
+    if verb.endswith("awk"):
+        prog = next((t for t in ts if "{" in t), "")
+        rest = re.sub(r"length\(\$\d+\)|\$\d+\s*[!=]=\s*\"\"", "", prog)
+        return bool(re.search(r" -F ?= ", line) and re.fullmatch(r"[^{}]*\{[^{}]*\}\s*", rest)
+                    and set(re.findall(r"\$\w*", rest)) == {"$1"} and not re.search(r"\bprint\s*(?:[;}]|\Z)", rest))
+    return False
+
+
+def passes_on(verb, args):
+    # True when the command writes what it reads to stdout
+    if verb == "xargs":
+        return all(a.text.startswith("-") or a.text in PRINTERS for a in args[:1])
+    return verb in FILTERS
+
+
+def drop_secret(start, end):
+    # findings about a file whose values turned out not to be shown; returns their paths
+    gone = [f[1] for f in FINDINGS[start:end] if f[0] == SECRET]
+    FINDINGS[start:end] = [f for f in FINDINGS[start:end] if f[0] != SECRET]
+    return gone
+
+
+def grep_parts(verb, args):
+    # -> (prints no line, -o, patterns, file words, include globs)
     # grep -q/-c/-l (and rg's -q/-c/-l) print no line of the file, so they are not reads
     short_quiet = "qcl" if verb in ("rg", "ag", "ack") else "qclL"
-    explicit, quiet = False, False
+    explicit, quiet, only, globs = False, False, False, []
     ops, pats, k = [], [], 0
     while k < len(args):
         t = args[k].text
@@ -846,9 +991,14 @@ def do_grep(verb, args, ctx):
             k += 1
             continue
         if t in GREP_VAL and k + 1 < len(args):
+            if t in ("--include", "-g", "--glob"):
+                globs.append(args[k + 1].text)
             k += 2
             continue
         if t.startswith("--"):
+            only = only or t == "--only-matching"
+            if t.startswith(("--include=", "--glob=")):
+                globs.append(t.split("=", 1)[1])
             if t in ("--quiet", "--silent", "--count", "--files-with-matches") or (
                     verb not in ("rg", "ag", "ack") and t == "--files-without-match"):
                 quiet = True
@@ -856,6 +1006,7 @@ def do_grep(verb, args, ctx):
             continue
         if t.startswith("-") and len(t) > 1 and not args[k].quoted:
             letters = t[1:]
+            only = only or "o" in letters
             if any(c in short_quiet for c in letters):
                 quiet = True
             if letters[-1] == "e" and k + 1 < len(args):
@@ -871,10 +1022,15 @@ def do_grep(verb, args, ctx):
         ops.append(args[k])
         k += 1
     if not explicit and ops:
-        ops = ops[1:]       # the first operand is the pattern
+        pats, ops = [ops[0].text], ops[1:]       # the first operand is the pattern
+    return quiet, only, pats, ops, globs
+
+
+def do_grep(verb, args, ctx):
+    quiet, only, pats, ops, globs = grep_parts(verb, args)
     if quiet:
         return
-    for w in ops:
+    for w in ops + [word(g) for g in globs if not g.startswith("!")]:
         judge_word(w, ctx, verb)
 
 
@@ -916,33 +1072,57 @@ def do_copy(verb, args, ctx):
     for s in srcs:
         if verb in ("scp", "rsync") and re.match(r"[^/~$.][^/]*:", s.text):
             continue
-        judge_word(s, ctx, verb)
+        judge_word(s, ctx, verb, copying=target_dir or not ops[-1].text.startswith("/dev/"))
+
+
+def tar_members(args):
+    # [(the -C folders in force, operand)] for a tar that creates or adds to an archive, else []
+    creating, dirs, take, out = False, [], [], []
+    for k, a in enumerate(args):
+        t = a.text
+        if take:
+            if take.pop(0) == "C":
+                dirs = dirs + [t]
+        elif t.startswith("--"):
+            name, eq, val = t.partition("=")
+            if name in ("--append", "--update") or (len(name) > 4 and "--create".startswith(name)):
+                creating = True
+            elif name == "--cd" or (len(name) > 5 and "--directory".startswith(name)):
+                dirs, take = (dirs + [val], []) if eq else (dirs, ["C"])
+            elif not eq and name in ("--file", "--files-from", "--exclude", "--exclude-from", "--transform",
+                                     "--use-compress-program", "--format", "--include"):
+                take = ["-"]
+        elif k == 0 or (t.startswith("-") and len(t) > 1):
+            letters = t.lstrip("-")
+            for j, c in enumerate(letters):
+                if c in "cru":
+                    creating = True
+                elif c in "fCTXbHVKNgLIF":
+                    if not t.startswith("-"):
+                        take.append(c)          # tar cfC FILE FOLDER: the values follow in order
+                        continue
+                    if not letters[j + 1:]:
+                        take = [c]
+                    elif c == "C":
+                        dirs = dirs + [letters[j + 1:]]
+                    break
+        else:
+            out.append((dirs, a))
+    return out if creating else []
 
 
 def do_archive(verb, args, ctx):
     ops = []
     if verb in ("tar", "gtar", "bsdtar"):
-        first = args[0].text if args else ""
-        creating = (re.match(r"-?[A-Za-z]*c", first) and not first.startswith("--")) or any(
-            a.text == "--create" for a in args)
-        if not creating:
-            return
-        skip = False
-        for k, a in enumerate(args):
-            t = a.text
-            if skip:
-                skip = False
-                continue
-            if k == 0 and not t.startswith("--"):
-                if "f" in t:
-                    skip = True
-                continue
-            if t in ("-f", "--file", "-C", "--directory", "-T", "--files-from", "-X", "--exclude-from") or t == "--exclude":
-                skip = True
-                continue
-            if t.startswith("-") and not a.quoted:
-                continue
-            ops.append(a)
+        for dirs, w in tar_members(args):
+            at = ctx.child()
+            for d in dirs:
+                at.cwds = paths_of(d, at)
+            judge_word(w, at, verb, copying=True)
+        return
+    if verb == "pax":
+        if any(re.match(r"-[a-z]*w", a.text) for a in args):
+            ops = operands(args, {"-f", "-x", "-s", "-b", "-o"})
     else:
         raw = operands(args, {"-x", "-i", "-P", "-p", "-t", "-b", "-n"})
         if verb == "zip" or verb == "gzip":
@@ -950,7 +1130,33 @@ def do_archive(verb, args, ctx):
         else:
             ops = raw[2:]
     for w in ops:
-        judge_word(w, ctx, verb)
+        judge_word(w, ctx, verb, copying=True)
+
+
+# A call in another language that hands its text to a shell, still open at the end of the match, and a string literal
+RUNS_SHELL = re.compile(r"(?i)\b(?:system|popen\w*|exec\w*|spawn\w*|run|call|check_call|check_output|getoutput|getstatusoutput|"
+                        r"shell_exec|passthru)\b[^;)]{0,400}\Z")
+CODE_LIT = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"|`[^`\n]*`|(?:%x|\bqx|%q|\bqq?)\s*[({\[][^)}\]\n]*[)}\]]")
+CODE_HOME = re.compile(r"\$ENV\{['\"]?HOME['\"]?\}|#\{(?:Dir\.home|ENV\[['\"]HOME['\"]\])\}")
+
+
+def do_code(verb, code, ctx, depth):
+    # python -c, ruby -e, awk ...: a shell command spelled out in a literal, or an argument list of literals
+    code, lits = CODE_HOME.sub("$HOME", code), []
+    for m in CODE_LIT.finditer(code):
+        t = m.group(0)
+        if (RUNS_SHELL.search(code[max(0, m.start() - 420):m.start()]) or t.startswith(("%x", "qx"))
+                or (t[0] == "`" and verb.startswith(("ruby", "perl", "php")))
+                or (verb.endswith("awk") and re.compile(r"\s*\|\s*getline").match(code, m.end()))):
+            lits.append(re.sub(r"\\(['\"])", r"\1", re.sub(r"\A(?:%?\w+\s*)?.|.\Z", "", t, flags=re.S)))
+    for k, t in enumerate(lits):
+        try:
+            if re.search(r"\s", t):
+                scan(t, ctx.child(), depth + 1)
+            elif os.path.basename(t) in FILTERS | COPY_READERS:
+                scan(" ".join(shlex.quote(x) for x in lits[k:k + 16]), ctx.child(), depth + 1)
+        except ValueError:
+            continue                    # a literal that is not shell text
 
 
 def do_curl(verb, args, ctx):
@@ -981,9 +1187,7 @@ def do_curl(verb, args, ctx):
         elif t in DATA and val.startswith("@"):
             path = val[1:]
         if path and path != "-":
-            w = Word()
-            w.text = w.raw = path
-            judge_word(w, ctx, verb)
+            judge_word(word(path), ctx, verb)
 
 
 def do_find(args, ctx, depth):
@@ -993,10 +1197,12 @@ def do_find(args, ctx, depth):
     while k < len(args) and not (args[k].text.startswith("-") or args[k].text in ("(", "!", ")")):
         roots.append(args[k])
         k += 1
-    execs, j = [], k
+    execs, names, j = [], [], k
     while j < len(args):
         t = args[j].text
         if t in ("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename") and j + 1 < len(args):
+            if t in ("-name", "-iname") and args[j - 1].text not in ("!", "-not"):
+                names.append(args[j + 1].text)
             j += 2
             continue
         if t in ("-exec", "-execdir", "-ok", "-okdir"):
@@ -1014,9 +1220,9 @@ def do_find(args, ctx, depth):
         ev = os.path.basename(ex[0].text)
         if ev in CAT_LIKE or ev in GREPS or ev in SCRIPTERS or ev in COPY_READERS or ev in ("tar", "zip", "curl", "wget"):
             # the reader runs on every file below the start, so a start inside (or equal to) a protected folder is a read
-            for p in rps:
-                r = classify_read(p)
-                if r:
+            for p in rps + [os.path.join(p, n) for p in rps for n in names]:
+                r = classify_linked(p, ctx)
+                if r and not (r[0] == SECRET and (ctx.used or ev in COPY_READERS or hides_values(ev, ex[1:]))):
                     add(r[0], r[1], "find -exec " + ev)
         run_statement(ex, [], ctx, None, None, depth + 1)
 
@@ -1061,6 +1267,23 @@ def judge_command(verb, args, ctx, stdin_body, depth):
         elif stdin_body is not None:
             scan(stdin_body, ctx.child(), depth + 1)
         return
+    if INTERPRETER.match(verb) or verb == "php":
+        for k2, a in enumerate(args):
+            m = re.match(r"-[A-Za-z0-9]*[ceEpr]\Z|--(?:eval|print)\Z", a.text)
+            glued = None if m else re.match(r"(?:--eval=|-[A-Za-z]{0,3}?[ceEr])(.+)", a.text, re.S)
+            if glued or (m and k2 + 1 < len(args)):
+                do_code(verb, glued.group(1) if glued else args[k2 + 1].text, ctx, depth)
+        if stdin_body is not None:
+            do_code(verb, stdin_body, ctx, depth)
+        return
+    if verb in ("ln", "gln", "link", "cp", "gcp", "mv", "gmv"):
+        do_link(verb, args, ctx)
+    if verb == "dd":
+        for a in args:
+            if a.text.startswith("if="):
+                judge_word(word(a.text[3:]), ctx, verb, copying=any(
+                    x.text.startswith("of=") and not x.text.startswith("of=/dev/") for x in args))
+        return
     if verb == "xargs":
         k2 = 0
         while k2 < len(args) and args[k2].text.startswith("-"):
@@ -1083,12 +1306,15 @@ def judge_command(verb, args, ctx, stdin_body, depth):
         do_grep(verb, args, ctx)
         return
     if verb in SCRIPTERS:
+        if verb.endswith("awk"):
+            for a in args:
+                do_code(verb, a.text, ctx, depth)
         do_script_reader(verb, args, ctx)
         return
     if verb in COPY_READERS:
         do_copy(verb, args, ctx)
         return
-    if verb in ("tar", "gtar", "bsdtar", "zip", "7z", "7za", "7zr"):
+    if verb in ("tar", "gtar", "bsdtar", "zip", "7z", "7za", "7zr", "pax"):
         do_archive(verb, args, ctx)
         return
     if verb in ("curl", "wget"):
@@ -1099,16 +1325,27 @@ def judge_command(verb, args, ctx, stdin_body, depth):
         return
 
 
+def head_name(words):
+    # the command a statement runs, by a quick look past assignments and wrappers ("" when there is none)
+    return next((b for b in (os.path.basename(w.text) for w in words)
+                 if b != "env" and b not in WRAPPERS and not re.match(r"[A-Za-z_]\w*\+?=", b)), "")
+
+
+LAST = []      # the last command run_statement judged: [verb, args]
+
+
 def run_statement(words, redirs, ctx, stdin_body, piped_text, depth):
+    head0 = head_name(words)
     for w in words:
         for sub in w.subs:
-            scan(sub, ctx.child(), depth + 1)
+            scan(sub, ctx.child(used=head0 not in PRINTERS), depth + 1)
     for op, fd, tw in redirs:
         for sub in tw.subs:
-            scan(sub, ctx.child(), depth + 1)
+            scan(sub, ctx.child(used=bool(head0) and head0 not in FILTERS), depth + 1)
     for op, fd, tw in redirs:
         if op == "<" and fd in ("", "0"):
-            judge_word(tw, ctx, "a < redirect")
+            # a loop or a program that takes a .env on stdin loads it; cat < .env shows it
+            judge_word(tw, ctx, "a < redirect", copying=bool(head0) and head0 not in FILTERS and head0 != "xargs")
     k, assigns = 0, []
     while k < len(words):
         t = words[k].text
@@ -1180,10 +1417,10 @@ def run_statement(words, redirs, ctx, stdin_body, piped_text, depth):
         # a command word held in a variable this command set: judge the command it names
         hv = var_value(head.text, ctx.env)
         if hv and not re.search(r"\s", hv):
-            head = Word()
-            head.text = head.raw = hv
+            head = word(hv)
             rest = [head] + rest[1:]
     judge_command(os.path.basename(head.text), rest[1:], ctx, stdin_body, depth)
+    LAST[:] = [os.path.basename(head.text), rest[1:]]
 
 
 
@@ -1196,12 +1433,27 @@ def scan(text, ctx, depth=0):
     stmt_words, redirs, stdin_body = [], [], None
     pipe_text, last_op = None, None
     prev_printed = []
+    pipe_start = len(FINDINGS)          # the first finding of the pipeline being read
 
     def flush(op):
-        nonlocal stmt_words, redirs, stdin_body, pipe_text, prev_printed
+        nonlocal stmt_words, redirs, stdin_body, pipe_text, prev_printed, pipe_start
         feed = pipe_text
         if stmt_words or redirs:
+            before = len(FINDINGS)
+            LAST[:] = []
             run_statement(stmt_words, redirs, ctx, stdin_body, feed, depth)
+            # A SECRET-FILE counts only when its values reach the screen: not when this stage prints no value,
+            # nor when it takes the stage before it as input for something that is not a text filter.
+            into = [tw.text for o, fd, tw in redirs if o in (">", ">>", ">|") and fd in ("", "1", "&")
+                    and (tw.text == "/dev/null" or not tw.text.startswith("/dev/"))]
+            if into:
+                gone = drop_secret(pipe_start, len(FINDINGS))
+                for p in places(into[-1], ctx):
+                    ctx.links.setdefault(link_key(p), []).extend(g for g in gone if g.startswith("/"))
+            elif LAST and hides_values(*LAST):
+                drop_secret(pipe_start, len(FINDINGS))
+            elif LAST and feed is not None and not passes_on(*LAST):
+                drop_secret(pipe_start, before)
         if getattr(ctx, "pending_cd", None) is not None:
             new = ctx.pending_cd
             ctx.pending_cd = None
@@ -1222,6 +1474,7 @@ def scan(text, ctx, depth=0):
             pipe_text = printed
         else:
             pipe_text = None
+            pipe_start = len(FINDINGS)
         stmt_words, redirs, stdin_body = [], [], None
 
     k, saved = 0, []
@@ -1230,9 +1483,9 @@ def scan(text, ctx, depth=0):
         if t[0] == "OP":
             flush(t[1])
             if t[1] == "(":
-                saved.append(list(ctx.cwds))     # a subshell's cd does not outlive it
+                saved.append((list(ctx.cwds), len(FINDINGS)))     # a subshell's cd does not outlive it
             elif t[1] == ")" and saved:
-                ctx.cwds = saved.pop()
+                ctx.cwds, pipe_start = saved.pop()
             k += 1
             continue
         if t[0] == "R":
@@ -1249,7 +1502,7 @@ def scan(text, ctx, depth=0):
                 if k + 1 < len(toks) and toks[k + 1][0] == "W":
                     stdin_body = toks[k + 1][1].text
                     for sub in toks[k + 1][1].subs:
-                        scan(sub, ctx.child(), depth + 1)
+                        scan(sub, ctx.child(used=head_name(stmt_words) not in FILTERS), depth + 1)
                 k += 2
                 continue
             if k + 1 < len(toks) and toks[k + 1][0] == "W":
@@ -1261,7 +1514,7 @@ def scan(text, ctx, depth=0):
         w = t[1]
         if w.text == "\0procsub":
             for sub in w.subs:
-                scan(sub, ctx.child(), depth + 1)
+                scan(sub, ctx.child(used=head_name(stmt_words) in ("source", ".")), depth + 1)
         else:
             stmt_words.append(w)
         k += 1
@@ -1274,6 +1527,8 @@ HINTS = {
           "and the .pub file can be read freely",
     CLOUD: "do not read cloud credential files; use the provider CLI with the configured profile (aws s3 ls, aws sts get-caller-identity) "
            "so the secret is used without entering the conversation",
+    SECRET: "the names alone can be listed (grep -oE '^[A-Za-z_0-9]+=' FILE), a template such as .env.example can be read, and the "
+            "values can be used without showing them (set -a; . ./.env; set +a, or KEY=$(grep '^KEY=' FILE | cut -d= -f2-))",
     OTHER: "do not read or copy this file, which the credential_paths setting protects; run the tool that uses it, "
            "or ask the user for the one value you need",
 }
@@ -1282,15 +1537,41 @@ HINTS = {
 def block(findings, override_refused=False):
     classes = sorted({c for c, _, _ in findings})
     detail = "; ".join("%s (%s)" % (w, v) for _, w, v in findings[:4])
-    msg = ["BLOCKED by credential-guard [%s]: this command would read or copy a credential file: %s." % ("/".join(classes), detail)]
+    msg = ["BLOCKED by credential-guard [%s]: this %s would %s: %s." % (
+        "/".join(classes), "command" if SHELL_TOOL else TOOL + " call",
+        "show the values in a secrets file" if classes == [SECRET] else "read or copy a credential file", detail)]
     if override_refused:
         msg.append("The CLAUDE_GUARD_OVERRIDE prefix was refused: this is an unattended run, so nobody is present to mean it.")
     tail = "; ".join(HINTS[c] for c in classes)
-    if not UNATTENDED:
+    if not SHELL_TOOL:
+        tail += ". If the user wants this one read anyway, ask them to paste the part you need"
+    elif not UNATTENDED:
         tail += ". If the user explicitly agrees this one command is fine, rerun it as: CLAUDE_GUARD_OVERRIDE='<reason>' <the same command>"
     msg.append("DO THIS INSTEAD: " + tail + ".")
     sys.stderr.write("\n".join(msg) + "\n")
     sys.exit(2)
+
+
+def judge_file_tool():
+    # Read shows its file. Grep shows matching lines only in "content" mode; its glob narrows the path.
+    ctx = Ctx([SESSION_CWD], {})
+    if TOOL == "Read":
+        return judge_path(ti.get("file_path"), ctx)
+    if ti.get("output_mode") != "content":
+        return
+    globs = [g for g in re.split(r"[\s,]+(?![^{]*\})", ti.get("glob") or "") if g and not g.startswith("!")]
+    path = ti.get("path") or SESSION_CWD
+    for g in globs or [None]:
+        for x in brace_expand(g) if g else [None]:
+            judge_path(os.path.join(path, x) if x else path, ctx)
+    if ti.get("-o") and NAME_PATTERN.match(ti.get("pattern") or ""):
+        drop_secret(0, len(FINDINGS))
+
+
+def judge_path(path, ctx):
+    r = classify_read(os.path.normpath(os.path.join(SESSION_CWD, os.path.expanduser(path.strip()))))
+    if r:
+        add(r[0], r[1], TOOL)
 
 
 override = None
@@ -1301,7 +1582,10 @@ if m:
 try:
     ctx = Ctx([SESSION_CWD], {})
     ctx.pending_cd = None
-    scan(cmd, ctx)
+    if SHELL_TOOL:
+        scan(cmd, ctx)
+    else:
+        judge_file_tool()
 except RecursionError:
     allow()
 except Exception:

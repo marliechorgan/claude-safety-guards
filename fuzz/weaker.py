@@ -191,7 +191,7 @@ def judge(args):
                     if way:
                         n["lost, " + way] += 1
                 n["newly refused"] += was != 2 and now == 2
-        for x in calls:
+        for x in calls[1:] if control else calls:       # the control never asks ROOT, so there is nothing to prove about its answers
             x.finish()
     return lost, n
 

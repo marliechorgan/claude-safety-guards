@@ -36,6 +36,242 @@ import os
 import re
 import sys
 
+# Here-documents. A guard skips the body of one, because it is text for a program and not commands. Skipping a line the
+# shell runs would hide it, and bash 3.2, bash 5 and zsh do not read every construct alike, so a body is skipped only when
+# it is CERTAIN: every construct before it and around it is in HERE_CODE or HERE_QUOTED, the short list all three read the
+# same way. At the first thing that is not (doubt), nothing more is skipped, and here_more() gives further texts to
+# judge. The same goes for comments. Nothing else in the text is changed. The same block is in every Bash guard.
+HERE_VAR = r"\$(?:[A-Za-z_]\w*|[0-9@*?$!#-](?![\w{\[])|\{[!#]?\w+(?:\[[\w@*]+\])?(?:(?::?[-=+?]|[:%#/^,])[\w./:@*,^%#+=-]*)?\})"
+HERE_SUM = r"\$\(\([\w +*/%<>-]*\)\)"
+HERE_CODE = re.compile(r"""(?P<blank>[ \t]+)|(?P<newline>\n)|(?P<joined>\\\n)|(?P<word>\\[!-~]|'[^']*'|\$'(?:[^'\\]|\\[^'])*'|"""
+                       + HERE_VAR + "|" + HERE_SUM + r"""|[^\s\\'"$`#;|&()<>]+)|(?P<space>\\[ ])|(?P<open>")|(?P<sub>\$\((?!\())"""
+                       r"""|(?P<comment>\#)|(?P<text><<<(?!<))|(?P<here><<(?P<dash>-?)[ \t]*(?:(?P<quote>['"])(?P<in>\w[\w.-]*)(?P=quote)"""
+                       r"""|(?P<bare>\w[\w.-]*))(?=[ \t\n;|&>]))|(?P<operator>[;|&]|(?<![<>])(?<![\s;|&]=)\((?!\()|\)|<(?![<(])|>(?!\())""", re.A)
+HERE_QUOTED = re.compile(r"""(?P<word>[^"\\$`]+|\\(?:.|\n)|""" + HERE_VAR + "|" + HERE_SUM + r"""|\$(?=["\s]))|(?P<close>")|(?P<sub>\$\((?!\())""", re.A)
+HERE_RUNS = re.compile(r"\\|`|\$\(")
+HERE_CLOSERS = re.compile(r"[\\'\"()]")
+HERE_GUESS = re.compile(r"<<-?[ \t]*\\?(['\"]?)([^\s'\";|&<>()]+)")
+HERE_SHELLS = re.compile(r"(?:ba|z|k|da|a|fi|c|tc|mk)?sh")
+HERE_PROGRAMS = re.compile(r"(?:python|pypy|perl|ruby|node|php|awk|osascript|deno|bun)[\w.]*", re.A)
+
+
+def here_close(text, i, stop=None):
+    """The index after the ) that closes a $( whose text starts at i, found by quotes and parentheses alone, as bash 3.2
+    does; None when there is none."""
+    depth, double = 1, False
+    while True:
+        m = HERE_CLOSERS.search(text, i)
+        if not m:
+            return None
+        c, i = m.group(0), m.end()
+        if c == "\\":
+            i += 1
+        elif c == '"':
+            double = not double
+        elif c == "'" and not double:
+            i = text.find("'", i) + 1
+            if not i:
+                return None
+        elif c in "()" and not double:
+            depth += 1 if c == "(" else -1
+            if not depth:
+                return i
+
+
+def here_agree(text, start, end, quoted):
+    """Whether bash 3.2 runs nothing else in text[start:end], the inside of a $( ) that holds a here-document. It may take
+    a ) in the body for the end. Inside "..." the rest is then quoted text, up to a quote."""
+    i = here_close(text, start)
+    if i is None or i == end:
+        return True                         # it finds no end: an error, and nothing runs
+    if i > end or not quoted:
+        return False
+    inside = True
+    for c in text[i:end]:
+        if c == '"':
+            inside = not inside
+        elif c in "\\`$" or (not inside and not (c.isalnum() or c in " .,:-_/")):
+            return False
+    return inside
+
+
+def here_tick(text, i):
+    """(the command in the `...` whose text starts at i, the index after it)."""
+    j = i
+    while j < len(text) and text[j] != "`":
+        j += 2 if text[j] == "\\" else 1
+    return re.sub(r"\\([`$\\])", r"\1", text[i:j]), min(j + 1, len(text))
+
+
+def here_runs(body):
+    """The commands in $(...) and `...` in a body whose end word is not quoted: the shell runs them to fill it in."""
+    found, i = [], 0
+    while True:
+        m = HERE_RUNS.search(body, i)
+        if not m:
+            return found
+        i = m.end()
+        if m.group(0) == "\\":
+            i += 1
+        elif m.group(0) == "`":
+            run, i = here_tick(body, i)
+            found.append(run)
+        elif not body.startswith("(", i):   # $(( 1 + $(cmd) )): go on inside it
+            j = here_close(body, i) or len(body) + 1
+            if re.search(r"\bcase\b|#|<<", body[i:j]):
+                j = len(body) + 1           # its end is not certain: the rest of the body is judged with it
+            found.append(body[i:j - 1])
+            i = j
+
+
+def here_documents(text):
+    """([document, ...], places where a comment starts, where doubt starts or None). A document is (where its << is, where
+    its end word stops, whether that is quoted, body start, body end, start of the line after it, whether it is in a $( ))."""
+    if "<<" not in text and "#" not in text:
+        return [], (), None
+    docs, comments, waiting, i, n, before, brackets = [], set(), [], 0, len(text), "newline", 0
+    stack = []                              # what is open: ('"', start) or ("$(", start of its text, in quotes, documents so far)
+    while i < n:
+        quoted = bool(stack) and stack[-1][0] == '"'
+        m = (HERE_QUOTED if quoted else HERE_CODE).match(text, i)
+        if not m:
+            break
+        kind, at, i = m.lastgroup, i, m.end()
+        if waiting and kind not in ("newline", "joined") and (kind == "sub" or "\n" in m.group(0)):
+            i = at                          # a << and its body with something open between them
+            break
+        if quoted:
+            if kind == "close":
+                stack.pop()
+                before = "word"
+            elif kind == "sub":
+                stack.append(("$(", i, True, len(docs), at))
+                before = "newline"
+            continue
+        if kind == "open":
+            stack.append(('"', at, False, len(docs), at))
+        elif kind == "sub":
+            stack.append(("$(", i, False, len(docs), at))
+            before = "newline"
+            continue
+        elif kind == "comment":
+            if before == "word":
+                continue                    # a#b
+            if before not in ("blank", "newline", "operator") or stack:
+                i = at
+                break
+            comments.add(at)
+            i = text.find("\n", at)
+            i = n if i < 0 else i
+        elif kind == "here":
+            if before not in ("blank", "newline", "operator") or brackets or text[at - 1:at] == "(":
+                i = at
+                break
+            waiting.append((at, i, m.group("in") or m.group("bare"), bool(m.group("in")), bool(m.group("dash"))))
+            kind = "word"
+        elif kind == "newline":
+            brackets = 0
+            done = []
+            for start, stop, word, bare, dash in waiting:
+                body = i
+                while i < n:
+                    e = text.find("\n", i)
+                    e = n if e < 0 else e
+                    line = text[i:e].lstrip("\t") if dash else text[i:e]
+                    if line == word:
+                        done.append((start, stop, bare, body, i, min(e + 1, n), bool(stack)))
+                        i = min(e + 1, n)
+                        break
+                    if (not bare and line.endswith("\\")) or (stack and line.startswith(word) and ")" in line):
+                        break               # a joined line, or EOF): the end is not certain
+                    i = e + 1
+            if len(done) < len(waiting):
+                i = waiting[0][0]           # one of them has no certain end
+                break
+            docs += done
+            waiting = []
+        elif kind == "operator":
+            c = m.group(0)
+            if stack and c == "(" or waiting and c in "()":
+                i = at
+                break
+            if stack and c == ")":
+                _, start, inner, had, _ = stack.pop()
+                if len(docs) > had and not here_agree(text, start, i, inner):
+                    stack.append(("$(", start, inner, had, start))
+                    break
+        elif kind == "word":
+            word = m.group(0)
+            kind = "word" if word[0] != "$" else "other"
+            if stack and re.search(r"\bcase\b", word):
+                i = at
+                break
+            if word[0] not in "\\'$":
+                brackets += word.count("[") - word.count("]")
+        before = kind if kind != "operator" or m.group(0) in ";|&" else "other"
+    if i >= n and not stack and not waiting:
+        return docs, comments, None
+    if stack:                               # what is in a $( ) or a quote that never closed as expected is not certain either
+        docs, i = docs[:stack[0][3]], min(i, stack[0][4])
+    return docs, comments, min([i] + [w[0] for w in waiting])
+
+
+def here_uncommented(text):
+    """The text without the comments that are certain: an apostrophe in one would pair with a quote further on."""
+    out, k = "", 0
+    for at in sorted(here_documents(text)[1]) if "#" in text else ():
+        out, k = out + text[k:at], text.find("\n", at)
+        if k < 0:
+            return out
+    return out + text[k:]
+
+
+def here_more(text, docs, doubt):
+    """What else to judge, beside the text without the bodies of `docs`: (lists of lines, each line a command of its own;
+    whole programs). A quote in a body can pair with one in a later command and seem to quote it. So every line from where a
+    here-document may start after `doubt` is given closed in itself: read from no quote, and from inside one."""
+    programs = []
+    for at, _, quoted, start, end, _, nested in docs:
+        programs += [] if quoted else here_runs(text[start:end])
+        if nested and any(HERE_SHELLS.fullmatch(os.path.basename(w)) for w in re.split(r"[\s|;&()]+", text[text.rfind("\n", 0, at) + 1:start])):
+            programs.append(text[start:end])
+    first = text.find("<<", doubt) if doubt is not None else -1
+    if first < 0 or "\n" not in text[first:]:
+        return [], [here_uncommented(p) for p in programs]
+    line = text.rfind("\n", 0, doubt) + 1
+    tail, before, k = text[line:], "", 0
+    for d in docs:
+        before, k = before + text[k:d[3]], d[5]
+    before += text[k:line]
+    programs.append(re.sub(r"(?<!<)<<(?!<)", "< <", before))      # what comes before the doubt, whole
+    plain, inside = [], []
+    rows = [r.rstrip("\r") for r in tail.split("\n")] + [r for r in re.sub(r"\\\n", " ", tail).split("\n") if "\\\n" in tail]
+    for row in dict.fromkeys(rows):
+        for start, out in (("", plain), ("'", inside), ('"', inside)):
+            if start and start not in row:
+                continue
+            quote, k = start, 0
+            while k < len(row):
+                c = row[k]
+                if c == "\\" and quote != "'":
+                    k += 1
+                elif quote:
+                    quote = "" if c == quote else quote
+                elif c in "'\"":
+                    quote = c
+                k += 1
+            out.append(start + row + ("\\" if k > len(row) else "") + quote)
+    for m in list(HERE_GUESS.finditer(text, line))[:20]:
+        header = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
+        name = next((w for w in map(os.path.basename, re.split(r"[\s|;&()]+", header)) if HERE_PROGRAMS.fullmatch(w)), None)
+        start = text.find("\n", m.end()) + 1
+        if name and start:                  # python3 <<'EOF' ... EOF reads like python3 -c '...'
+            e = re.compile(r"^[ \t]*%s[ \t\r]*$" % re.escape(m.group(2)), re.M).search(text, start)
+            flag = "-c" if name.startswith(("python", "pypy")) else "-r" if name.startswith("php") else "-e"
+            programs.append("%s %s %s" % (name, flag, "'" + text[start:e.start() if e else len(text)].replace("'", "'\\''") + "'"))
+    return [(before + "\n".join(x)).replace("<<", "< <").split("\n") for x in (plain, inside) if x], [here_uncommented(p) for p in programs]
+
+
 # The perl timeout idiom. macOS has no `timeout`, so scripts write perl -e 'alarm 30; exec @ARGV' CMD ARGS...,
 # which runs CMD ARGS. It is read as CMD ARGS only when it is exactly this grammar; anything else is judged
 # as perl, as before (not unwrapping is never a reason to allow):
@@ -443,6 +679,8 @@ def compute(data):
             def _echo(m):
                 # $(echo rm), $(printf '\162\155'), $(echo -e '\x72\x6d'), $(echo ~), $(printf %s "$HOME"):
                 # one literal reading.
+                if "\n" in m.group(1).strip():
+                    return m.group(0)                 # more than one command
                 try:
                     words = shlex.split(m.group(1))
                 except ValueError:
@@ -624,7 +862,16 @@ def compute(data):
     class Plain(str):
         """A word whose only < or > was quoted or escaped: the shell passes it on as an argument, '>' included."""
 
+    TOKENS = {}
+
     def tokenize(segment):
+        # The same segment is asked for many times: split it once.
+        if segment not in TOKENS:
+            TOKENS[segment] = split_words(segment)
+        found = TOKENS[segment]
+        return None if found is None else list(found)
+
+    def split_words(segment):
         # Honours single and double quotes and backslash escapes. None when unbalanced.
         tokens, current = [], []
         single = double = escaped = started = False
@@ -2187,44 +2434,30 @@ def compute(data):
         interp_rx = re.compile(r"(?:python|pypy)[0-9.]*|perl[0-9.]*|ruby[0-9.]*|node|nodejs|php[0-9.]*"
                                r"|osascript|[gm]?awk|tclsh[0-9.]*")
         backtick_rx = re.compile(r"perl[0-9.]*|ruby[0-9.]*|php[0-9.]*")
-        lines = text.split("\n")
-        out, programs, substs, i = [], [], [], 0
-        while i < len(lines):
-            line = lines[i]
-            out.append(line)
-            m = re.search(r"(?<!<)<<(?!<)-?\s*(\\?[\"']?)([A-Za-z_][A-Za-z0-9_]*)[\"']?", line)
-            if not m:
-                i += 1; continue
-            delim, quoted = m.group(2), bool(m.group(1))
-            toks = tokenize(line) or []
-            langs = [base_name(t) for t in toks
+        def acts(b):
+            flat = "".join(b.split()).lower()
+            return any(mk in flat for mk in EXEC_MARKERS + LIB_DELETE_MARKERS) \
+                or "`" in b or "qx" in flat or "%x" in flat
+
+        docs, _, _ = here_documents(text)
+        out, programs, substs, pos = [], [], [], 0
+        for at, _, quoted, start, end, after, _ in docs:
+            line = text[text.rfind("\n", 0, at) + 1:text.find("\n", at)]
+            langs = [base_name(t) for t in tokenize(line) or line.split()
                      if base_name(t) in NESTED_SHELLS or interp_rx.fullmatch(base_name(t))]
-            executed = bool(langs)
-            shell_body = any(base_name(t) in NESTED_SHELLS for t in toks)
-            i += 1
-            body = []
-            while i < len(lines) and lines[i].strip() != delim:
-                body.append(lines[i]); i += 1
-            terminated = i < len(lines)
-
-            def acts(b):
-                flat = "".join(b.split()).lower()
-                return any(mk in flat for mk in EXEC_MARKERS + LIB_DELETE_MARKERS) \
-                    or "`" in b or "qx" in flat or "%x" in flat
-
-            # Without a closing delimiter this was not a heredoc (arithmetic <<, a quoted
-            # string): keep every line so nothing after it is hidden.
-            if not terminated or shell_body:
-                out.extend(body)
-            elif executed:
-                flat = "".join("\n".join(body).split()).lower()
-                if any(acts(b) for b in body) or any(mk in flat for mk in sum(alias_markers("\n".join(body)), [])):
-                    programs.append("\n".join(body))   # a call can span lines: keep the whole program
-                    if not quoted or backtick_rx.fullmatch(langs[0]):
-                        substs.append(programs[-1])
-            if terminated:
-                out.append(lines[i]); i += 1
-        return "\n".join(out), "\n".join(programs), "\n".join(substs)
+            body = text[start:end]
+            out.append(text[pos:start])
+            pos = after
+            if any(x in NESTED_SHELLS for x in langs):
+                out.append(body)
+                continue
+            if langs and (any(acts(b) for b in body.split("\n")) or any(
+                    mk in "".join(body.split()).lower() for mk in sum(alias_markers(body), []))):
+                programs.append(body)               # a call can span lines: keep the whole program
+                if not quoted or backtick_rx.fullmatch(langs[0]):
+                    substs.append(body)
+        out.append(text[pos:])
+        return "".join(out), "\n".join(programs), "\n".join(substs)
 
     QUOTE_LIKE = re.compile(r"(qq|qw|q|%[qQwW])\s*([({\[<|!/])")
 
@@ -3214,8 +3447,20 @@ def compute(data):
                 return (r[0], r[1] + ", run through a library exec call")
         return None
 
-    shell_text, programs, substs = strip_heredoc_bodies(command.strip())
+    command_text = here_uncommented(command.strip())
+    shell_text, programs, substs = strip_heredoc_bodies(command_text)
     hard = scan(shell_text, 0, programs, substs)
+    docs, _, doubt = here_documents(command_text)
+    lists, extra = here_more(command_text, docs, doubt)
+
+    def closed(row):
+        return row.count("(") == row.count(")") and row.count("{") == row.count("}") and not row.count("`") % 2
+    for text in ["\n".join(filter(closed, x)) for x in lists] + extra:
+        hard = hard or scan(text, 1)
+    kept = len(soft_hits)
+    for row in dict.fromkeys(row for x in lists for row in x if not closed(row)):
+        hard = hard or scan(row, 1)         # by itself no line knows its variables, so only a hard refusal counts
+    del soft_hits[kept:]
     result = hard or (soft_hits[0] if soft_hits else None)
     return result, unattended, command
 

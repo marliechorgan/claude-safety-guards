@@ -270,7 +270,16 @@ def texts():
               'echo "$(a)"&&echo "$(b)"',
               'cd "$(dirname "$(readlink "$0")")" && ls', 'x="$(f "$1")"; y="$(f "$x ")"', 'x="$(f "$2")">"$1"'):
         check("the end of a string is left: %r" % c, extras.plain_words(c) == c, extras.plain_words(c))
-    for c, want in (('x="$(f "$1")"; git push 2">" --force', 'x="$(f "$1")"; git push _ --force'), ('git push $(true)">" --force', 'git push $(true)_ --force'),
+    for c, want in (('echo "$$(" ; git push origin main ">" --force', 'echo "$$(" ; git push origin main _ --force'),
+                    ('echo "$$("\ngit push origin main ">" --force', 'echo "$$("\ngit push origin main _ --force'),
+                    ('echo "$$(" ; git push origin main "(" --force', 'echo "$$(" ; git push origin main _ --force'),
+                    ('echo "$$("\ngit push origin main "(" --force', 'echo "$$("\ngit push origin main _ --force'),
+                    ('echo "$${" ; git push origin main ">" --force', 'echo "$${" ; git push origin main _ --force'),
+                    ('echo "$${"\ngit push origin main ">" --force', 'echo "$${"\ngit push origin main _ --force'),
+                    ('echo "$${" ; git push origin main "(" --force', 'echo "$${" ; git push origin main _ --force'),
+                    ('echo "$${"\ngit push origin main "(" --force', 'echo "$${"\ngit push origin main _ --force'),
+                    ('echo "${x:-"a"}"; git push $(true)">" --force', 'echo "${x:-"a"}"; git push $(true)_ --force'),
+                    ('x="$(f "$1")"; git push 2">" --force', 'x="$(f "$1")"; git push _ --force'), ('git push $(true)">" --force', 'git push $(true)_ --force'),
                     ('git push ${x}")" --force', 'git push ${x}_ --force'),
                     ('echo "$(a)"; git push $(true)">" --force', 'echo "$(a)"; git push $(true)_ --force'),
                     ('x="$(dirname "$(pwd)")"; git push ")" --force', 'x="$(dirname "$(pwd)")"; git push _ --force'),

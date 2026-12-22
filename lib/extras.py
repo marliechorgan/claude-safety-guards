@@ -410,8 +410,8 @@ def scoped(items):
     return [common] + own
 
 
-# From here on the simple reading below is not sure where a string ends.
-UNSURE = re.compile(r"<<|(?:^|[\s;|&()])#|\bcase\b|`")
+# From here on the simple reading below is not sure where a string ends. After $$ the shells disagree on what a ( or { is.
+UNSURE = re.compile(r"\$\$|<<|(?:^|[\s;|&()])#|\bcase\b|`")
 STRINGS = re.compile(r"""\\.|\$'(?:[^'\\]|\\.)*'|'[^']*'|\$?\(|\$\{|[)}"']""", re.S)
 IN_STRING = re.compile(r"""\\.|\$\(|\$\{|["`]""", re.S)
 
@@ -426,6 +426,8 @@ def ending_quotes(text):
         if not m:
             return found
         at, word = m.end(), m.group(0)
+        if word == '"' and not inside and "}" in open_:
+            return found                        # a quote inside ${ }: its meaning depends on what is around it
         if word == '"':
             if inside:
                 open_.pop()
@@ -437,7 +439,7 @@ def ending_quotes(text):
         elif word == "${":
             open_.append("}")
         elif word == "`" or word == "'" or word[-1] == "'" and "}" in open_:
-            return found                        # an open quote, or one inside ${ }, where its meaning depends on what is around it
+            return found                        # an open quote, or one inside ${ }
         elif word in (")", "}"):
             if open_ and open_[-1] == word:
                 open_.pop()

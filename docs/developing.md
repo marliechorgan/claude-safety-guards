@@ -62,6 +62,8 @@ python3 test-kit/compare-runners.py run . --runner judge --out new.jsonl
 python3 test-kit/compare-runners.py diff old.jsonl new.jsonl
 ```
 
+Only exit code 2 counts as a refusal. A guard that ran out of time is asked again, up to six times, and a case that never gets an answer fails the comparison. `--least N` fails it when the old copy refused fewer than N times, `--same` also when the new copy refuses more, and `--texts FILE` compares a list of commands instead of the test cases.
+
 ## Try a release on real calls
 
 `test-kit/shadow-hook.sh` has another copy of the plugin judge some of your real calls, and only records. It never decides a call. To keep the cost down it judges one call in ten, and any call the live guards refused; while the machine is busy (a load of 80 or more) it notes the call as skipped.

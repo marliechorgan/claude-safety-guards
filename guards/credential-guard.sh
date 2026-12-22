@@ -472,8 +472,8 @@ NOWHERE = "/folder-not-known"      # stands for a current folder that cannot be 
 
 def tail_hit(text):
     # an operand with an unresolved expansion: judge the visible tail after the last one, as if under home
-    m = re.split(r"\$\{[^}]*\}|\$\w+|\$\(|`", text)
-    tail = m[-1] if m else text
+    m = re.split(r"\$\{[^}]*\}|\$\w+|\$\([^()]*\)|`[^`]*`|\$\(|`", text)
+    tail = m[-1].lstrip(")") if m else text
     if not tail or tail == text:
         return None
     t = tail.strip("\"'").lstrip("/")

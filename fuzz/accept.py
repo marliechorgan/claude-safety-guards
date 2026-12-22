@@ -65,6 +65,7 @@ def main():
             a, b = new.says("git", c), old.says("git", c)
             print("KNOWN GAP %-44s ran %-5s now %d, before %d: %s" % (r["name"], ran, a, b, "still open" if a == 0 else "closed"))
             wrong += a not in (0, 2) or b == 2 and a != 2
+        new.finish()
     gone = missing()
     for f, n in gone:
         print("MISSING %s: %s" % (f, n))

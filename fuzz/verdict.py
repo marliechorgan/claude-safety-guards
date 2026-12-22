@@ -1,10 +1,10 @@
-"""verdict.py: read every job's result from NEEDS (toJSON(needs)). Exit 1 unless all of the fourteen ended in "success": failure, cancelled and
+"""verdict.py: read every job's result from NEEDS (toJSON(needs)). Exit 1 unless all of the fifteen ended in "success": failure, cancelled and
 skipped are not a pass, and neither is a job that is not there."""
 import json
 import os
 import sys
 
-ITEMS = {"checks": "0 the project's own checks, both systems", "same-code": "1 the guards' Python is the last release's, on the release commit",
+ITEMS = {"gate": "0 the five-minute gate", "checks": "0 the project's own checks, both systems", "same-code": "1 the guards' Python is the last release's, on the release commit",
          "cases-linux": "2 nothing the last release refuses is allowed, both runners, Linux",
          "cases-macos": "2 nothing the last release refuses is allowed, judge.py, macOS",
          "plan": "2 how much guard-run.sh is asked on macOS",

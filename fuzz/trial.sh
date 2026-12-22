@@ -1,7 +1,7 @@
 #!/bin/bash
 # trial.sh ROOT OLD_ROOT: each list with whole judge.py calls, once as it is (green wanted) and once on a planted copy (red wanted, for the
 # reason planted). Red unless every line says ok.
-R=$1; export OLD_ROOT=$2 JUDGE=1; F=$R/fuzz; T=$(mktemp -d /var/tmp/trialXXXX); bad=0
+R=$1; export OLD_ROOT=$2 JUDGE="${JUDGE:-1}"; F=$R/fuzz; T=$(mktemp -d /var/tmp/trialXXXX); bad=0
 python3 "$F/plant_rules.py" "$R" "$T" || exit 1
 one() { # NAME WANT ROOT LEAST TEXT COMMAND...: at least LEAST lines of all that it prints must hold TEXT
   local n=$1 w=$2 r=$3 least=$4 say=$5 rc=0 o=ok hits; shift 5

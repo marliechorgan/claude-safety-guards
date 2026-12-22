@@ -57,6 +57,7 @@ def judge(some):
             for g in sorted(fuzz.BAD):
                 if new.says(g, c) != 0 and old.says(g, c) == 0:
                     out.append((g, what, c))
+        new.finish()
     return out, n
 
 

@@ -3,7 +3,8 @@
 
   python3 fuzz.py run SHELL COUNT SEED [PLANT] [--show N]      the pieces alone
   python3 fuzz.py guards SHELL COUNT SEED [--show N]           whole guards, both looks, against OLD_ROOT
-                                                               JUDGE=1: ROOT's side is whole judge.py calls with all seven guards
+                                                               JUDGE=1: ROOT's side is whole judge.py calls with all seven guards;
+                                                               JUDGE=warm: the same with its start-up cost paid once
   python3 fuzz.py dropped SHELL COUNT SEED                    the control for guards
   python3 fuzz.py controls SHELL                               each planted break on a script it must fail on
   python3 fuzz.py time
@@ -164,6 +165,9 @@ class Guards(object):
         plain, gave_up = self.unmask.plain_result(command)
         return 2 if gave_up else self.once_in_pieces(guard, plain) if plain and plain != command else 0
 
+    def finish(self):
+        pass
+
 
 class Calls(object):
     """The new side as it ships: one guards/judge.py call with all seven guards for each command. What a guard says is read from the
@@ -187,9 +191,15 @@ class Calls(object):
             os.killpg(p.pid, signal.SIGKILL)
             p.communicate()
             return 9, set(), "no answer in 300 s"
+        return self.read(p.returncode, err)
+
+    def read(self, code, err):
         said = re.findall(r"^BLOCKED by ([\w-]+?)(?:-guard)? \[([\w-]+)", err, re.M)
         broken = {"library-incomplete", "second-look-broke", "settings-changed", "guard-broke", "guard-changed", "guard-absent"}
-        return p.returncode, {"broken" if why in broken else g for g, why in said}, err
+        return code, {"broken" if why in broken else g for g, why in said}, err
+
+    def finish(self):
+        """Called when the last command was asked."""
 
     def says(self, guard, command):
         if not self.last or self.last[0] != command:
@@ -200,8 +210,25 @@ class Calls(object):
         return 2 if guard in who else 0
 
 
+class WarmCalls(Calls):
+    """The same calls with judge.py's start-up cost paid once: fuzz/warm.py. Each must have its own rows in judge.py's log."""
+
+    def __init__(self, root, base):
+        Calls.__init__(self, root, base)
+        import warm
+        self.warm = warm.Warm(root, base + "/warm")
+
+    def call(self, command):
+        return self.read(*self.warm.ask({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.warm.work}, [g + "-guard" for g in BAD]))
+
+    def finish(self):
+        wrong = self.warm.prove()
+        if wrong or not self.warm.asked:
+            raise SystemExit("NO PROOF that %d of %d warm answers come from judging: %s" % (len(wrong), len(self.warm.asked), wrong[:5]))
+
+
 def new_side(base):
-    return Calls(ROOT, base) if os.environ.get("JUDGE") == "1" else Guards(ROOT, base)
+    return {"1": Calls, "warm": WarmCalls}.get(os.environ.get("JUDGE"), Guards)(ROOT, base)
 
 
 def start_check(guards, which):
@@ -253,6 +280,7 @@ def judge_guards(args):
                 elif kind == "body":
                     t["false alarm guards"] += rc == 2
                     t["false alarm OLD_ROOT"] += before.says(g, command) == 2
+        guards.finish()
     return t, shown
 
 

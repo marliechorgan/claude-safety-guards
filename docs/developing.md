@@ -25,7 +25,7 @@ python3 test-kit/probe.py --guard guards/command-guard.sh --guard guards/config-
 
 The last line should end `0 HOLES | 0 OVER-BLOCKS`. Probe one guard alone and it reports holes in the classes other guards own; that is expected (see [test-kit/README.md](../test-kit/README.md)). The full case run takes a few minutes and prints only at the end.
 
-Nothing in a test case is ever run: the guards read each command as text. All of these except `test_guard_run_plain.py` also run on every push, on macOS and Linux.
+Nothing in a test case is ever run: the guards read each command as text. All of these also run on every push, on macOS and Linux.
 
 ## What's in the repo
 

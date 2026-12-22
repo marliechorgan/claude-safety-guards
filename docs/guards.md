@@ -4,6 +4,12 @@
 
 The full statement of what each guard blocks. The README carries the short version.
 
+<img src="img/wall.svg" width="100%" alt="An agent in the middle tries to delete files, send them out, open a port, rewrite its own rules and discard git work. The guard that watches each kind of action stops it. Allowed actions run. Blocked ones tell the agent a safe way to go on, and are logged on your own machine.">
+
+The path one command takes:
+
+<img src="img/gate.svg" width="100%" alt="Claude Code is about to run a command. A hook hands it over as text. A wrapper checks the guard file is whole. The guards judge the command as written, then its plain spelling. Allowed commands carry on. Blocked ones go back to Claude with the reason and a safe next step, and are logged.">
+
 ## command-guard
 
 **Runs on:** Bash, Monitor

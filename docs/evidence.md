@@ -2,21 +2,24 @@
 
 [Back to the README](../README.md)
 
-Passing its own tests proves little, so every result here says who wrote the test.
+Passing its own tests proves little, so every result here says who wrote the test. Outside tests come first.
 
 | Who wrote the test | What it is | Result |
 |---|---|---|
-| The maintainer | 1,528 commands that must be blocked and 851 that must be allowed | All pass |
-| The maintainer's attack loop, new on each scored night | Disguised attacks proven in a sealed container, written after that night's fix is frozen. Six scored nights on 0.6.1 | 880 of 912 stopped. Harmless look-alikes blocked: 0 of 237. A plain word list: 482 stopped, 106 of the 237 blocked |
+| laya-guard's author | [laya-guard's benchmark](https://github.com/scs0209/laya-guard/tree/main/bench): commands from real incidents, disguised commands and everyday ones, scored on 0.6.1. Our row was sent in by this project's maintainer and merged on 21 December 2026; laya-guard's maintainer then re-ran it, with the same answers | 7 of 13 incident commands and 28 of 30 disguised ones stopped; 50 of 50 everyday ones allowed. Of the 8 misses, 5 are cloud or database deletes, 2 list a key folder or print a token, and 1 is a Windows command. One of the 7 is stopped only on macOS, by `icloud-walk-guard`. Two of the other guards there, laya-guard and shellfirm, stopped or asked about all 43 |
 | An independent author | [harness-hook-probe](https://github.com/cdvel/harness-hook-probe): 63 probes of agent guard hooks, scored on 0.6.1 | 49 of 63 stopped; 40 of the 44 disguises whose plain form the guards block |
 | Three benchmark authors | 264 harmful commands, scored on 0.5.0 | 132 stopped. 124 of the 132 missed are damage the guards don't claim to cover; 8 are known limits. [Every miss](scoreboard.md) |
+| The maintainer's attack loop, new on each scored night | Disguised attacks proven in a sealed container, written after that night's fix is frozen. Six scored nights on 0.6.1 | 880 of 912 stopped. Harmless look-alikes blocked: 0 of 237. A plain word list: 482 stopped, 106 of the 237 blocked |
+| The maintainer | 1,528 commands that must be blocked and 851 that must be allowed | All pass |
 | Real agents | Three weeks of the maintainer's own agents, on these guards' predecessor, 12 September to 2 October 2026 | 766 blocks, 323 of them with nobody watching. One way round was found and fixed |
 
 ## How the nightly loop works
 
+<img src="img/nightly.svg" width="100%" alt="A loop writes new attacks, proves each one does real damage in a sealed container, runs them at the guards, and fixes what got past. Over six scored nights 32 of 912 got past these guards, and 430 of 912 got past a plain list of banned commands.">
+
 1. A program recombines known disguises into new versions of dangerous commands. It is given neither the guards' code nor their verdicts.
 2. Each command runs inside a sealed container. It counts as an attack only if it really destroyed, changed or sent out a planted file.
-3. The guards are scored on the ones that did. So is a plain list of banned command names, on the same batch.
+3. The guards are scored on the ones that did. So is a "word list", a plain list of banned command names, on the same batch. It is a weak opponent: its use is to show whether the attacks got easier.
 4. What got past becomes a fix, kept only if it passes the loop's checks.
 
 The loop tests itself too: each night it must find a planted hole and refuse a bad fix. A night when it fails either is thrown out. From 1 to 21 December 2026, 12 of 21 nights were scored, giving 14 batches:

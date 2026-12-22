@@ -67,7 +67,7 @@ It also refuses some harmless work: `rm -rf ~/.cache/pip` is blocked until you a
 | [harness-hook-probe](https://github.com/cdvel/harness-hook-probe) | 0.6.1 | Stopped 49 of 63 |
 | [Three outside benchmarks](docs/scoreboard.md), one an earlier laya-guard set | 0.5.0 | Stopped 132 of 264 harmful commands; blocked 4 of 147 harmless ones |
 
-We sent in the laya-guard result, and its maintainer merged it. Five of our eight misses are cloud or database deletes. Two other guards there stopped or asked about all 43 commands. We ran the other tests ourselves.
+We sent in the laya-guard result; its maintainer merged it, then re-ran it on their own machine with the same answers. Five of our eight misses are cloud or database deletes. Two other guards there stopped or asked about all 43 commands. We ran the other tests ourselves.
 
 Of the 132 misses in the third row, we count 124 as damage we don't claim to cover and 8 as known limits ([all listed](docs/scoreboard.md)).
 
@@ -81,7 +81,7 @@ Of the 132 misses in the third row, we count 124 as damage we don't claim to cov
 4. Each guard is a script with fixed rules. No AI model is called.
 5. If a guard is missing, damaged or crashes, the command is refused.
 
-Expect about a third of a second per shell command on a quiet machine, and more on a busy one.
+This adds about 0.2 seconds to a shell command (195 ms, timed by laya-guard's maintainer), and more on a busy machine.
 
 ## More
 

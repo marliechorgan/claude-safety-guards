@@ -3299,11 +3299,18 @@ def main():
     import json
     try:
         data = json.loads(os.fdopen(3, "rb").read().decode("utf-8", "replace") or "{}")
-    except Exception:
-        sys.exit(0)                 # fail open on a payload the guard cannot parse
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+    except Exception:               # RecursionError too: Python 3.9 stops at about 1,000 levels of nesting
+        sys.stderr.write("BLOCKED by command-guard [UNREADABLE]: this tool call could not be read, so it is refused rather than let "
+                         "through unchecked.\n"
+                         "DO THIS INSTEAD: send the call again in its usual form, or ask the person to run it themselves.\n")
+        sys.exit(2)
     check_size(data)
     try:
         out = compute(data)
+    except RecursionError:
+        too_complex("it is nested too deeply to judge")
     except Exception:
         # An error inside the guard while judging a parsed payload. Input can be shaped to raise
         # one, so a command that names a protected path is refused; anything else fails open.

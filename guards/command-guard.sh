@@ -1104,7 +1104,9 @@ def compute(data):
         if not inside_allowed(r):
             return False
         if is_pattern(r):
-            return True
+            real = pattern_forms(r + ("/" if raw.rstrip().endswith(("/", "/.")) else ""))
+            return real is not None and all(any(under_eq(literal_prefix(f), a) for a in allowed_real) or inside_allowed(f)
+                                            for f in real)
         rf = real_form(r, raw)
         if rf is None or rf.lower() == r.lower():
             return True
@@ -1224,6 +1226,29 @@ def compute(data):
                 cur = normalize(os.path.realpath(cur))
         return cur
 
+    def pattern_forms(r):
+        """What a path with a wildcard may really be, through links already on disk: `scratch/link/*` empties what link
+        points to, and `scratch/*/` reaches through any link the wildcard matches. A name matched last, with nothing
+        after it, is the link itself, which rm removes without following it."""
+        out = []
+        lp = literal_prefix(r)
+        rest = r[len(lp.rstrip("/")):]                      # starts with "/", then the first part with a wildcard
+        try:
+            base = normalize(os.path.realpath(lp)) if os.path.exists(lp) else lp
+            if base.lower() != lp.rstrip("/").lower() and base.lower() != lp.lower():
+                out.append(normalize(base.rstrip("/") + rest))
+            seg, _, tail = rest.lstrip("/").partition("/")
+            if "/" in rest.lstrip("/") and "$" not in seg:
+                with os.scandir(base) as names:
+                    for n, e in enumerate(names):
+                        if n >= 10000:
+                            return None                     # too many names to look through
+                        if e.is_symlink() and fnmatch.fnmatch(e.name, seg):
+                            out.append(normalize(os.path.realpath(e.path) + ("/" + tail if tail else "")))
+        except OSError:
+            pass
+        return out
+
     def link_forms(r, raw):
         # Every path this target may really be: as written, with links on disk followed, and
         # through any link this command made.
@@ -1231,6 +1256,8 @@ def compute(data):
         rf = None if is_pattern(r) else real_form(r, raw)
         if rf and rf.lower() != r.lower():
             forms.append(rf)
+        if is_pattern(r):
+            forms += pattern_forms(r + ("/" if raw.rstrip().endswith(("/", "/.")) else "")) or []
         for lk, tg in LINKS.items():
             if under(r, lk) or (r.lower() == lk.lower() and raw.rstrip().endswith(("/", "/."))):
                 forms.append(normalize(tg + r[len(lk):]))

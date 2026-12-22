@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fuzz.py: compare the guards' reader of here-documents with a real shell, on random harmless scripts.
 
-  python3 fuzz.py run SHELL COUNT SEED [new|old|planted] [--show N]
+  python3 fuzz.py run SHELL COUNT SEED [new|old|planted:NAME] [--show N]
   python3 fuzz.py time
 
 Scripts are made only of echo, cat, `:` and shell syntax. Each marker line is `echo MARKk`. When the shell RUNS it, the
@@ -9,7 +9,7 @@ output holds MARKk with no "echo " before it; when it is the BODY of a here-docu
   serious      the shell ran the line and the reader hides it from the guard
   false alarm  the line was a body's text and the reader leaves it to be judged as a command
 new: the reader in guards/git-guard.sh and what config-guard and git-guard do with it. old: the same two guards at OLD_ROOT.
-planted: the new reader with one branch taken out (here-strings). The last two must show serious lines.
+planted:NAME: the new reader with one rule taken out (PLANTS). The last two must show serious lines.
 Exit 1 on a serious line, an exception or a script over 5 s; for old and planted, exit 1 when there is no serious line.
 """
 import concurrent.futures as cf
@@ -19,6 +19,7 @@ import os
 import random
 import signal
 import re
+import resource
 import subprocess
 import sys
 import tempfile
@@ -40,12 +41,21 @@ def functions(path, names, head=""):
     for n in names:
         m = re.search(r"^def %s\(.*?(?=^\S)" % n, src, re.M | re.S)
         text += "\n\n" + m.group(0)
-    if head == "planted":                                # one doubt taken out: any # outside a word starts a comment
-        cut = 'if before not in ("blank", "newline", "operator") or stack:'
-        assert text.count(cut) == 1
-        text = text.replace(cut, "if stack:")
+    if head.startswith("planted"):
+        cut, new = PLANTS[head.partition(":")[2]]
+        if "def here_documents(" in text:
+            assert text.count(cut) == 1, cut
+            text = text.replace(cut, new)
     exec(compile(text, path, "exec"), space)
     return space
+
+
+PLANTS = {
+    "body": ("m = HERE_RUNS.search(body, i)", "m = None"),                              # commands in a body are not judged
+    "joined": ('(not bare and line.endswith("\\\\")) or ', ""),                         # x\\ and then the end word: taken as the end
+    "backtick": ("        if not m:\n            break\n        kind, at", "        if not m and text[i] == '`':\n            i, before = i + 1, 'operator'\n            continue\n        if not m:\n            break\n        kind, at"),
+    "comment": ('if before not in ("blank", "newline", "operator") or stack:', "if stack:"),      # any # outside a word
+}
 
 
 def readers(which):
@@ -138,7 +148,7 @@ def judge_guards(args):
             s = maker.script()
             t["scripts"] += 1
             try:
-                p = subprocess.run([shell, "-c", s], capture_output=True, cwd=d + "/empty", stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin"}, timeout=20)
+                p = in_shell(shell, s, d + "/empty")
             except subprocess.TimeoutExpired:
                 t["timeouts"] += 1
                 continue
@@ -164,6 +174,29 @@ def judge_guards(args):
                     t["false alarm guards"] += rc == 2
                     t["false alarm OLD_ROOT"] += before.says(g, command) == 2
     return t, shown
+
+
+def limits():
+    """In the child: a group of its own, 1 GB of memory, 10 s of processor time, files of 10 MB at most."""
+    os.setsid()
+    for what, most in ((resource.RLIMIT_AS, 1 << 30), (resource.RLIMIT_CPU, 10), (resource.RLIMIT_FSIZE, 10 << 20)):
+        try:
+            resource.setrlimit(what, (most, most))
+        except (ValueError, OSError):
+            pass                                        # macOS has no limit on address space
+
+
+def in_shell(shell, script, folder):
+    """Run one harmless script under the limits; its whole group is ended after 20 s."""
+    p = subprocess.Popen([shell, "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=folder,
+                         env={"PATH": "/usr/bin:/bin"}, preexec_fn=limits)
+    try:
+        out, err = p.communicate(timeout=20)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+        raise
+    return subprocess.CompletedProcess(p.args, p.returncode, out, err)
 
 
 def markers(p):
@@ -311,7 +344,7 @@ def judge(args):
             s = maker.script()
             t["scripts"] += 1
             try:
-                p = subprocess.run([shell, "-c", s], capture_output=True, cwd=d, stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin"}, timeout=20)
+                p = in_shell(shell, s, d)
             except subprocess.TimeoutExpired:
                 t["timeouts"] += 1
                 continue

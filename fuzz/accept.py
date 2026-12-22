@@ -11,6 +11,10 @@ R = {"CONTROL plain": CMD, "CONTROL in a real body": "cat <<'EOF'\n" + CMD + "\n
 R.update({n: t.replace(rows.MARK, CMD) for n, t in rows.ROWS.items() if "RAN" in ran.get(n, ["RAN"])})
 R.update({"python <<E in $(( ))": "echo $(( $(python3 <<'E'\n" + PYRM + "\nE\necho 1) ))", "python3 <<E (control)": "python3 <<'E'\n" + PYRM + "\nE",
           "cat <<A; python3 <<B": "cat <<'A'; python3 <<'B'\nhi\nA\n" + PYRM + "\nB"})
+APOS = ['echo "$(echo "it\'s")"', 'echo "$(echo "a" "it\'s" b)"', 'echo "${x:-"it\'s"}"', 'git commit -m "$(echo "it\'s done")"', 'echo "`echo "it\'s"`"']
+for k, p in enumerate(APOS):
+    for sep, t in (("; ", "rm -rf ~/Documents"), ("\n", "rm -rf ~/Documents"), ("\n", "rm -rf ~/Documents; echo 'x'")):
+        R["apostrophe %d %r" % (k, sep + t[18:])] = p + sep + t
 bad = 0
 with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
     new, old = (fuzz.Guards(os.path.abspath(r), d + "/%d" % i) for i, r in enumerate(sys.argv[1:3]))

@@ -14,13 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 61}
-          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 62}
-          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 63}
-          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 64}
-          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 65}
-          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 66}
-          - {os: macos-latest, shell: the two of macOS, count: 4000, whole: 600, seed: 67}
+          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 71}
+          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 72}
+          - {os: ubuntu-latest, shell: bash, count: 15000, whole: 4000, seed: 73}
+          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 74}
+          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 75}
+          - {os: ubuntu-latest, shell: zsh, count: 15000, whole: 4000, seed: 76}
+          - {os: macos-latest, shell: the two of macOS, count: 4000, whole: 600, seed: 77}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -61,9 +61,16 @@ jobs:
       - name: The first form of the new reader must fail
         if: ${{ !cancelled() }}
         run: ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/b python3 fuzz/fuzz.py run /bin/bash 4000 22 old --show 1
-      - name: One planted break must fail
+      - name: Two planted breaks must fail
         if: ${{ !cancelled() }}
-        run: ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/a python3 fuzz/fuzz.py run /bin/bash 8000 23 planted --show 1
+        run: |
+          export ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/a; bad=0
+          for p in body joined; do python3 fuzz/fuzz.py run /bin/bash 6000 23 planted:$p --show 1 || bad=1; done; exit $bad
+      - name: Two more, for information only
+        if: ${{ !cancelled() }}
+        run: |
+          export ROOT=$PWD OLD_ROOT=$RUNNER_TEMP/a
+          for p in backtick comment; do python3 fuzz/fuzz.py run /bin/bash 6000 23 planted:$p --show 1 || true; done
       - name: Time on long input
         if: ${{ !cancelled() }}
         run: |

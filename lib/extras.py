@@ -524,11 +524,13 @@ class Judge(object):
     def plain(self, text):
         """What the second look makes of a text, by itself: "" when it is as plain as it can be."""
         if self.spelled is None:
-            import importlib.util
-            spec = importlib.util.spec_from_file_location("unmask", os.path.join(os.path.dirname(os.path.abspath(__file__)), "unmask.py"))
-            self.spelled = importlib.util.module_from_spec(spec)
-            sys.dont_write_bytecode = True
-            spec.loader.exec_module(self.spelled)
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "unmask.py")
+            with open(path, encoding="utf-8") as fh:
+                text_of_it = fh.read()
+            lib = type(sys)("unmask")
+            lib.__file__ = path
+            exec(compile(text_of_it, path, "exec"), lib.__dict__)       # its text, never a compiled copy that lies beside it
+            self.spelled = lib
         plain, gave_up = self.spelled.plain_result(text)
         if gave_up:
             raise ValueError("its plain spelling could not be worked out")
@@ -674,6 +676,8 @@ def seconds(name, default, most):
 
 
 if __name__ == "__main__":
+    # The guard's Python may import a file of ours. It must run that file's text: no compiled copy is read or written.
+    sys.dont_write_bytecode, sys.pycache_prefix = True, os.devnull + "/none"
     with os.fdopen(3, "rb") as fh:
         payload = fh.read()
     Judge(compile(sys.stdin.buffer.read(), "guard", "exec"), payload, os.path.basename(sys.argv[1])).start()

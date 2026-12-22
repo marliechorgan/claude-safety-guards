@@ -31,6 +31,8 @@ def commands():
         yield c, "the reviewer's own lines"
     for c in json.load(open(HERE + "/ordinary-pairs.json", encoding="utf-8")):
         yield c, "a file or note after everyday lines"
+    for c in json.load(open(HERE + "/ordinary-patterns.json", encoding="utf-8")):
+        yield c, "patterns in quotes"
     for q in QUIET:
         for f, b in FILES:
             yield "%s\ncat > %s <<'EOF'\n%s\nEOF" % (q, f, b), "writes a file"

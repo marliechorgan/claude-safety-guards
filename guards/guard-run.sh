@@ -126,7 +126,7 @@ def call_row(verdict, reason, data):
         outcome = "refuse-time"
     elif verdict == "absent" or (verdict == "block" and "[library-incomplete]" in reason):
         outcome = "refuse-integrity"
-    elif verdict in ("stopped", "stood-down"):
+    elif verdict == "stopped":
         outcome = verdict
     else:
         outcome = verdict
@@ -163,7 +163,7 @@ def call_row(verdict, reason, data):
            "override": cmd.lstrip().startswith("CLAUDE_GUARD_OVERRIDE=")}
     if os.environ.get("GR_VIA"):
         row["via"] = os.environ["GR_VIA"]
-    if outcome not in ("allow", "stopped", "stood-down"):
+    if outcome not in ("allow", "stopped"):
         m = re.search(r"\[([A-Za-z_-]+)\]", reason)
         row["class"] = m.group(1) if m else ""
     return row
@@ -208,7 +208,7 @@ if verdict == "ask":
         reason = str(hso.get("permissionDecisionReason") or reason)
     except (ValueError, AttributeError):
         pass
-if verdict in ("allow", "stopped", "stood-down"):
+if verdict in ("allow", "stopped"):
     try:
         write_call(verdict, reason, payload())
     finally:
@@ -659,134 +659,6 @@ _second_pass() {
   JUDGE=1
 }
 
-# --- One copy runs --------------------------------------------------------------------
-# The managed installer puts root-owned copies of the guards on this Mac, and Claude Code runs them for every
-# call. When the managed copy of this guard is the same guard, run the same way, on the same settings, running
-# this plugin copy as well only doubles the cost: a call needs both to allow it, and both would give the same
-# answer. So the plugin copy stands down. The proof rests only on root-owned files the agent cannot write;
-# anything missing, unreadable, different or not owned by root means this copy runs. Nothing in the environment
-# can make it stand down that would not also make the managed copy judge the call the same way.
-MANAGED_HOME="/Library/Application Support/ClaudeCode"
-MANAGED_OWNER=0
-MANAGED_PY="/Library/Developer/CommandLineTools/usr/bin/python3"
-
-# _managed_runs_same: succeed only when the managed copy will judge this call exactly as this copy would.
-_managed_runs_same() {
-  [ -d "$MANAGED_HOME/claude-safety" ] && [ -x "$MANAGED_PY" ] || return 1
-  case "$SELF" in "$MANAGED_HOME"/*) return 1 ;; esac          # this is the managed copy
-  GR_MH="$MANAGED_HOME" GR_MO="$MANAGED_OWNER" GR_GUARD="$GUARD" GR_SELF="$SELF" GR_UNMASK="$UNMASK" GR_IN="$WORK/in" \
-  "$MANAGED_PY" -I -S - <<'PY' 2>/dev/null
-import json, os, re, stat, sys
-E = os.environ
-home, owner = E["GR_MH"], int(E["GR_MO"])
-root = os.path.join(home, "claude-safety")
-
-def owned(path, parents=False):
-    """Owned by the managed owner, not a link, not writable by group or others."""
-    st = os.lstat(path)
-    if st.st_uid != owner or stat.S_ISLNK(st.st_mode) or st.st_mode & 0o022:
-        return False
-    if parents:
-        d = os.path.dirname(path)
-        while d and d != "/":
-            pst = os.lstat(d)
-            if pst.st_uid not in (0, owner) or stat.S_ISLNK(pst.st_mode) or pst.st_mode & 0o022:
-                return False
-            d = os.path.dirname(d)
-    return True
-
-def same(a, b):
-    with open(a, "rb") as fa, open(b, "rb") as fb:
-        return fa.read() == fb.read()
-
-def merged(path):
-    cfg = {}
-    if path:
-        with open(path, encoding="utf-8") as fh:
-            user = json.load(fh)
-        if not isinstance(user, dict):
-            raise ValueError("config is not an object")
-        cfg = user
-    return cfg
-
-try:
-    with open(E["GR_IN"], encoding="utf-8", errors="replace") as fh:
-        data = json.load(fh)
-    event, tool, name = data["hook_event_name"], data["tool_name"], os.path.basename(E["GR_GUARD"])
-    if not (isinstance(event, str) and isinstance(tool, str) and event and tool):
-        sys.exit(1)
-    # 1. The managed copy's files: root-owned, and the same files as this copy's.
-    pairs = [(E["GR_GUARD"], os.path.join(root, "guards", name)), (E["GR_SELF"], os.path.join(root, "guards", "guard-run.sh"))]
-    here_lib = os.path.normpath(os.path.join(os.path.dirname(E["GR_SELF"]), "..", "lib"))
-    for lib in ("unmask.py", "safety-config.py"):
-        if os.path.exists(os.path.join(here_lib, lib)) or os.path.exists(os.path.join(root, "lib", lib)):
-            pairs.append((os.path.join(here_lib, lib), os.path.join(root, "lib", lib)))
-    launcher = os.path.join(root, "managed-guard")
-    if not owned(launcher, parents=True):
-        sys.exit(1)
-    for mine, theirs in pairs:
-        if not (owned(theirs) and owned(os.path.dirname(theirs)) and same(mine, theirs)):
-            sys.exit(1)
-    # 2. The settings: a root-owned managed settings file wires the managed launcher for this guard, on this event and tool,
-    #    no managed file switches hooks off, and the session started after that file last changed (so it has loaded it).
-    files = [os.path.join(home, "managed-settings.json")]
-    dd = os.path.join(home, "managed-settings.d")
-    if os.path.isdir(dd):
-        files += sorted(os.path.join(dd, f) for f in os.listdir(dd) if f.endswith(".json"))
-    wired = None
-    for f in files:
-        if not os.path.exists(f):
-            continue
-        if not owned(f, parents=True):
-            sys.exit(1)
-        with open(f, encoding="utf-8") as fh:
-            d = json.load(fh)
-        if not isinstance(d, dict) or d.get("disableAllHooks") is True:
-            sys.exit(1)
-        for group in (d.get("hooks") or {}).get(event) or []:
-            m = group.get("matcher") or ""
-            try:
-                hit = m in ("", "*") or re.fullmatch(m, tool) is not None
-            except re.error:
-                hit = False
-            for h in group.get("hooks") or [] if hit else []:
-                if h.get("type") == "command" and h.get("command") == launcher and (h.get("args") or [None])[0] == name:
-                    wired = f
-    if not wired:
-        sys.exit(1)
-    tp = data.get("transcript_path")
-    if not isinstance(tp, str) or not tp:
-        sys.exit(1)
-    born = os.stat(tp)
-    born = getattr(born, "st_birthtime", born.st_mtime)
-    if os.stat(wired).st_mtime >= born:
-        sys.exit(1)
-    # 3. The same settings, folders and environment as the managed launcher gives its copy.
-    with open(launcher, encoding="utf-8") as fh:
-        text = fh.read()
-    m = re.search(r'\bHOME="([^"$`\\]*)"', text)
-    if not m or os.path.realpath(m.group(1)) != os.path.realpath(os.path.expanduser("~")):
-        sys.exit(1)
-    if os.path.realpath(E.get("TMPDIR") or "/tmp") != os.path.realpath(os.confstr(65537)):   # DARWIN_USER_TEMP_DIR
-        sys.exit(1)
-    mine = None
-    for c in (E.get("CLAUDE_SAFETY_CONFIG"),
-              os.path.join(E["CLAUDE_PLUGIN_DATA"], "config.json") if E.get("CLAUDE_PLUGIN_DATA") else None,
-              os.path.expanduser("~/.config/claude-safety/config.json")):
-        if c and os.path.isfile(c):
-            mine = c
-            break
-    theirs = os.path.join(root, "config.json")
-    if not owned(theirs) or merged(mine) != merged(theirs):
-        sys.exit(1)
-except SystemExit:
-    raise
-except BaseException:
-    sys.exit(1)
-sys.exit(0)
-PY
-}
-
 # --- Integrity gate ----------------------------------------------------------------
 # A guard caught mid-write does not fail closed on its own: an empty file exits 0, and a
 # file cut off at a line boundary may still parse and allow. Both look like a normal
@@ -843,11 +715,6 @@ if [ ! -s "$WORK/in" ]; then
        "nothing on PATH is standing in for cat." >&2
   GR_FINAL=1 _record absent 2
   exit 2
-fi
-# One copy runs: the managed copy judges this call the same way, so this one stands down.
-if _managed_runs_same; then
-  _record_later stood-down 0
-  exit 0
 fi
 # A command that may be disguised has the library started now, beside the first run. Its answer is read
 # only if that run allows; otherwise it is stopped on the way out.

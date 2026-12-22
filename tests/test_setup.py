@@ -136,8 +136,8 @@ def test_doctor(base):
         text = fh.read().replace("/Library/Application Support/ClaudeCode/claude-safety/managed-guard", launcher)
     write(os.path.join(managed, "managed-settings.json"), text)
     rc, out = doctor(home, managed, project)
-    check("doctor: plugin + managed copy is the designed setup, not flagged",
-          rc == 0 and "designed setup" in out and "TWICE" not in out and "managed settings" in out, out)
+    check("doctor: plugin + managed copy is allowed, and says both run",
+          rc == 0 and "both judge every call" in out and "TWICE" not in out and "managed settings" in out, out)
     # A launcher that keeps its guards beside itself, not in guards/, is not reported missing.
     home2, managed2, project2 = tree(base, "managed-flat", plugin_root=None)
     flat = os.path.join(managed2, "hooks")

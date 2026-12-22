@@ -191,9 +191,9 @@ def check(rows):
             problems.append("TWICE  %s runs %d times on %s %s: %s" % (
                 guard, len(srcs), event, "|".join(tools), "  AND  ".join(srcs)))
     if {r["layer"] for r in rows} == {"session", "managed"}:
-        notes.append("guards run from the managed settings and from one other place: that is the designed setup. "
-                     "Where the plugin copy is the same guard, wrapper, library and settings as the managed copy, it "
-                     "stands down and only the managed copy runs; otherwise both run and a call needs both to allow it")
+        notes.append("guards run from the managed settings and from one other place: both judge every call, and a call "
+                     "needs both to allow it. To save the time of the second, turn the plugin off once the managed "
+                     "copy is shown to work (managed/README.md)")
     # A wrapper told it has longer than the hook really waits (a hand copy whose timeout was lowered).
     for r in rows:
         told, real = r.get("told"), r.get("timeout")

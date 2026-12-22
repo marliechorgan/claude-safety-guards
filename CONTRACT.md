@@ -49,9 +49,9 @@ Every guard in this plugin follows this contract, so the wrapper, the tests and 
 - The same holds for comments: a certain one is left out, because an apostrophe in it would pair with a quote further on. Nothing else in the text is changed on the way.
 - `$( )` and backticks in a body whose end word is not quoted are commands the shell runs, and are judged.
 
-## One copy runs
+## Both copies run
 
-On macOS the plugin's `guard-run.sh` stands down (exit 0, nothing printed, a `stood-down` row in `calls-*.jsonl`) when the root-owned managed copy will judge the same call the same way. It checks, with the Command Line Tools Python and only root-owned files: the managed guard, wrapper, `unmask.py` and `safety-config.py` are owned by root, not links, not writable by group or others (nor are their folders), and byte for byte this copy's; a root-owned managed settings file wires the managed launcher with this guard's name, for this payload's `hook_event_name` and `tool_name`, and last changed before the session's transcript file was created; no managed file sets `disableAllHooks`; the settings file this copy would read holds the same JSON as the managed `config.json`; and the session's `HOME` and `TMPDIR` are the ones the launcher gives the managed copy. Anything it cannot check, or any error, runs the guard. The environment can only make this copy run (a different `HOME`, `TMPDIR` or settings file); it can make it stand down only where the managed copy would judge the call the same way. The managed copy never stands down.
+With the plugin and the managed copy both on, both judge every call, and a call needs both to allow it. Neither copy stands down for the other: a root-owned file shows that the managed copy is installed, not that Claude Code uses it. A policy sent by an organisation's server or by device management takes the place of the managed settings file, hooks included.
 
 ## Configuration
 

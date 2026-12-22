@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: 181bfb59f3149e22631af09d8a30d0b2833356aa
+          ref: 1c97d2b16fc3ca1fce16f3e5083fce6cd27dd8d4
           fetch-depth: 0
           path: base
       - name: Old and new answers

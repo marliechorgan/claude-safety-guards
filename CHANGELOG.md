@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.3
+
+- **Security fix: a disguised command could now and then be let through. Upgrading is recommended for everyone on 0.6.0, 0.6.1 or 0.6.2, and matters most on Linux.**
+  - What went wrong: `guards/guard-run.sh` starts a small helper process to time its second look at a command's plain spelling. For a moment that helper still held the wrapper's own clean-up step. Told to stop in that moment, it cleared the wrapper's temporary folder while the check was running. The second look then found nothing to read, and the command was allowed on the first look alone.
+  - What was affected: only disguised commands, the ones the second look is there for. A command blocked as written was still blocked.
+  - How often: rare, and it depends on timing. On Linux (bash 5.3) 0.6.2 let 7 of 8,100 disguised deletes through. On macOS the helper was not seen to run that step in 3,000 tries. 0.6.0 and 0.6.1 start the helper the same way.
+  - The fix: the helper starts without the wrapper's clean-up step, and a call whose temporary folder has gone, whatever removed it, is refused as `[folder-gone]`.
+  - How it was found: by running two versions of the wrapper on the same commands and comparing every answer. The test suite had passed throughout.
+  - New tests remove the folder while the library runs, while the guard runs and while the second look judges. 0.6.2 lets all three calls through; now each is refused.
+
 ## 0.6.2
 
 In short:

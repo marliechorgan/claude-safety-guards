@@ -435,6 +435,49 @@ class PlainPassTest(unittest.TestCase):
         self.assertEqual(self.guard_runs(), 1)
         self.assertNotIn("via", self.ledger()[-1])
 
+    # --- the wrapper's temporary folder goes away while it runs: refused, never "nothing to say" -----
+    def folder_gone(self, p):
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("BLOCKED by guard-run [folder-gone]", p.stderr)
+        self.assertIn("DO THIS INSTEAD", p.stderr)
+        self.assertEqual(self.activity()[-1][1:3], ["guard-run.sh", "absent"])
+
+    def test_folder_removed_while_the_library_runs(self):
+        self.set_library("import os, shutil, sys\nshutil.rmtree(os.path.dirname(sys.argv[2]))\n")
+        self.folder_gone(self.run_wrapper(bash_payload("{rm,-rf,~/Documents}")))
+
+    def folder_guard(self, when):
+        """A guard that allows every call and, on run `when`, removes the wrapper's folder."""
+        path = os.path.join(self.root, "guards", "gone-guard.sh")
+        with open(path, "w") as fh:
+            fh.write('#!/bin/bash\ncat > /dev/null\necho x >> "$STUB_LOG"\n'
+                     '[ "$(wc -l < "$STUB_LOG")" -eq %d ] && rm -rf "$TMPDIR"/guard-run.*\nexit 0\n' % when)
+        os.chmod(path, 0o755)
+        return path
+
+    def test_folder_removed_while_the_guard_runs(self):
+        self.folder_gone(self.run_wrapper(bash_payload("ls"), guard=self.folder_guard(1)))
+
+    def test_folder_removed_while_the_second_run_judges(self):
+        self.folder_gone(self.run_wrapper(bash_payload("{rm,-rf,~/Documents}"), guard=self.folder_guard(2)))
+        self.assertEqual(self.guard_runs(), 2)
+
+    def test_a_block_stands_when_the_folder_goes(self):
+        path = self.folder_guard(1)
+        with open(path) as fh:
+            text = fh.read()
+        with open(path, "w") as fh:
+            fh.write(text.replace("exit 0", "exit 2"))
+        self.assertEqual(self.run_wrapper(bash_payload("ls"), guard=path).returncode, 2)
+
+    def test_no_child_starts_with_the_stop_traps(self):
+        """The watchdog is told to stop within a moment of starting. A child that still held the wrapper's stop traps
+        then ran them and removed the folder. They must be off at the fork, and back on after it."""
+        with open(self.wrapper, encoding="utf-8") as fh:
+            body = fh.read().split("\n_watchdog() {\n", 1)[1].split("\n}\n", 1)[0]
+        steps = [body.index(x) for x in ("trap - EXIT TERM HUP INT", '( sp=""', "2>&1 &", "_stop_traps")]
+        self.assertEqual(steps, sorted(steps))
+
     # --- a library that is there but broken is refused, one that is missing is not -----
     def test_library_empty_is_refused(self):
         self.set_library("", raw=True)

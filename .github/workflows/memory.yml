@@ -1,0 +1,28 @@
+name: memory
+# judge.py with less and less memory, and killed at many moments: green on the program, red on a stand-in that allows.
+on:
+  push:
+    branches: [ci/memory-check]
+permissions:
+  contents: read
+concurrency:
+  group: memory
+  cancel-in-progress: true
+jobs:
+  memory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 fuzz/memory.py .
+      - if: ${{ !cancelled() }}
+        run: python3 fuzz/killed.py .
+      - name: Both go red on a program that allows when its child dies or memory runs out
+        if: ${{ !cancelled() }}
+        run: |
+          python3 fuzz/plant_allows.py . "$RUNNER_TEMP/allows"
+          for what in killed.py memory.py; do
+            if python3 fuzz/$what "$RUNNER_TEMP/allows" > out.txt 2>&1; then cat out.txt; echo "$what: NOT SEEN"; exit 1; fi
+            cat out.txt
+            grep -E "wrong: \[|for want of memory: \[" out.txt
+          done

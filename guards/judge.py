@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """judge.py: judge one tool call with several guards from one program, and record what each decided.
 
-    python3 -I -S guards/judge.py command-guard.sh config-guard.sh ... --hook-timeout 30 < payload
+    python3 -I -S guards/judge.py command-guard.sh config-guard.sh ... < payload
 
 guard-run.sh runs one guard and starts one bash and three or more Pythons to do it. This reads the call once, runs the
 plain-spelling library once, and runs each guard's own Python, unchanged and taken from its .sh file when the call is
@@ -10,8 +10,12 @@ judged, in a forked child. The guards' rules stay in one place, and one guard ca
 Same answers and same log rows as guard-run.sh for each guard, and the call gets the strictest of them: exit 2 if any
 guard blocks, else an ask, else exit 0. Where this program or a guard cannot do its job the call is refused, with the
 reason, the guard's name and the way back: a guard or library that is missing, cut off, broken or of a shape this does not
-know, no time left, a payload that never came, a stop signal, an error here. It never exits with any other code, so a
-refusal does not depend on the hook's "onFailure" setting.
+know, a payload that never came, a stop signal, an error here. It never exits with any other code, so a refusal does not
+depend on the hook's "onFailure" setting.
+
+Time on the clock is never a reason to refuse: on a busy machine a guard waits for its turn for as long as that takes.
+What is limited is work, 20 s of processor time for each guard and for the library. One backstop, 570 s, is there for a
+guard that hangs without working; it is just inside the 600 s Claude Code gives a hook with no timeout of its own.
 
 Children are reached through pipes, so no temp folder is needed and a full disk changes nothing. The Python in the
 guards is compiled for each call and never kept: a stored copy would be one more file an agent could change.
@@ -250,24 +254,38 @@ def source(name):
     return "\n" * text.count("\n", 0, begin) + text[begin:-3]      # tracebacks keep the .sh file's line numbers
 
 
-CPU_SECONDS = 5                 # the guards' own budget, counted here as work instead of waiting
+def lowered(name, most):
+    """A limit. The tests lower it through the environment; nothing can raise it."""
+    try:
+        v = float(os.environ.get(name) or most)
+    except ValueError:
+        return most
+    return min(v, most) if v > 0 else most
+
+
+# Ten times the slowest honest command measured (1.8 s: 230 KB of quoted code), rounded up. The guards alone allow 5 s.
+CPU_SECONDS = 20
+BACKSTOP_SECONDS = 570
 
 
 def count_work_not_waiting(clock):
-    """Hold a guard to 5 s of processor time instead of 5 s on the clock, which on a busy machine passes while it waits
-    for its turn. Every process the guard forks to judge in inherits the limit, and one that reaches it is ended by the
-    system even inside one long C call; the guard reports that as a refusal, as it does its own timer. The guard's timer
-    is not switched off, only moved to `clock`, when this program refuses anyway. A budget lowered in the environment
-    keeps the guard's own clock, so the environment can still only make it stricter."""
+    """Hold a guard, or the library, to processor time instead of time on the clock, which on a busy machine passes while
+    it waits for its turn. Every process a guard forks to judge in inherits the limit, and one that reaches it is ended by
+    the system even inside one long C call; the guard reports that as a refusal, as it does its own timer. The guard's
+    timer is moved to `clock`, when this program refuses anyway. The library counts processor time by itself and stops at
+    1 s, too little for a slow processor; that is moved to the same limit. A budget lowered in the environment (the tests
+    do) keeps the guard's own clock, so the environment can still only make it stricter."""
     if os.environ.get("CLAUDE_SAFETY_BUDGET_SECONDS"):
         return
     try:
-        resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS + 1))
+        most = max(1, int(lowered("CLAUDE_SAFETY_CPU_SECONDS", CPU_SECONDS)))
+        resource.setrlimit(resource.RLIMIT_CPU, (most, most + 1))
     except (ValueError, OSError):               # a lower limit is already set for this process: keep the guard's clock too
         return
     set_timer = signal.setitimer
+    moved = {signal.ITIMER_REAL: clock, signal.ITIMER_PROF: most}
     signal.setitimer = lambda which, seconds, interval=0.0: set_timer(
-        which, max(seconds, clock) if which == signal.ITIMER_REAL and seconds > 0 else seconds, interval)
+        which, max(seconds, moved.get(which, 0)) if seconds > 0 else seconds, interval)
 
 
 def run_guard(code, name, clock):
@@ -289,7 +307,8 @@ def library_text():
     return text if text.rstrip("\n").endswith("\n# guard-end") else None
 
 
-def run_library(text):
+def run_library(text, clock):
+    count_work_not_waiting(clock)
     space = {"__name__": "unmask", "__file__": os.path.join(LIB, "unmask.py"), "__builtins__": __builtins__}
     exec(compile(text, "unmask.py", "exec", dont_inherit=True), space)
     return space["main"](["unmask.py", "--payload", 3])       # open() takes the descriptor as it takes a path
@@ -364,20 +383,18 @@ class Look:
         self.second_look = second_look or self.second_look
 
     def refuse(self, why, advice=SPLIT):
-        """Out of time. `why` is the same for every guard it stops, so it is shown once, with their names."""
+        """Too much work, or the backstop. `why` is the same for every guard it stops, so it is shown once, with their names."""
         self.shared = why
         self.via = "plain" if self.marks[1] else ""
         self.decide("block", 2, b"", (
-            "BLOCKED by %s [TOO_COMPLEX]: %s, so it cannot be checked within the hook's time limit and is refused rather than "
-            "let through unchecked.\n%s" % (self.name, why, advice)).encode(), "refused" if self.via else None)
+            "BLOCKED by %s [TOO_COMPLEX]: %s, so it is refused rather than let through unchecked.\n%s" % (self.name, why, advice)).encode(), "refused" if self.via else None)
 
 
 # --- one call ------------------------------------------------------------------------------------------------------------
 class Call:
-    def __init__(self, names, seconds):
+    def __init__(self, names):
         self.looks = [Look(n) for n in names]
-        # Decided one second before the limit guard-run.sh works to: the hook's timeout less 5 s (less 1 s when it is short).
-        self.end = seconds - (5 if seconds >= 20 else 1) - 1
+        self.end = lowered("CLAUDE_SAFETY_BACKSTOP_SECONDS", BACKSTOP_SECONDS)
         self.data, self.raw, self.kids, self.rows = None, b"", [], []
         self.library = self.plain = None
         self.stood_down = False
@@ -408,6 +425,7 @@ class Call:
         if self.managed_copy_judges_it():
             self.stood_down = True
             return
+        self.note_start()
         self.start_all()
         while self.advance():
             if self.left() <= 0:
@@ -445,7 +463,7 @@ class Call:
             for x in self.looks:
                 x.second_look = "not-needed"
             text = library_text()
-            self.library = self.start(self.raw, {}, lambda: run_library(text)) if text else False
+            self.library = self.start(self.raw, {}, lambda: run_library(text, self.left() + 1)) if text else False
         # A guard reads its payload through bash's $(cat), which drops NUL bytes and the newlines at the end.
         self.payload = self.raw.replace(b"\0", b"").rstrip(b"\n")
         cwd = data.get("cwd")
@@ -561,15 +579,33 @@ class Call:
         else:
             x.decide("allow", 0, x.out, x.err, "judged")
 
+    def note_start(self):
+        """One line before anything is judged. A process killed outright writes nothing afterwards, so a start with no row
+        in calls-*.jsonl is a call that was killed. Never waits: a log that would block is skipped."""
+        d = self.data if isinstance(self.data, dict) else {}
+        ts = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        row = {"ts": ts, "tool_use_id": str(d.get("tool_use_id") or ""), "session_id": str(d.get("session_id") or ""),
+               "event": str(d.get("hook_event_name") or ""), "tool": str(d.get("tool_name") or ""),
+               "guards": [x.name + ".sh" for x in self.looks]}
+        with contextlib.suppress(OSError):
+            os.makedirs(log_folder(), exist_ok=True)
+            fd = os.open(os.path.join(log_folder(), "started-%s.jsonl" % ts[:10]),
+                         os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK, 0o666)
+            try:
+                os.write(fd, (json.dumps(row) + "\n").encode())
+            finally:
+                os.close(fd)
+
     def out_of_time(self):
+        """The backstop. Only something that hangs without working gets here."""
         for x in self.looks:
             if x.verdict is None:
                 if x.marks[1] is None:
-                    x.refuse("judging it did not finish in the time available", BACK)
+                    x.refuse("it did not finish judging within %d seconds and was not working" % self.end, BACK)
                 elif x.kid is None:
-                    x.refuse("working out what it would run did not finish in the time available")
+                    x.refuse("working out what it would run did not finish within %d seconds" % self.end, BACK)
                 else:
-                    x.refuse("judging what it would run did not finish in the time available")
+                    x.refuse("it did not finish judging the plain spelling within %d seconds" % self.end, BACK)
 
     # --- what the call gets, and the log rows ----------------------------------------------------------------------------
     def answer(self):
@@ -659,18 +695,13 @@ def emit(fd, data):
 
 
 def main(argv):
-    names, seconds = [], 10
-    if "--hook-timeout" in argv:
-        at = argv.index("--hook-timeout")
-        told = argv[at + 1] if at + 1 < len(argv) else ""
-        seconds = int(told) if re.fullmatch("[1-9][0-9]{0,2}", told) else 10
-        argv = argv[:at] + argv[at + 2:]
+    names = []
     for a in argv:
         name = os.path.basename(a)
         name = name[:-3] if name.endswith(".sh") else name
         if name not in names:
             names.append(name)
-    call = Call(names, seconds)
+    call = Call(names)
     undecided = ("absent", 2)                   # what is recorded for a guard with no verdict of its own
     try:
         if not names:

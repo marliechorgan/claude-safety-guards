@@ -114,7 +114,7 @@ def run(a):
         text = json.dumps(data).encode()
         g = os.path.join(root, "guards")
         if a.runner == "judge":
-            cmds = [["python3", "-I", "-S", g + "/judge.py"] + [x + ".sh" for x in guards] + ["--hook-timeout", "30"]]
+            cmds = [["python3", "-I", "-S", g + "/judge.py"] + [x + ".sh" for x in guards]]
         else:
             cmds = [["bash", g + "/guard-run.sh", g + "/%s.sh" % x, "--hook-timeout", "30"] for x in guards]
         ps = [subprocess.Popen(c, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, cwd=cwd)

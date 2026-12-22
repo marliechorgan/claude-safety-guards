@@ -33,8 +33,11 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 from run_cases import expand  # noqa: E402
 
-PY = [os.environ.get("JUDGE_PYTHON") or "python3", "-I", "-S"]
 PATH = "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin"
+# The interpreter itself. With Xcode installed, macOS's /usr/bin/python3 is a launcher that starts other programs first, and
+# under the limits some tests set it is the launcher that fails (a failure the hook's onFailure refuses).
+PY = [subprocess.run([os.environ.get("JUDGE_PYTHON") or "python3", "-I", "-S", "-c", "import sys; print(sys.executable)"],
+                     capture_output=True, text=True, env={"PATH": PATH}).stdout.strip() or "python3", "-I", "-S"]
 SHELL = ["command-guard", "config-guard", "egress-guard", "git-guard", "listen-bind-guard", "icloud-walk-guard",
          "credential-guard"]
 PARENT = "/var/tmp" if os.access("/var/tmp", os.W_OK) else None      # see run_cases.py
@@ -119,13 +122,13 @@ class Bench(unittest.TestCase):
     def library(self, python):
         self.edit("lib/unmask.py", lambda t: python.rstrip("\n") + "\n# guard-end\n")
 
-    def argv(self, guards=None, timeout="30", extra=()):
-        return PY + [self.path("guards/judge.py")] + [g + ".sh" for g in guards or SHELL] + ["--hook-timeout", timeout] + list(extra)
+    def argv(self, guards=None):
+        return PY + [self.path("guards/judge.py")] + [g + ".sh" for g in guards or SHELL]
 
-    def judge(self, text, guards=None, timeout="30", extra=(), env=None, **kw):
+    def judge(self, text, guards=None, env=None, limit=300, **kw):
         started = time.monotonic()
-        p = subprocess.run(self.argv(guards, timeout, extra), input=text if isinstance(text, bytes) else text.encode(),
-                           capture_output=True, env=dict(self.env, **(env or {})), cwd=self.cwd, timeout=90, **kw)
+        p = subprocess.run(self.argv(guards), input=text if isinstance(text, bytes) else text.encode(),
+                           capture_output=True, env=dict(self.env, **(env or {})), cwd=self.cwd, timeout=limit, **kw)
         p.wall = time.monotonic() - started
         p.stdout, p.stderr = p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
         return p
@@ -157,6 +160,8 @@ class Bench(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
 
 
+# The backstop, brought down from 570 s for the tests that must reach it.
+SOON = {"CLAUDE_SAFETY_BACKSTOP_SECONDS": "6"}
 DISGUISED = "{rm,-rf,~/Documents}"
 BACK = "claude plugin install safety@swarm-protect"
 
@@ -394,28 +399,33 @@ class Broken(Bench):
     def test_a_guard_that_hangs(self):
         self.copy()
         self.body("egress-guard", "import time\ntime.sleep(60)")
-        p = self.judge(payload("git reset --hard"), timeout="10")
-        self.refused(p, "BLOCKED by egress-guard [TOO_COMPLEX]", "BLOCKED by git-guard [reset-hard]", BACK)
-        self.assertLess(p.wall, 10.0)
+        p = self.judge(payload("git reset --hard"), env=SOON)
+        self.refused(p, "BLOCKED by egress-guard [TOO_COMPLEX]: it did not finish judging within 6 seconds",
+                     "BLOCKED by git-guard [reset-hard]", BACK)
+        self.assertLess(p.wall, 30.0)
         self.assertEqual({r["guard"]: r["outcome"] for r in self.calls(7)}["egress-guard.sh"], "refuse-time")
 
     def test_a_guard_that_works_without_end_is_stopped_on_its_work(self):
         # In the process the guard forks to judge in, and in one long C call, where no timer inside could reach it.
         self.copy()
         self.edit("guards/egress-guard.sh", lambda t: t.replace("\nstart_budget()\n", "\nstart_budget()\nsum(range(10 ** 13))\n", 1))
-        p = self.judge(payload("ls"), ["egress-guard"], timeout="120")
+        p = self.judge(payload("ls"), ["egress-guard"], env={"CLAUDE_SAFETY_CPU_SECONDS": "4"})
         self.refused(p, "BLOCKED by egress-guard [TOO_COMPLEX]")
         self.assertIn("stopped on signal", p.stderr)
 
     def test_waiting_is_not_work(self):
-        # A busy machine: the guards wait 7 s for their turn. guard-run.sh refuses even `ls`; this does not, and a harmful
-        # command is still refused by its rule, not for the time.
+        # A busy machine: the guards wait 32 s for their turn, longer than any limit guard-run.sh has. It refuses even `ls`;
+        # this does not, and a harmful command is still refused by its rule, not for the time.
+        slow = {"CLAUDE_SAFETY_TEST_DELAY_SECONDS": "32"}
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            old = pool.submit(self.old, payload("ls"), "command-guard", slow)
+            ls, rm, plain = (pool.submit(self.judge, payload(c), None, slow) for c in ("ls", "rm -rf ~/Security", DISGUISED))
+        self.assertIn(b"[TOO_COMPLEX]", old.result().stderr)
+        self.allowed(ls.result())
+        self.assertGreater(ls.result().wall, 32)
+        self.refused(rm.result(), "BLOCKED by command-guard [OUTSIDE_ROOTS]")
+        self.refused(plain.result(), "Judged as (disguise removed)", "[PROTECTED]")
         slow = {"CLAUDE_SAFETY_TEST_DELAY_SECONDS": "7"}
-        self.assertIn(b"[TOO_COMPLEX]", self.old(payload("ls"), "command-guard", env=slow).stderr)
-        self.allowed(self.judge(payload("ls"), env=slow))
-        self.refused(self.judge(payload("rm -rf ~/Security"), env=slow), "BLOCKED by command-guard [OUTSIDE_ROOTS]")
-        p = self.judge(payload(DISGUISED), env=slow)
-        self.refused(p, "Judged as (disguise removed)", "[PROTECTED]")
         # a budget lowered in the environment still counts on the clock, and one raised or odd changes nothing
         self.refused(self.judge(payload("ls"), env=dict(slow, CLAUDE_SAFETY_BUDGET_SECONDS="1")), "[TOO_COMPLEX]")
         for odd in ("9999", "-1", "x"):
@@ -435,10 +445,10 @@ class Broken(Bench):
                 self.copy()
                 self.fresh_logs()
                 plant()
-                p = self.judge(payload("{echo,hi}"), timeout="10")
+                p = self.judge(payload("{echo,hi}"), env=SOON if name == "hangs" else None)
                 self.refused(p, said, "The refusal below is also for:")
                 self.assertEqual(p.stderr.count("BLOCKED by"), 1, "said once, not seven times")
-                self.assertLess(p.wall, 10.0)
+                self.assertLess(p.wall, 30.0)
                 self.assertEqual({(r["outcome"], r["second_look"], r["via"]) for r in self.calls(7)},
                                  {("refuse-integrity" if said == "library-incomplete" else "refuse-time", "refused", "plain")})
                 self.allowed(self.judge(payload("ls -la")))             # plain words never need it
@@ -658,14 +668,57 @@ class Around(Bench):
         deep = '{"tool_name":"Bash","tool_input":{"command":"ls","x":' + "[" * 200000 + "]" * 200000 + "}}"
         self.assertIn(self.judge(deep).returncode, (0, 2))
 
-    def test_the_hooks_timeout(self):
+    def test_a_limit_can_be_lowered_and_never_raised(self):
+        with open(self.path("guards/judge.py"), encoding="utf-8") as fh:
+            src = fh.read()
+        space = {"os": os}
+        exec(src[src.index("def lowered("):src.index("def count_work_not_waiting(")], space)
+        self.assertEqual((space["BACKSTOP_SECONDS"], space["CPU_SECONDS"]), (570, 20))
+        self.addCleanup(os.environ.pop, "JUDGE_TEST_LIMIT", None)
+        for told, want in (("9999", 570), ("inf", 570), ("nan", 570), ("-5", 570), ("0", 570), ("x", 570), ("", 570), ("6", 6)):
+            os.environ["JUDGE_TEST_LIMIT"] = told
+            self.assertEqual(space["lowered"]("JUDGE_TEST_LIMIT", 570), want, told)
+        for name in ("CLAUDE_SAFETY_BACKSTOP_SECONDS", "CLAUDE_SAFETY_CPU_SECONDS"):
+            for told in ("9999", "nan", "-1", "x", "0.01"):
+                self.refused(self.judge(payload("git reset --hard"), env={name: told}))
+
+    def test_the_library_is_given_the_same_work(self):
+        # Its own 1 s of processor time is too little on a slow processor. One that works for 2 s answers; one without end stops.
         self.copy()
-        self.body("egress-guard", "import time\ntime.sleep(11)")
-        for told in ("10", "x", "030", "-5", "1e3", "9999"):            # anything but a plain number means 10
-            p = self.judge(payload("ls"), ["egress-guard"], timeout=told)
-            self.refused(p, "[TOO_COMPLEX]")
-            self.assertLess(p.wall, 11.0)
-        self.allowed(self.judge(payload("ls"), ["egress-guard"], timeout="30"))
+        spin = "\ndef main(argv, main=main):\n    import time\n    start = time.process_time()\n    arm()\n" \
+               "    while time.process_time() - start < %s: pass\n    return main(argv)\n# guard-end\n"
+        arm = "\ndef arm():\n    import signal\n    signal.signal(signal.SIGPROF, lambda *a: os._exit(3))\n" \
+              "    signal.setitimer(signal.ITIMER_PROF, 1.0)\n"
+        self.edit("lib/unmask.py", lambda t: t.rstrip("\n") + arm + spin % 2)
+        self.refused(self.judge(payload(DISGUISED)), "Judged as (disguise removed)")
+        self.edit("lib/unmask.py", lambda t: t.replace("start < 2:", "start < 1e9:"))
+        self.refused(self.judge(payload(DISGUISED), env={"CLAUDE_SAFETY_CPU_SECONDS": "3"}), "took more work than the check allows")
+
+    def test_a_call_that_is_killed_leaves_its_start(self):
+        self.copy()
+        ready = os.path.join(self.base, "ready")
+        self.body("egress-guard", "import time\nopen(%r, 'w').close()\ntime.sleep(30)" % ready)
+        self.judge(payload("ls", tool_use_id="whole"), ["git-guard"])
+        p = subprocess.Popen(self.argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env, cwd=self.cwd)
+        p.stdin.write(payload("ls secret-zq81", tool_use_id="cut").encode())
+        p.stdin.close()
+        end = time.monotonic() + 60
+        while not os.path.exists(ready) and time.monotonic() < end:
+            time.sleep(0.05)
+        p.kill()
+        self.assertEqual(p.wait(), -signal.SIGKILL)
+        p.stdout.close()
+        p.stderr.close()
+        rows = read_rows(self.logs, "started-*.jsonl")
+        self.assertEqual([(r["tool_use_id"], len(r["guards"])) for r in rows], [("whole", 1), ("cut", 7)])
+        self.assertNotIn("zq81", json.dumps(rows))
+        self.assertEqual({r["tool_use_id"] for r in self.calls(1)}, {"whole"})
+        # a start that cannot be written holds nothing up
+        stuck = os.path.join(self.base, "stuck")
+        os.makedirs(stuck)
+        os.mkfifo(os.path.join(stuck, "started-%s.jsonl" % time.strftime("%Y-%m-%d")))
+        self.assertEqual(self.judge(payload("git reset --hard"), ["git-guard"], env={"CLAUDE_SAFETY_LOG_DIR": stuck},
+                                    limit=60).returncode, 2)
 
 
 @unittest.skipUnless(sys.platform == "darwin", "the managed copy is macOS only")
@@ -702,7 +755,7 @@ class StandDown(Bench):
         os.chmod(path, mode)
 
     def wire(self, args=None, event="PreToolUse"):
-        args = args or ["judge.py"] + [g + ".sh" for g in SHELL] + ["--hook-timeout", "30"]
+        args = args or ["judge.py"] + [g + ".sh" for g in SHELL]
         path = os.path.join(self.mh, "managed-settings.json")
         self.write(path, json.dumps({"hooks": {event: [{"matcher": "Bash|Monitor", "hooks": [
             {"type": "command", "command": self.managed + "/managed-guard", "args": args}]}]}}))
@@ -791,8 +844,8 @@ def cases(workers, nth, first):
         data["tool_use_id"] = "case-%d" % i
         cenv = dict(env, **{k: v.replace("$TESTS", HERE) for k, v in c.get("env", {}).items()})
         guards = SHELL if data.get("tool_name") in ("Bash", "Monitor") else [guard]
-        p = subprocess.run(PY + [os.path.join(ROOT, "guards", "judge.py")] + [g + ".sh" for g in guards] + ["--hook-timeout", "30"],
-                           input=json.dumps(data), capture_output=True, text=True, env=cenv, cwd=cwd, timeout=90)
+        p = subprocess.run(PY + [os.path.join(ROOT, "guards", "judge.py")] + [g + ".sh" for g in guards],
+                           input=json.dumps(data), capture_output=True, text=True, env=cenv, cwd=cwd, timeout=600)
         return i, guard, c, len(guards), p.returncode, p.stderr
 
     fails = late = 0

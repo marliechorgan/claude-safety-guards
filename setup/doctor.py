@@ -20,8 +20,10 @@ timeout and its failure setting (onFailure). It flags:
   MISSING   a guard file, its wrapper (judge.py, guard-run.sh), or a library a guard or its wrapper
             reads (lib/safety-config.py, lib/unmask.py, lib/record.py) is not where the wiring
             points, or is empty.
-  TIMEOUT   a hook tells judge.py or guard-run.sh a longer time (--hook-timeout N) than its own
-            timeout, so Claude Code can stop waiting before the wrapper has decided.
+  TIMEOUT   a hook tells guard-run.sh a longer time (--hook-timeout N) than its own timeout, so
+            Claude Code can stop waiting before the wrapper has decided; or a hook that runs
+            judge.py sets a timeout under 600, Claude Code's default, which makes a busy moment
+            a refusal.
   SHADOW    a hook runs test-kit/shadow.py, which records and never blocks. It protects nothing, so
             its guards are not counted as wired.
 
@@ -219,6 +221,11 @@ def check(rows):
                 and int(told) > real:
             problems.append("TIMEOUT  %s from %s: the hook waits %ss but tells the wrapper %ss; set "
                             "--hook-timeout to the timeout" % (r["guard"], r["source"], real, told))
+    # judge.py waits as long as the machine needs; a short timeout on its hook turns a busy moment into a refusal.
+    for r in rows:
+        if os.path.basename(r["runner"] or "") == "judge.py" and isinstance(r["timeout"], (int, float)) and r["timeout"] < DEFAULT_TIMEOUT:
+            problems.append("TIMEOUT  %s from %s: the hook stops judge.py after %ss, so a busy machine refuses harmless calls; "
+                            "remove the timeout" % (r["guard"], r["source"], r["timeout"]))
     # Missing files.
     done = set()
     for r in rows:

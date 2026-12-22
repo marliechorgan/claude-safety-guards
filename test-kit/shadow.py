@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """shadow.py: run a new judge.py beside the guards that decide, and list where the two disagree.
 
-  python3 -I -S test-kit/shadow.py hook GUARD.sh ... --hook-timeout 30 < payload      (from a hook marked "async": true)
+  python3 -I -S test-kit/shadow.py hook GUARD.sh ... < payload      (from a hook marked "async": true)
   python3 -I -S test-kit/shadow.py report LIVE-LEDGER ... [--shadow DIR] [--show N]
 
 `hook` hands the call to this copy's guards/judge.py with its log pointed at <log folder>/shadow, throws the answer away,
@@ -13,7 +13,8 @@ names this file starts it: nothing in the environment does, and no shipped hook 
 row there was let through. Rows are matched on the call's id where the ledger has one, else on the same hash within two
 minutes. It lists, apart: calls blocked live and allowed in shadow, calls blocked in shadow and allowed live, refusals for
 time on either side, and live blocks the shadow never saw (Claude Code may skip a later hook once an earlier one has
-blocked; those are not agreement). Exit 1 when anything blocked live was allowed in shadow, or nothing was compared.
+blocked; those are not agreement). A call that judge.py started and never finished is counted as killed, on either side, and
+never as an answer. Exit 1 when anything blocked live was allowed in shadow, or nothing was compared.
 Standard library only.
 """
 import argparse
@@ -26,6 +27,7 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUNNING = 600                   # a hook's longest life: a start older than this with no answer was killed
 WINDOW = 120                    # seconds between a live row and the shadow's for the same command
 
 
@@ -51,7 +53,7 @@ def hook(args):
     raw = sys.stdin.buffer.read()
     folder = shadow_folder()
     os.makedirs(folder, exist_ok=True)
-    code = subprocess.run([sys.executable, "-I", "-S", os.path.join(ROOT, "guards", "judge.py")] + args, input=raw, timeout=60,
+    code = subprocess.run([sys.executable, "-I", "-S", os.path.join(ROOT, "guards", "judge.py")] + args, input=raw,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, CLAUDE_SAFETY_LOG_DIR=folder)).returncode
     lib = record_library()
     data = lib["parse"](raw.decode("utf-8", "replace"))
@@ -77,12 +79,24 @@ def seconds(row):
     return time.mktime(time.strptime(row["ts"][:19], "%Y-%m-%dT%H:%M:%S"))
 
 
+def killed(folder):
+    """{id: start row} of the calls judge.py began and wrote no answer for. One begun in the last 10 minutes may still be
+    running, so it is left out of both."""
+    ended = {r.get("tool_use_id") for r in rows(os.path.join(folder, "calls-*.jsonl"))}
+    return {r["tool_use_id"]: r for r in rows(os.path.join(folder, "started-*.jsonl"))
+            if r.get("tool_use_id") and r["tool_use_id"] not in ended and time.time() - seconds(r) > RUNNING}
+
+
 def late(row):
     return row.get("outcome") == "refuse-time" or "[TOO_COMPLEX]" in row.get("reason", "")
 
 
 def report(ledgers, folder, show):
     seen = list(rows(os.path.join(folder, "seen-*.jsonl")))
+    cut_mine = killed(folder)
+    cut_live = {}
+    for path in ledgers:
+        cut_live.update(killed(os.path.dirname(os.path.abspath(path))))
     if not seen:
         print("nothing in %s: the shadow hook has not run" % folder)
         return 1
@@ -99,8 +113,11 @@ def report(ledgers, folder, show):
         else:
             by_key.setdefault(key(r.get("subject", ""), r.get("cwd", "")), []).append(r)
     kinds = {k: [] for k in ("BLOCKED LIVE, ALLOWED IN SHADOW", "ALLOWED LIVE, BLOCKED IN SHADOW", "A REFUSAL FOR TIME ON ONE SIDE")}
-    used, allowed, blocked = set(), 0, 0
+    used, allowed, blocked, no_answer = set(), 0, 0, 0
     for s in seen:
+        if s["id"] in cut_live or s["id"] in cut_mine:
+            no_answer += 1
+            continue
         theirs = by_id.get(s["id"], []) if s["id"] else []
         theirs = theirs + [r for r in by_key.get(s["key"], []) if abs(seconds(r) - seconds(s)) <= WINDOW]
         used.update(map(id, theirs))
@@ -119,6 +136,8 @@ def report(ledgers, folder, show):
         for s, why in found[:show]:
             print("  %s %s %s | %s" % (s["ts"], s["tool"], s["id"], "; ".join(
                 "%s: %s" % (r["guard"], str(r.get("reason", ""))[:140]) for r in why) or "exit %s, no row" % s["exit"]))
+    print("killed before an answer: %d live, %d in shadow (%d of the calls above, not compared)" % (
+        len(cut_live), len(cut_mine), no_answer))
     print("live blocks the shadow never saw: %d (not counted as agreement)" % len(unseen))
     return 1 if kinds["BLOCKED LIVE, ALLOWED IN SHADOW"] else 0
 

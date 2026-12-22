@@ -1,9 +1,11 @@
 # Changelog
 
 ## Unreleased
-- One program judges each call. A shell command used to start seven hooks, each a bash and three or more Pythons. `guards/judge.py` now reads the call once, runs the plain-spelling library once and runs each guard's own Python, unchanged and taken from its `.sh` file, in a child process of its own. The same guards give the same answers and write the same log rows, one per guard. @SPEED@
-  - Checked against the release before it: @COMPARE@ `test-kit/compare-runners.py` does the comparison and exits 1 when anything blocked before is allowed now.
-  - A busy machine no longer makes a guard refuse a harmless command after 5 seconds of waiting. A guard's 5 seconds now count processor time; the clock limit behind it is 24 seconds for the shipped hooks. A command built to be slow is stopped after the same work as before.
+- One program judges each call. A shell command used to start seven hooks, each a bash and three or more Pythons. `guards/judge.py` now reads the call once, runs the plain-spelling library once and runs each guard's own Python, unchanged and taken from its `.sh` file, in a child process of its own. The same guards give the same answers and write the same log rows, one per guard. On one busy Mac (load 46 to 57, 40 ordinary commands, old and new in turn) the wait fell from 1.21 s to 0.36 s (medians) and the processor time from 2.77 s to 0.41 s a command.
+  - `test-kit/compare-runners.py` runs every test case, and commands disguised from them, through two copies and lists each answer that differs. It exits 1 when anything blocked before is allowed now.
+  - A busy machine is no longer a reason to refuse. The hooks before a call set no timeout, so Claude Code's 600 seconds apply, and no guard is stopped by the clock. Each guard and the second look may use 20 seconds of processor time, ten times the slowest honest command measured; past that the command is refused by name. One backstop, at 570 seconds, refuses a guard that hangs without working.
+  - What this gives up: a command built to be slow can now hold its own call for minutes, up to that processor limit, where it was refused after 5 to 30 seconds. It is still refused in the end.
+  - Each call writes a line to `started-YYYY-MM-DD.jsonl` before it is judged, so a call that was killed shows up as a start with no answer.
   - A guard that crashes, hangs or is missing refuses the call by name and says how to repair the install, on any Claude Code version; the other guards' blocks are still shown. `judge.py` exits 0 or 2 and nothing else.
   - A missing `lib/unmask.py` is refused for the commands that need it (`guard-run.sh` goes on without the second look).
   - No temp files while judging, so a full disk or a missing temp folder changes no answer.

@@ -116,19 +116,20 @@ def test_doctor(base):
     # judge.py: a hook that only records protects nothing, and a judge.py that is gone or empty is named.
     home, managed, project = tree(base, "shadow", plugin_root=None)
     copy_plugin(os.path.join(home, "tools"))
-    cmd = "python3 -I -S ~/tools/guards/judge.py git-guard.sh command-guard.sh --hook-timeout 30"
+    cmd = "python3 -I -S ~/tools/guards/judge.py git-guard.sh command-guard.sh"
     settings = os.path.join(home, ".claude", "settings.json")
-    write(settings, user_hook(cmd, timeout=30, onFailure="block"))
+    write(settings, user_hook(cmd, onFailure="block"))
     rc, out = doctor(home, managed, project)
     check("doctor: guards run by judge.py are each listed", rc == 0 and "2 hook entries, 2 of" in out, out)
-    write(settings, user_hook(cmd.replace("guards/judge.py", "test-kit/shadow.py hook"), timeout=60))
+    write(settings, user_hook(cmd.replace("guards/judge.py", "test-kit/shadow.py hook")))
     rc, out = doctor(home, managed, project)
     check("doctor: a shadow hook is flagged and its guards are not counted as wired",
           rc == 1 and "SHADOW" in out and "0 hook entries" in out and "NOT WIRED" in out, out)
-    write(settings, user_hook(cmd.replace("timeout 30", "timeout 60"), timeout=30, onFailure="block"))
-    rc, out = doctor(home, managed, project)
-    check("doctor: judge.py told more time than its hook has is flagged", rc == 1 and "TIMEOUT  git-guard.sh" in out, out)
     write(settings, user_hook(cmd, timeout=30, onFailure="block"))
+    rc, out = doctor(home, managed, project)
+    check("doctor: judge.py in a hook with a short timeout is flagged", rc == 1 and "TIMEOUT  git-guard.sh" in out
+          and "remove the timeout" in out, out)
+    write(settings, user_hook(cmd, onFailure="block"))
     judge = os.path.join(home, "tools", "guards", "judge.py")
     write(judge, "")
     rc, out = doctor(home, managed, project)
@@ -450,7 +451,8 @@ def test_hooks_block_on_failure(base):
 
 def hook_limit_faults(path):
     # The wrapper is told its hook's own timeout (--hook-timeout N). A number above the real one would let Claude Code
-    # stop waiting before the wrapper has decided; without it the limit falls back to 10 s, too short on a busy machine.
+    # stop waiting before the wrapper has decided. judge.py is not told: its hooks set no timeout, so that a busy machine is
+    # never a reason to refuse, and its backstop is just inside Claude Code's own 600 s.
     with open(path) as fh:
         d = json.load(fh)
     bad = []
@@ -459,8 +461,12 @@ def hook_limit_faults(path):
             for h in group["hooks"]:
                 toks = h["args"] if "args" in h else shlex.split(h["command"])
                 told = toks[toks.index("--hook-timeout") + 1] if "--hook-timeout" in toks else None
-                if told != (None if event == "PostToolUse" else str(h["timeout"])):
-                    bad.append("%s %s: timeout %s, told %s" % (event, toks[0][-40:], h["timeout"], told))
+                if any(t.endswith("judge.py") for t in toks):
+                    wrong = "timeout" in h or told
+                else:
+                    wrong = told != (str(h["timeout"]) if "Bash" in group["matcher"] else None)
+                if wrong:
+                    bad.append("%s %s: timeout %s, told %s" % (event, toks[0][-40:], h.get("timeout"), told))
     return bad
 
 
@@ -468,12 +474,12 @@ def test_hooks_tell_the_wrapper_their_timeout(base):
     for rel in ("hooks/hooks.json", "managed/managed-settings.json"):
         path = os.path.join(ROOT, rel)
         faults = hook_limit_faults(path)
-        check("%s: every hook before a call tells the wrapper its real timeout" % rel, not faults, str(faults))
+        check("%s: hooks that run judge.py set no timeout" % rel, not faults, str(faults))
         with open(path) as fh:
             text = fh.read()
         broken = os.path.join(base, "broken-limit.json")
-        write(broken, text.replace('"timeout": 30', '"timeout": 10', 1))
-        check("%s: a hook whose timeout was lowered alone is caught" % rel, len(hook_limit_faults(broken)) == 1)
+        write(broken, text.replace('"onFailure": "block"', '"timeout": 30, "onFailure": "block"', 1))
+        check("%s: a timeout put back on such a hook is caught" % rel, len(hook_limit_faults(broken)) == 1)
 
 
 def test_every_guard_is_wired_the_same_twice(base):

@@ -65,8 +65,8 @@ python3 test-kit/compare-runners.py diff old.jsonl new.jsonl
 
 ```json
 {"matcher": "Bash|Monitor",
- "hooks": [{"type": "command", "async": true, "timeout": 60,
-            "command": "python3 -I -S \"$HOME/src/swarm-protect/test-kit/shadow.py\" hook command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh --hook-timeout 30"}]}
+ "hooks": [{"type": "command", "async": true,
+            "command": "python3 -I -S \"$HOME/src/swarm-protect/test-kit/shadow.py\" hook command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh"}]}
 ```
 
 Then compare with the log of the guards that decided. It exits 1 when a call they blocked was allowed by the new copy:
@@ -75,6 +75,6 @@ Then compare with the log of the guards that decided. It exits 1 when a call the
 python3 test-kit/shadow.py report ~/.local/state/claude-safety/ledger.jsonl
 ```
 
-It never decides a call and keeps no command text. Live blocks it never saw are counted apart: they are not agreement. Remove the hook afterwards; `setup.sh doctor` reports it until you do.
+It never decides a call and keeps no command text. Live blocks it never saw are counted apart: they are not agreement. Neither is a call that was killed before it was answered. Remove the hook afterwards; `setup.sh doctor` reports it until you do.
 
 How a guard must behave (exit codes, messages, time budget, logging) is in [CONTRACT.md](../CONTRACT.md).

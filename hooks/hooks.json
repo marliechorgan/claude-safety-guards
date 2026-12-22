@@ -7,8 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh --hook-timeout 30",
-            "timeout": 30,
+            "command": "python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh",
             "onFailure": "block"
           }
         ]
@@ -18,8 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" config-guard.sh --hook-timeout 30",
-            "timeout": 30,
+            "command": "python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" config-guard.sh",
             "onFailure": "block"
           }
         ]
@@ -29,8 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" egress-guard.sh --hook-timeout 30",
-            "timeout": 30,
+            "command": "python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" egress-guard.sh",
             "onFailure": "block"
           }
         ]
@@ -42,8 +39,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh --hook-timeout 30",
-            "timeout": 30,
+            "command": "python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh",
             "onFailure": "block"
           }
         ]

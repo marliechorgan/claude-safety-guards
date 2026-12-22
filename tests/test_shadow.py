@@ -44,7 +44,7 @@ class ShadowTest(unittest.TestCase):
 
     def shadow(self, command, i):
         p = subprocess.run(["python3", "-I", "-S", os.path.join(self.copy, "test-kit", "shadow.py"), "hook"]
-                           + [g + ".sh" for g in GUARDS] + ["--hook-timeout", "30"],
+                           + [g + ".sh" for g in GUARDS],
                            input=self.payload(command, i), capture_output=True, env=self.env, timeout=90)
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""), "the shadow never decides and never speaks")
 
@@ -101,6 +101,25 @@ class ShadowTest(unittest.TestCase):
         self.assertIn("live blocks the shadow never saw: 1", out)
         shutil.rmtree(os.path.join(self.logs, "shadow"))
         self.assertEqual(self.report()[0], 1, "nothing compared is not agreement")
+
+    def test_a_start_without_an_end_is_a_killed_call_not_an_answer(self):
+        self.live("git status", 1)
+        self.shadow("git status", 1)
+        self.shadow("git status", 2)
+        old = "2026-01-01T00:00:00+0000"
+        with open(glob.glob(self.logs + "/shadow/started-*.jsonl")[0], encoding="utf-8") as fh:
+            new = json.loads(fh.readline())["ts"]
+
+        def start(folder, call, ts):
+            with open(os.path.join(folder, "started-2026-01-01.jsonl"), "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"ts": ts, "tool_use_id": call}) + "\n")
+        start(self.logs, "t2", old)                     # killed live, though the shadow answered
+        start(self.logs + "/shadow", "t7", old)         # killed in shadow
+        start(self.logs + "/shadow", "t8", new)         # begun a moment ago: perhaps still running
+        rc, out = self.report()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("2 calls judged in shadow: 1 allowed by both, 0 blocked by both", out)
+        self.assertIn("killed before an answer: 1 live, 1 in shadow (1 of the calls above, not compared)", out)
 
     def test_it_never_decides_and_keeps_to_its_folder(self):
         self.shadow("grep unusual-word-zq81 a.txt", 1)

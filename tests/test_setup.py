@@ -414,7 +414,7 @@ def test_hooks_tell_the_wrapper_their_timeout(base):
         with open(path) as fh:
             text = fh.read()
         broken = os.path.join(base, "broken-limit.json")
-        write(broken, text.replace('"timeout": 30', '"timeout": 10', 1))
+        write(broken, text.replace('"timeout": 600', '"timeout": 10', 1))
         check("%s: a hook whose timeout was lowered alone is caught" % rel, len(hook_limit_faults(broken)) == 1)
 
 

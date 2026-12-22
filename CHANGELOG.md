@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- `config-guard`: a script's plain-word or number argument is no longer taken for a file it would write, inside a `.claude` folder. `cd ~/.claude/hooks && python3 report.py summary` was refused as if it wrote `~/.claude/hooks/summary`, one of the commonest false alarms in real use. A word that already names a file there, anything with a slash or a file extension, `--option=file`, redirects, `tee`, `cp` and readable code are judged as before. In `.git/hooks`, `~/.ssh` and the other protected folders a plain word is still judged, because a file acts there by its bare name. What it gives up: a script this guard cannot read could be told to create a new file with no extension inside `.claude`; it could already do that with no argument at all. 16 new cases, 5 of which fail on 0.6.2 (2,368 in all).
+- Guards wait their turn on a busy machine instead of refusing. The `PreToolUse` hooks have a `timeout` of 600 seconds, Claude Code's own default (it was 30), and the wrapper's limit follows it. A command is no longer refused because the checks around it were kept waiting. Still refused on time: a guard whose own judging takes more than 5 seconds by the clock (a badly overloaded machine can still cause that), and a second look that uses more than a second of processor time. What it gives up: a command made slow on purpose, or a check that hangs, can hold a call for up to ten minutes before it is refused. If you use the managed copy, run `managed/install.sh` again.
+
 ## 0.6.3
 
 - **Security fix: a disguised command could now and then be let through. Upgrading is recommended for everyone on 0.6.0, 0.6.1 or 0.6.2, and matters most on Linux.**
@@ -9,6 +13,7 @@
   - The fix: the helper starts without the wrapper's clean-up step, and a call whose temporary folder has gone, whatever removed it, is refused as `[folder-gone]`.
   - How it was found: by running two versions of the wrapper on the same commands and comparing every answer. The test suite had passed throughout.
   - New tests remove the folder while the library runs, while the guard runs and while the second look judges. 0.6.2 lets all three calls through; now each is refused.
+||||||| b9cdfcb
 
 ## 0.6.2
 

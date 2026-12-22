@@ -8,7 +8,7 @@ What the guards do not see or do not judge, in full.
 
 - Claude Code runs the guards side by side, so a shell command waits roughly 0.15 to 0.2 seconds (129 to 224 ms for five guards on an M-series Mac, measured before two more guards were added).
 - A benchmark that runs the seven hooks one after another measured about 0.7 seconds a command.
-- On a very busy machine the wait is longer, because each guard starts several small processes that queue for the processor. The hooks wait up to 30 seconds and the second look stops at about 25; a check that has not finished is a refusal (a hook that runs past its timeout is refused by Claude Code 2.1.295 or later), so a harmless command can still be refused as `[TOO_COMPLEX]` or on the hook's timeout. Run it again.
+- On a very busy machine the wait is longer, because each guard starts several small processes that queue for the processor. The hooks wait up to ten minutes, Claude Code's own default, so waiting for a turn is not a reason to refuse. Each guard still gives itself 5 seconds by the clock to judge a command, so on a badly overloaded machine a harmless one can still be refused as `[TOO_COMPLEX]`. Run it again.
 - Remove a guard from `hooks/hooks.json` if you don't need it.
 - A guard that runs out of time refuses the command, as `[TOO_COMPLEX]`, whether or not the command is harmful. On an idle machine that takes a command built to be slow to read; on a badly overloaded one an ordinary command can hit it.
 - The second look at a command's plain spelling (below) costs time only when it starts: measured once, on one test machine, a command that does not start it adds about 1 ms (median) and one that does adds about 87 ms (median), because it starts the library and runs the guard again.

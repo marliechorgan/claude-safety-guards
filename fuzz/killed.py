@@ -66,4 +66,6 @@ for key, n in sorted(seen.items(), key=str):
 print("untouched: refused %s, harmless %s" % ([call(c)[0] for c in BAD.values()], call("ls")[0]))
 kills = sum(n for (_, hit, _), n in seen.items() if hit != "nothing")
 print("%d kills, wrong: %s" % (kills, wrong or "none"))
-sys.exit(1 if wrong or kills < 2 * N or call("ls")[0] != 0 else 0)
+few = [(name, victim) for name in BAD for victim in ("judge.py", "a child") if sum(n for (a, hit, _), n in seen.items() if (a, hit) == (name, victim)) < max(1, N // 10)]
+print("kinds with fewer than %d kills: %s" % (max(1, N // 10), few or "none"))
+sys.exit(1 if wrong or few or call("ls")[0] != 0 else 0)

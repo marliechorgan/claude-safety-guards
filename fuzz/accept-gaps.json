@@ -1,0 +1,10 @@
+[
+ {
+  "name": "'x\\' $'y\\' then a # line",
+  "text": "echo 'x\\' $'y\\'\n# '; echo RAN"
+ },
+ {
+  "name": "\"$(true # )\" then ) and a # line",
+  "text": "x=\"$(true # )\"\n) \n# \"; echo RAN"
+ }
+]

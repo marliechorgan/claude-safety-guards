@@ -1,57 +1,114 @@
 name: compare
 # Old wrapper against judge.py, case by case, on many machines. Runs only on this branch.
+# No macOS machine starts until Linux is clean. The old side is kept between runs, only when it is complete, so a change to
+# judge.py alone pays for the new side only. The diff fails when a case is missing on either side.
 on:
   push:
     branches: [ci/compare]
 permissions:
   contents: read
+env:
+  BASE: d15b7da9dfa1483ee87a0849d117edfbeb306598
 jobs:
-  compare:
+  linux:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {os: macos-latest, part: 1/8}
-          - {os: macos-latest, part: 2/8}
-          - {os: macos-latest, part: 3/8}
-          - {os: macos-latest, part: 4/8}
-          - {os: macos-latest, part: 5/8}
-          - {os: macos-latest, part: 6/8}
-          - {os: macos-latest, part: 7/8}
-          - {os: macos-latest, part: 8/8}
-          - {os: ubuntu-latest, part: 1/6}
-          - {os: ubuntu-latest, part: 2/6}
-          - {os: ubuntu-latest, part: 3/6}
-          - {os: ubuntu-latest, part: 4/6}
-          - {os: ubuntu-latest, part: 5/6}
-          - {os: ubuntu-latest, part: 6/6}
-    runs-on: ${{ matrix.os }}
+        part: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
+    runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: 1c97d2b16fc3ca1fce16f3e5083fce6cd27dd8d4
-          fetch-depth: 0
+          ref: ${{ env.BASE }}
           path: base
-      - name: Old and new answers
+      - name: The old side's answers, if this base and these cases have been judged before
+        id: kept
+        uses: actions/cache/restore@v4
+        with:
+          path: old.jsonl
+          key: old-ubuntu-latest-${{ matrix.part }}-${{ env.BASE }}-${{ hashFiles('tests/*.json', 'tests/run_cases.py', 'test-kit/disguises.py', 'test-kit/compare-runners.py') }}
+      - name: Old answers
+        id: old
+        if: steps.kept.outputs.cache-hit != 'true'
         run: |
-          python3 test-kit/compare-runners.py run base --runner guard-run --out old.jsonl --part "${{ matrix.part }}" --disguised 3000 --workers 4 --seconds 2400
-          python3 test-kit/compare-runners.py run . --runner judge --out new.jsonl --part "${{ matrix.part }}" --disguised 3000 --workers 4 --seconds 1200
+          python3 test-kit/compare-runners.py run base --runner guard-run --out old.jsonl --part "${{ matrix.part }}" --disguised 3000 --workers 4 --seconds 2400 | tee old.txt
+          if grep -q " 0 left in this part" old.txt; then echo "complete=true" >> "$GITHUB_OUTPUT"; else echo "the old side is incomplete, so it is not kept"; fi
+      - name: Keep them, when complete
+        if: steps.old.outputs.complete == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: old.jsonl
+          key: ${{ steps.kept.outputs.cache-primary-key }}
+      - name: New answers
+        run: |
+          python3 test-kit/compare-runners.py run . --runner judge --out new.jsonl --part "${{ matrix.part }}" --disguised 3000 --workers 4 --seconds 1200 | tee new.txt
           wc -l old.jsonl new.jsonl
       - name: Every difference, both ways
         run: python3 test-kit/compare-runners.py diff old.jsonl new.jsonl
+      - name: Nothing left unjudged
+        run: grep " 0 left in this part" new.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: answers-${{ matrix.os }}-${{ strategy.job-index }}
+          name: answers-ubuntu-latest-${{ strategy.job-index }}
           path: "*.jsonl"
-  faults:
+  linux-faults:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Failure tests
+        run: python3 tests/test_judge.py --faults
+  macos:
+    needs: [linux, linux-faults]
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+        part: [1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 8/8]
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+          path: base
+      - name: The old side's answers, if this base and these cases have been judged before
+        id: kept
+        uses: actions/cache/restore@v4
+        with:
+          path: old.jsonl
+          key: old-macos-latest-${{ matrix.part }}-${{ env.BASE }}-${{ hashFiles('tests/*.json', 'tests/run_cases.py', 'test-kit/disguises.py', 'test-kit/compare-runners.py') }}
+      - name: Old answers
+        id: old
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          python3 test-kit/compare-runners.py run base --runner guard-run --out old.jsonl --part "${{ matrix.part }}" --disguised 3000 --workers 4 --seconds 2400 | tee old.txt
+          if grep -q " 0 left in this part" old.txt; then echo "complete=true" >> "$GITHUB_OUTPUT"; else echo "the old side is incomplete, so it is not kept"; fi
+      - name: Keep them, when complete
+        if: steps.old.outputs.complete == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: old.jsonl
+          key: ${{ steps.kept.outputs.cache-primary-key }}
+      - name: New answers
+        run: |
+          python3 test-kit/compare-runners.py run . --runner judge --out new.jsonl --part "${{ matrix.part }}" --disguised 3000 --workers 4 --seconds 1200 | tee new.txt
+          wc -l old.jsonl new.jsonl
+      - name: Every difference, both ways
+        run: python3 test-kit/compare-runners.py diff old.jsonl new.jsonl
+      - name: Nothing left unjudged
+        run: grep " 0 left in this part" new.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: answers-macos-latest-${{ strategy.job-index }}
+          path: "*.jsonl"
+  macos-faults:
+    needs: [linux, linux-faults]
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

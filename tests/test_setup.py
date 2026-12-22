@@ -169,6 +169,13 @@ def test_doctor(base):
     check("doctor: missing lib/unmask.py is flagged", rc == 1 and "MISSING  library" in out
           and "unmask.py" in out and "second look" in out and "safety-config.py" not in out, out)
 
+    # Planted fault: only the file for judging in pieces is gone.
+    noextras = copy_plugin(os.path.join(base, "noextras-plugin"))
+    os.remove(os.path.join(noextras, "lib", "extras.py"))
+    home, managed, project = tree(base, "noextras", plugin_root=noextras)
+    rc, out = doctor(home, managed, project)
+    check("doctor: missing lib/extras.py is flagged once", rc == 1 and out.count("extras.py is not there") == 1, out)
+
     # Planted fault: a guard file is gone.
     gone = copy_plugin(os.path.join(base, "gone-plugin"))
     os.rename(os.path.join(gone, "guards", "egress-guard.sh"), os.path.join(gone, "guards", "egress.bak"))

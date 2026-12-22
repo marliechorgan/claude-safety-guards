@@ -53,7 +53,12 @@ fi
 
 # The payload goes on fd 3 so a large command never hits the argument-size limit;
 # the program comes on stdin.
-CG_CONTROL="$CONTROL" CG_SECRETS="$SECRETS" python3 -I -S - 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
+# Only a command that is easily misread is judged once more in pieces (lib/extras.py). Any other runs as it always has.
+JUDGE=-
+case "$HOOK_INPUT" in
+  *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'*) JUDGE="$(dirname "$0")/../lib/extras.py" ;;
+esac
+CG_CONTROL="$CONTROL" CG_SECRETS="$SECRETS" python3 -I -S "$JUDGE" "$0" 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
 import ast, fnmatch, json, os, re, shlex, sys, tempfile, time
 
 # The perl timeout idiom. macOS has no `timeout`, so scripts write perl -e 'alarm 30; exec @ARGV' CMD ARGS...,

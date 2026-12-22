@@ -38,7 +38,12 @@ fi
 
 # The payload goes on fd 3 (a large command must not hit the argument-size limit);
 # the program comes on stdin.
-EGRESS_ALLOWED="$ALLOWED" python3 -I -S - 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
+# Only a command that is easily misread is judged once more in pieces (lib/extras.py). Any other runs as it always has.
+JUDGE=-
+case "$HOOK_INPUT" in
+  *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'*) JUDGE="$(dirname "$0")/../lib/extras.py" ;;
+esac
+EGRESS_ALLOWED="$ALLOWED" python3 -I -S "$JUDGE" "$0" 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
 import json, os, re, shlex, sys, time
 
 # ---- Budget: the one place a guard fails closed (CONTRACT.md, "Time and size budget") ----

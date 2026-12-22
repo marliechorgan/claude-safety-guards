@@ -13,6 +13,7 @@ python3 tests/test_guard_run_plain.py   # the wrapper's second look at the plain
 python3 tests/test_precheck_sound.py    # its shortcut skips no tested command the library rewrites
 python3 -I -S tests/test_unmask.py      # the library that re-spells a command plainly
 python3 tests/test_links_on_disk.py    # command-guard follows links already on disk, with and without a wildcard
+python3 tests/test_pieces.py         # judging a command once more in pieces (lib/extras.py)
 python3 tests/test_unreadable.py       # every guard refuses a call it cannot read
 python3 tests/test_perl_wrapper.py      # the perl timeout idiom's one grammar, and Monitor payloads
 python3 tests/test_setup.py             # the doctor, the self-test and setup.sh
@@ -29,7 +30,8 @@ Nothing in a test case is ever run: the guards read each command as text. All of
 ```
 guards/      the hooks that block dangerous actions, plus the wrapper that runs them
 hooks/       the wiring that tells Claude Code when to run each guard
-lib/         the settings reader (safety-config.py) and unmask.py, which re-spells a disguised command plainly
+lib/         the settings reader (safety-config.py) and unmask.py, which re-spells a disguised command plainly, and extras.py, which has a guard judge
+             a command once more in pieces
 tests/       the test cases for every guard, and tests for the wrapper, its second look, unmask.py and these pages
 setup.sh     install, update, uninstall, doctor, self-test and first-run replay in one command
 setup/       the doctor and the self-test

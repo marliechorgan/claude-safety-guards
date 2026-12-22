@@ -31,7 +31,12 @@ export SAFETY_CFG_LIB
 
 # The heredoc is not inside $(...): its body holds backticks, which bash would try to pair.
 # The payload goes on fd 3 so a large command never hits the argument-size limit.
-python3 -I -S - 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
+# Only a command that is easily misread is judged once more in pieces (lib/extras.py). Any other runs as it always has.
+JUDGE=-
+case "$HOOK_INPUT" in
+  *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'*) JUDGE="$(dirname "$0")/../lib/extras.py" ;;
+esac
+python3 -I -S "$JUDGE" "$0" 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
 import os
 import re
 import sys

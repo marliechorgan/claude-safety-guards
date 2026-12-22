@@ -29,6 +29,9 @@ jobs:
       - name: Calls a guard cannot read
         if: ${{ !cancelled() }}
         run: python3 tests/test_unreadable.py
+      - name: Claude's Read and Grep tools, links and letter case
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_file_tools.py
       - name: Judging in pieces
         if: ${{ !cancelled() }}
         run: python3 tests/test_pieces.py

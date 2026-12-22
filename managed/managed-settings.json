@@ -68,6 +68,18 @@
         ]
       },
       {
+        "matcher": "Read|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
+            "args": ["credential-guard.sh"],
+            "timeout": 600,
+          "onFailure": "block"
+          }
+        ]
+      },
+      {
         "matcher": "WebFetch",
         "hooks": [
           {

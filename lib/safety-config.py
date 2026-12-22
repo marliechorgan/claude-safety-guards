@@ -39,7 +39,8 @@ DEFAULTS = {
                          "~/.config/gcloud/credentials.db", "~/.config/gcloud/access_tokens.db",
                          "~/.config/gcloud/application_default_credentials.json",
                          "~/.config/gcloud/legacy_credentials",
-                         "~/.oci/*", "!~/.oci/config.d", "!~/.oci/*.pub"],
+                         "~/.oci/*", "!~/.oci/config.d", "!~/.oci/*.pub",
+                         ".env", ".env.*", "!.env*.example", "!.env*.sample", "!.env*.template", "!.env*.dist"],
 }
 
 

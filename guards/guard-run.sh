@@ -420,6 +420,8 @@ try:
           and "tool_response" not in a and a.get("hook_event_name") != "PostToolUse"
           and isinstance(ca, str) and isinstance(cb, str) and cb.strip() and cb != ca
           and dict(a, tool_input=dict(ta, command=cb)) == b)
+except (RecursionError, MemoryError):
+    sys.exit(3)         # too deep or too big to compare: the caller refuses
 except Exception:
     ok = False
 sys.exit(0 if ok else 1)
@@ -579,7 +581,14 @@ _second_pass() {
     return 0
   fi
   SL=nothing
-  [ -s "$WORK/in2" ] && _plain_ok "$WORK/in" "$WORK/in2" || return 0
+  [ -s "$WORK/in2" ] || return 0
+  _plain_ok "$WORK/in" "$WORK/in2"
+  case $? in
+    0) ;;
+    3) _refuse_in_time "the call is nested too deeply to check"
+       return 0 ;;
+    *) return 0 ;;
+  esac
   SL=refused
   e=$((SECONDS + 1))
   budget=$((LIMIT - 2 - e))

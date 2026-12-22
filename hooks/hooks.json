@@ -7,44 +7,44 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/command-guard.sh\" --hook-timeout 30",
-            "timeout": 30,
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/command-guard.sh\" --hook-timeout 600",
+            "timeout": 600,
           "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/config-guard.sh\" --hook-timeout 30",
-            "timeout": 30,
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/config-guard.sh\" --hook-timeout 600",
+            "timeout": 600,
           "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/egress-guard.sh\" --hook-timeout 30",
-            "timeout": 30,
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/egress-guard.sh\" --hook-timeout 600",
+            "timeout": 600,
           "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/git-guard.sh\" --hook-timeout 30",
-            "timeout": 30,
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/git-guard.sh\" --hook-timeout 600",
+            "timeout": 600,
           "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/listen-bind-guard.sh\" --hook-timeout 30",
-            "timeout": 30,
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/listen-bind-guard.sh\" --hook-timeout 600",
+            "timeout": 600,
           "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/icloud-walk-guard.sh\" --hook-timeout 30",
-            "timeout": 30,
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/icloud-walk-guard.sh\" --hook-timeout 600",
+            "timeout": 600,
           "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/credential-guard.sh\" --hook-timeout 30",
-            "timeout": 30,
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/credential-guard.sh\" --hook-timeout 600",
+            "timeout": 600,
           "onFailure": "block"
           }
         ]
@@ -55,7 +55,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/config-guard.sh\"",
-            "timeout": 30,
+            "timeout": 600,
           "onFailure": "block"
           }
         ]
@@ -66,7 +66,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/egress-guard.sh\"",
-            "timeout": 30,
+            "timeout": 600,
           "onFailure": "block"
           }
         ]

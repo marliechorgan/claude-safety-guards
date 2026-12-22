@@ -290,9 +290,12 @@ def allow():
 try:
     data = json.loads(os.fdopen(3, encoding="utf-8", errors="replace").read())
     if not isinstance(data, dict):
-        allow()
-except Exception:
-    allow()
+        raise ValueError("not an object")
+except Exception:                   # RecursionError too: Python 3.9 stops at about 1,000 levels of nesting
+    sys.stderr.write("BLOCKED by config-guard [UNREADABLE]: this tool call could not be read, so it is refused rather than let "
+                     "through unchecked.\n"
+                     "DO THIS INSTEAD: send the call again in its usual form, or ask the person to run it themselves.\n")
+    sys.exit(2)
 check_size(data)
 
 UNATTENDED = os.environ.get("CLAUDE_SAFETY_UNATTENDED") == "1"
@@ -881,6 +884,20 @@ def note(r, verb):
     if r:
         (cls, why), p = r
         FINDINGS.append((cls, why, p, verb))
+
+
+def plain_script_word(text, ctx):
+    """True for a script's argument that is an option word or a number (`report.py summary`, `size.py 0.2`), not a file.
+
+    Only inside a .claude folder, and only when no file has that name there: what Claude Code reads there has an
+    extension or is wired by a path. In .git/hooks, ~/.ssh and the like a file acts by its plain name, so it is judged."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*|[0-9]+\.[0-9]+", text, re.A):
+        return False
+    for c in ctx.cwds or [SESSION_CWD]:
+        path = os.path.join(c, text)
+        if judge_abs(path, True) and ("/.claude/" not in os.path.realpath(c) + "/" or os.path.lexists(path)):
+            return False
+    return True
 
 
 def judge_word(w, ctx, verb, follow=True):
@@ -1818,6 +1835,8 @@ def run_statement(words, redirs, ctx, stdin_body, piped_text, depth):
                 if "=" in a.text and a.text.startswith("-"):
                     w = Word()
                     w.text = a.text.split("=", 1)[1]
+                if plain_script_word(w.text, ctx):
+                    continue
                 before = len(FINDINGS)
                 judge_word(w, ctx, verb + " " + os.path.basename(script.text))
                 if len(FINDINGS) > before and FINDINGS[-1][0] != "CONTROL":

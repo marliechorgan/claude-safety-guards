@@ -5,6 +5,8 @@ Swarm Protect: a Claude Code marketplace (`swarm-protect`) holding one plugin, `
 ## Checks (run before every commit)
 - `python3 tests/run_cases.py` and `python3 tests/test_guard_run.py`: every guard's cases and the wrapper.
 - `python3 tests/test_guard_run_plain.py`, `python3 tests/test_precheck_sound.py` and `python3 -I -S tests/test_unmask.py`: the wrapper's plain-spelling second pass, its shortcut (it must never skip a command `lib/unmask.py` rewrites: add a new word the library looks through to the shortcut in `guards/guard-run.sh`) and the library itself.
+- `python3 tests/test_links_on_disk.py`: command-guard follows links that are already on disk, with and without a wildcard.
+- `python3 tests/test_unreadable.py`: every guard refuses a call it cannot read.
 - `python3 tests/test_perl_wrapper.py`: the perl timeout idiom reader is the same text in every Bash guard and in `lib/unmask.py`, its grammar, and Monitor payloads.
 - `python3 tests/test_setup.py`: the doctor, the install self-test, the first-run replay and `setup.sh`.
 - `python3 tests/test_docs.py`: every link in the Markdown pages resolves, the README's test case count is the real one, and every guard is named in the README and `docs/guards.md` and wired in `hooks/hooks.json`. It plants a break for each check in a copy and fails unless each is caught.
@@ -20,4 +22,4 @@ Swarm Protect: a Claude Code marketplace (`swarm-protect`) holding one plugin, `
 - **README:** the first screen says what the guards stop, who they are for, and how to try, install and remove them; keep it short. Detail goes in `docs/guards.md` (every guard in full), `docs/limits.md` (what is not judged), `docs/layers.md` (how to set it up) and `docs/developing.md` (tests and folders). A new limit goes in `docs/limits.md`; a new guard goes in the README table and `docs/guards.md`.
 - **Demo:** the guard's message in `docs/demo.svg` is copied from a real run. If the message changes, redraw it.
 - **Comparison table:** it quotes other projects and carries the date it was read. Re-read the sources before changing a cell, and move the date.
-- **Pictures:** the README explains itself with the SVGs in `docs/img/`: plain files with no outside fonts, on a white card so they read in light and dark. They carry figures, limits and guard names, so check them when any of those change, and keep each `alt` text true. `docs/evidence.md` holds the results in full.
+- **Pictures:** the README shows `docs/demo.svg`, and the pages under `docs/` show the SVGs in `docs/img/`: plain files with no outside fonts, on a white card so they read in light and dark. They carry figures, limits and guard names, so check them when any of those change, and keep each `alt` text true. `docs/evidence.md` holds the results in full.

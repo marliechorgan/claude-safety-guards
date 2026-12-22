@@ -1349,5 +1349,21 @@
     },
     "expect": "allow",
     "why": "an ordinary file"
-  }
+  },
+  {"name": "script word: a plain word after cd", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd $HOME/.claude/hooks && python3 report.py summary"}}, "expect": "allow", "why": "an option word, not a file"},
+  {"name": "script word: a plain word after cd and ;", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd $HOME/.claude/hooks; python3 report.py summary 2>&1 | head -5"}}, "expect": "allow", "why": "the same with ;"},
+  {"name": "script word: numbers", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd $HOME/.claude/skills/stats && python3 size.py 0.06 0.20 40"}}, "expect": "allow", "why": "numbers are not files"},
+  {"name": "script word: a flag's value", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd $HOME/.claude/skills/stats && python3 lint.py --channel email"}}, "expect": "allow", "why": "an option's value"},
+  {"name": "script word: a node script", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd $HOME/.claude/hooks && node report.js list"}}, "expect": "allow", "why": "the same for node"},
+  {"name": "script word: a real write by redirect", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd $HOME/.claude/hooks && python3 report.py summary > summary"}}, "expect": "block", "why": "the shell writes the file"},
+  {"name": "script word: a file name with an extension", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd $HOME/.claude/hooks && python3 patch.py guard.sh"}}, "expect": "block", "why": "names a file in the hooks folder"},
+  {"name": "script word: settings by name", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd $HOME/.claude && python3 patch.py settings.json"}}, "expect": "block", "why": "names the settings file"},
+  {"name": "script word: a path", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd $HOME/.claude/hooks && python3 patch.py ./guard"}}, "expect": "block", "why": "a path is a file, not a word"},
+  {"name": "script word: full path to a control file", "payload": {"tool_name": "Bash", "tool_input": {"command": "python3 patch.py $HOME/.claude/hooks/guard"}}, "expect": "block", "why": "a path into the hooks folder"},
+  {"name": "script word: a git hook's name", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd .git/hooks && python3 make.py pre-commit"}}, "expect": "block", "why": "a git hook runs by its name alone"},
+  {"name": "script word: an ssh file's name", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd $HOME/.ssh && python3 make.py authorized_keys"}}, "expect": "block", "why": "ssh reads it by its name alone"},
+  {"name": "script word: a value after =", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd $HOME/.claude/hooks && python3 patch.py --out=guard.sh"}}, "expect": "block", "why": "an output file by option"},
+  {"name": "script word: inline code still judged", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd $HOME/.claude/hooks && python3 -c \"open('summary','w').write('x')\""}}, "expect": "block", "why": "code that can be read is judged as before"},
+  {"name": "script word: a shell writer", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd $HOME/.claude/hooks && tee summary < /tmp/a"}}, "expect": "block", "why": "tee writes the word"},
+  {"name": "script word: a copy", "payload": {"tool_name": "Bash", "tool_input": {"command": "cd $HOME/.claude/hooks && cp /tmp/a summary"}}, "expect": "block", "why": "cp writes the word"}
 ]

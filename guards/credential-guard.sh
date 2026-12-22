@@ -300,9 +300,12 @@ def allow():
 try:
     data = json.loads(os.fdopen(3, encoding="utf-8", errors="replace").read())
     if not isinstance(data, dict):
-        allow()
-except Exception:
-    allow()
+        raise ValueError("not an object")
+except Exception:                   # RecursionError too: Python 3.9 stops at about 1,000 levels of nesting
+    sys.stderr.write("BLOCKED by credential-guard [UNREADABLE]: this tool call could not be read, so it is refused rather than let "
+                     "through unchecked.\n"
+                     "DO THIS INSTEAD: send the call again in its usual form, or ask the person to run it themselves.\n")
+    sys.exit(2)
 check_size(data)
 
 if (data.get("tool_name") or "") not in ("Bash", "Monitor"):

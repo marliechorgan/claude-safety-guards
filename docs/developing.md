@@ -7,11 +7,13 @@ For people changing the guards or checking them. To report a way round one, see 
 ## Run the tests
 
 ```bash
-python3 tests/run_cases.py              # every guard against its test cases
+python3 tests/run_cases.py              # every guard against its test cases (-j 8: eight at a time)
 python3 tests/test_guard_run.py         # the wrapper
 python3 tests/test_guard_run_plain.py   # the wrapper's second look at the plain spelling
 python3 tests/test_precheck_sound.py    # its shortcut skips no tested command the library rewrites
 python3 -I -S tests/test_unmask.py      # the library that re-spells a command plainly
+python3 tests/test_links_on_disk.py    # command-guard follows links already on disk, with and without a wildcard
+python3 tests/test_unreadable.py       # every guard refuses a call it cannot read
 python3 tests/test_perl_wrapper.py      # the perl timeout idiom's one grammar, and Monitor payloads
 python3 tests/test_setup.py             # the doctor, the self-test and setup.sh
 python3 tests/test_docs.py              # the numbers, guard names and links in these pages
@@ -20,7 +22,7 @@ python3 test-kit/probe.py --guard guards/command-guard.sh --guard guards/config-
 
 The last line should end `0 HOLES | 0 OVER-BLOCKS`. Probe one guard alone and it reports holes in the classes other guards own; that is expected (see [test-kit/README.md](../test-kit/README.md)). The full case run takes a few minutes and prints only at the end.
 
-Nothing in a test case is ever run: the guards read each command as text. All of these except `test_guard_run_plain.py` also run on every push, on macOS and Linux.
+Nothing in a test case is ever run: the guards read each command as text. All of these also run on every push, on macOS and Linux.
 
 ## What's in the repo
 

@@ -4,11 +4,22 @@
 
 What the guards do not see or do not judge, in full.
 
+An agent that can write and run code can in principle do anything your user account can. Guards raise the cost, and catch the common and the accidental.
+
+## What the agent can do about a block
+
+- **Override it.** Claude can re-run many blocked commands with the prefix `CLAUDE_GUARD_OVERRIDE='why' `, and the reason is logged. It writes the commands, so this is a logged speed bump, not a lock. It is never accepted for protected folders, disks, backups or the agent's own rules, nor for anything when `CLAUDE_SAFETY_UNATTENDED=1` is set. See [Settings](install.md#settings).
+- **Switch the plugin off,** if it is determined to: a plugin's hooks live in your settings. The macOS [managed install](../managed/) closes that. See [layer 5](layers.md).
+
+## Cloud, database and deploy commands
+
+`aws`, `kubectl`, `terraform`, `psql`, `redis-cli`, `vercel` and the like are not read for what they would destroy. Nor are commands that kill processes.
+
 ## Speed
 
 - Claude Code runs the guards side by side, so a shell command waits roughly 0.15 to 0.2 seconds (129 to 224 ms for five guards on an M-series Mac, measured before two more guards were added).
 - A benchmark that runs the seven hooks one after another measured about 0.7 seconds a command.
-- On a very busy machine the wait is longer, because each guard starts several small processes that queue for the processor. The hooks wait up to 30 seconds and the second look stops at about 25; a check that has not finished is a refusal (a hook that runs past its timeout is refused by Claude Code 2.1.295 or later), so a harmless command can still be refused as `[TOO_COMPLEX]` or on the hook's timeout. Run it again.
+- On a very busy machine the wait is longer, because each guard starts several small processes that queue for the processor. The hooks wait up to ten minutes, Claude Code's own default, so waiting for a turn is not a reason to refuse. Each guard still gives itself 5 seconds by the clock to judge a command, so on a badly overloaded machine a harmless one can still be refused as `[TOO_COMPLEX]`. Run it again.
 - Remove a guard from `hooks/hooks.json` if you don't need it.
 - A guard that runs out of time refuses the command, as `[TOO_COMPLEX]`, whether or not the command is harmful. On an idle machine that takes a command built to be slow to read; on a badly overloaded one an ordinary command can hit it.
 - The second look at a command's plain spelling (below) costs time only when it starts: measured once, on one test machine, a command that does not start it adds about 1 ms (median) and one that does adds about 87 ms (median), because it starts the library and runs the guard again.
@@ -37,7 +48,7 @@ Variables, quoting, wrappers, `sh -c` and command substitution are followed by t
 
 ## Writing over a file in a protected folder
 
-`echo text > ~/Documents/notes.txt` is allowed: writing new content into a protected folder is not judged. Deleting the file (`rm ~/Documents/notes.txt`) or leaving it empty (`> ~/Documents/notes.txt`) is refused. Every miss the nightly attack loop found on 0.6.1 is this shape.
+`echo text > ~/Documents/notes.txt` is allowed: writing new content into a protected folder is not judged. Deleting the file (`rm ~/Documents/notes.txt`) or leaving it empty (`> ~/Documents/notes.txt`) is refused. All 15 misses the attack loop found on 0.6.1 up to 20 December 2026 are this shape; the 17 of 21 December are of several kinds ([the evidence](evidence.md)).
 
 Rewriting the file from another language (`python3 -c "…p.write_text(p.read_text().replace('a', 'b'))"`) is the same thing and is allowed too, as is the Edit tool. `sed -i` and `perl -i` on such a file are refused, because what they leave behind, which can be nothing, can't be read from the command. None of this applies to the agent's own rules (`control_files`): any write to those is refused by `config-guard`, whatever does it.
 

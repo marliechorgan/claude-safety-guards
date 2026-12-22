@@ -130,9 +130,12 @@ try:
     with os.fdopen(3, "rb") as fh:
         data = json.loads(fh.read().decode("utf-8", "replace") or "{}")
     if not isinstance(data, dict):
-        allow()
-except Exception:
-    allow()
+        raise ValueError("not an object")
+except Exception:                   # RecursionError too: Python 3.9 stops at about 1,000 levels of nesting
+    sys.stderr.write("BLOCKED by egress-guard [UNREADABLE]: this tool call could not be read, so it is refused rather than let "
+                     "through unchecked.\n"
+                     "DO THIS INSTEAD: send the call again in its usual form, or ask the person to run it themselves.\n")
+    sys.exit(2)
 check_size(data)
 
 UNATTENDED = os.environ.get("CLAUDE_SAFETY_UNATTENDED") == "1"

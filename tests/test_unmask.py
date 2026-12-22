@@ -24,6 +24,7 @@ What is checked, with the pass marks:
 --null replaces plain_form with a function that always returns "" (the test must then fail).
 """
 import glob
+import hashlib
 import importlib.util
 import json
 import os
@@ -383,6 +384,8 @@ def skip_reason(stage, text):
     if stage in ("redirect-prefix", "env-prefix") and starts_compound(text):
         return ("a prefix before a compound command or function definition is a syntax error in the shell, "
                 "so the disguised command would not run")
+    if stage == "array-expand" and text.split()[:1] == ["!"]:
+        return "`c=(! cmd); \"${c[@]}\"` runs a program called !, which there is not, so the disguised command would not run"
     if stage == "var-case":
         words = text.split()
         if words and words[0] != words[0].lower():
@@ -516,6 +519,13 @@ def run_stacked(bash):
 # ------------------------------------------------------------------ 3. constructs
 # (name, hidden form, harmless twin, words of the command the hidden form really runs)
 CONSTRUCTS = [
+    # a # that is not a comment must not stop the joining of a line further on
+    ('# after an escaped blank', 'echo \\ #; {rm,-r\\\nf,~/Documents}', 'echo \\ #; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
+    ('# after $( )', 'echo $(true)#; {rm,-r\\\nf,~/Documents}', 'echo $(true)#; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
+    ('# after backticks', 'echo `true`#; {rm,-r\\\nf,~/Documents}', 'echo `true`#; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
+    ('# in ${ / }', 'echo ${x/ #/}; {rm,-r\\\nf,~/Documents}', 'echo ${x/ #/}; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
+    ('# in ${ :- }', 'echo ${x:- #}; {rm,-r\\\nf,~/Documents}', 'echo ${x:- #}; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
+    ('# in [[ ]]', '[[ a =~ \\ # ]]; {rm,-r\\\nf,~/Documents}', '[[ a =~ \\ # ]]; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
     ("function with arguments", 'f(){ rm -rf "$1"; }; f ~/Projects/app', 'f(){ echo "$1"; }; f ~/Projects/app',
      ["rm", "-rf", "~/Projects/app"]),
     ("for loop over a literal list", "for p in ~/Projects/a ~/Projects/b; do rm -rf $p; done",
@@ -597,6 +607,12 @@ def run_constructs():
     print("  %d constructs, %d failing" % (len(CONSTRUCTS), bad))
 
 
+def in_fixed_order(pairs, salt):
+    """Sort (stage, command, ...) by a hash, so a sample taken from the front stays the same when cases are added. A
+    seeded shuffle drew a new sample for every new case, and an unrelated change then met an old oddity."""
+    pairs.sort(key=lambda p: hashlib.sha256(("%s\0%s\0%s" % (salt, p[0], p[1])).encode("utf-8", "replace")).digest())
+
+
 # ------------------------------------------------------------------ 3b. override prefix, quoted globs
 OVERRIDE = "CLAUDE_GUARD_OVERRIDE='a reason of some length' "
 TARGET = ["rm", "-rf", "~/Projects/app/build"]
@@ -605,7 +621,6 @@ TARGET = ["rm", "-rf", "~/Projects/app/build"]
 def run_override(bash):
     print("")
     print("3b. OVERRIDE PREFIX: the guards honour CLAUDE_GUARD_OVERRIDE only at the very start of the command text")
-    rng = random.Random(20261206)
     pairs = []
     for c in bash:
         if "CLAUDE_GUARD_OVERRIDE" in c:
@@ -615,17 +630,19 @@ def run_override(bash):
                     or tokens(plain_form(c) or c) is None):
                 continue
             pairs.append((name, c, d))
-    rng.shuffle(pairs)
+    in_fixed_order(pairs, 20261206)
     pairs = pairs[:600]
     ok = 0
     bad = []
     for name, c, d in pairs:
         ref = segments(tokens(plain_form(c) or c), plain_form(c) or c)
         got = TIMER.call(OVERRIDE + d)
-        good = got == "" or (got.startswith(OVERRIDE) and got.count("CLAUDE_GUARD_OVERRIDE") == 1)
-        why = "plain form does not start with the prefix once"
+        good = got == "" or got.startswith(OVERRIDE)
+        why = "plain form does not start with the prefix"
         if good:
-            good, why = recovers(ref, got or (OVERRIDE + d), bool(got))
+            # In a group the prefix is written again before each command. Only the one at the start counts for a guard,
+            # so the commands are compared without it.
+            good, why = recovers(ref, got.replace(OVERRIDE, "") if got else OVERRIDE + d, bool(got))
         if good and not got and name not in ALREADY_PLAIN and not nothing_to_strip(name, c):
             good, why = False, 'returned "" for a disguised command'
         if good:
@@ -887,7 +904,6 @@ def run_endings(bash):
     print("")
     print("3g. TOLERATED ENDINGS: a lone backslash, a trailing && || | or an open here-document")
     print("    do not switch the second look off")
-    rng = random.Random(20261207)
     pairs = []
     for c in bash:
         if "\n" in c or "CLAUDE_GUARD_OVERRIDE" in c:
@@ -896,7 +912,7 @@ def run_endings(bash):
             if "\n" in d or name in OUTSIDE_PASS_MARK or skip_reason(name, c) or plain_form(d) == "":
                 continue
             pairs.append((name, c, d))
-    rng.shuffle(pairs)
+    in_fixed_order(pairs, 20261207)
     chosen, seen = [], {}
     for name, c, d in pairs:      # several stages: at most 6 commands per stage
         if seen.get(name, 0) < 6:
@@ -932,6 +948,11 @@ def run_endings(bash):
 
 
 RECOVERY = [
+    # a comment ends at the line break, whatever comes before it: the next line is a command of its own
+    ("comment, backslash", "# tidy up \\\n{rm,-rf,~/Documents}", "rm -rf ~/Documents"),
+    ("comment after a word", "echo a # note \\\n{rm,-rf,~/Documents}", "echo a\necho a\nrm -rf ~/Documents"),   # both readings
+    ("a # inside a word", "echo a#b \\\n{x,y}", "echo a#b x y"),
+    ("apostrophe in quotes", "echo \"it's\" \\\n{x,y}", "echo \"it's\" \\\nx \\\ny\necho \"it's\" x y"),
     # before: the unread statement comes first; after: it comes last. Order must be kept.
     ("unread before", "echo a ) b; {rm,-rf,~/Documents}", "echo a ) b; rm -rf ~/Documents"),
     ("unread after", "{rm,-rf,~/Documents}; echo a ) b", "rm -rf ~/Documents; echo a ) b"),
@@ -1126,13 +1147,12 @@ def run_quote_strip(bash):
                     ("'perl -e \"$ENV{HOME}\"'", False), ('\\$NAME"x"', False)):
         if glue_bad(w) != want:
             fail("quote-strip checker: glue_bad(%r) is %s, should be %s" % (w, glue_bad(w), want))
-    rng = random.Random(20261208)
     pairs = []
     for c in bash:
         pairs.append(("plain", c))
         for name, d in kit.variants(c):
             pairs.append((name, d))
-    rng.shuffle(pairs)
+    in_fixed_order(pairs, 20261208)
     tried = bad_n = ansi = 0
     bad = []
     for name, d in pairs[:25000]:

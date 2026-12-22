@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="860" height="360" viewBox="0 0 860 360" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="382" viewBox="0 0 860 382" role="img" aria-labelledby="t d">
   <title id="t">A disguised delete being blocked</title>
   <desc id="d">Claude runs rm -rf ./build and it is allowed. Claude runs {rm,-rf,~/Documents}, which the shell reads as rm -rf ~/Documents, and command-guard blocks it with a message saying what to do instead.</desc>
   <style>
     text { font: 14px ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; white-space: pre }
     .c { fill: #f0f6fc; font-weight: 700 } .g { fill: #56d364 } .r { fill: #ff7b72 } .y { fill: #e3b341 } .w { fill: #c9d1d9 }
   </style>
-  <rect x="0.5" y="0.5" width="859" height="359" rx="10" fill="#0d1117" stroke="#30363d"/>
+  <rect x="0.5" y="0.5" width="859" height="381" rx="10" fill="#0d1117" stroke="#30363d"/>
   <circle cx="24" cy="22" r="6" fill="#ff5f57"/><circle cx="44" cy="22" r="6" fill="#febc2e"/><circle cx="64" cy="22" r="6" fill="#28c840"/>
   <text x="28" y="64" class="c">Claude runs:  rm -rf ./build</text>
   <text x="28" y="86" class="g">allowed: a delete inside the project folder</text>
@@ -16,7 +16,8 @@
   <text x="28" y="222" class="w">(/Users/you/Documents).</text>
   <text x="28" y="244" class="w">DO THIS INSTEAD: leave this path in place. Protected paths (protected_paths and</text>
   <text x="28" y="266" class="w">control_files in the safety config) are never deleted, moved away, emptied or locked by an</text>
-  <text x="28" y="288" class="w">agent, whichever directory the command runs from. If a file inside needs new content, write</text>
-  <text x="28" y="310" class="w">the content; if it really must go, ask the person to do it.</text>
-  <text x="28" y="332" class="w">This is a hard floor: no override exists.</text>
+  <text x="28" y="288" class="w">agent, whichever directory the command runs from. To change text in a file inside, use the</text>
+  <text x="28" y="310" class="w">Edit tool, not sed -i or perl -i, which can leave the file empty; if a file really must go,</text>
+  <text x="28" y="332" class="w">ask the person to do it.</text>
+  <text x="28" y="354" class="w">This is a hard floor: no override exists.</text>
 </svg>

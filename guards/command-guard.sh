@@ -621,11 +621,23 @@ def compute(data):
             tail = tail[1:]
         return tail
 
+    class Plain(str):
+        """A word whose only < or > was quoted or escaped: the shell passes it on as an argument, '>' included."""
+
     def tokenize(segment):
         # Honours single and double quotes and backslash escapes. None when unbalanced.
         tokens, current = [], []
         single = double = escaped = started = False
+        quoted_op = bare_op = False
+
+        def word():
+            text = "".join(current)
+            return Plain(text) if quoted_op and not bare_op else text
         for pos, ch in enumerate(segment):
+            if ch in "<>" and (single or double or escaped):
+                quoted_op = True
+            elif ch in "<>":
+                bare_op = True
             if escaped:
                 current.append(ch); escaped = False; started = True; continue
             if ch == "\\" and double and segment[pos + 1:pos + 2] not in ("$", "`", '"', "\\", "\n"):
@@ -638,13 +650,14 @@ def compute(data):
                 double = not double; started = True
             elif ch.isspace() and not single and not double:
                 if started:
-                    tokens.append("".join(current)); current = []; started = False
+                    tokens.append(word()); current = []; started = False
+                quoted_op = bare_op = False
             else:
                 current.append(ch); started = True
         if single or double:
             return None
         if started:
-            tokens.append("".join(current))
+            tokens.append(word())
         return tokens
 
     def split_with_connectors(text):
@@ -926,6 +939,8 @@ def compute(data):
         for a in args:
             if skip:
                 skip = False; continue
+            if isinstance(a, Plain):
+                out.append(a); continue
             if re.fullmatch(r"\d*(>>?|<<?<?|&>>?|>&|<&|>\|)", a):
                 skip = True; continue
             if re.match(r"\d*(>>?|<|&>>?)\S|\d*[<>]&\S", a):
@@ -1104,7 +1119,9 @@ def compute(data):
         if not inside_allowed(r):
             return False
         if is_pattern(r):
-            return True
+            real = pattern_forms(r + ("/" if raw.rstrip().endswith(("/", "/.")) else ""))
+            return real is not None and all(any(under_eq(literal_prefix(f), a) for a in allowed_real) or inside_allowed(f)
+                                            for f in real)
         rf = real_form(r, raw)
         if rf is None or rf.lower() == r.lower():
             return True
@@ -1224,6 +1241,29 @@ def compute(data):
                 cur = normalize(os.path.realpath(cur))
         return cur
 
+    def pattern_forms(r):
+        """What a path with a wildcard may really be, through links already on disk: `scratch/link/*` empties what link
+        points to, and `scratch/*/` reaches through any link the wildcard matches. A name matched last, with nothing
+        after it, is the link itself, which rm removes without following it."""
+        out = []
+        lp = literal_prefix(r)
+        rest = r[len(lp.rstrip("/")):]                      # starts with "/", then the first part with a wildcard
+        try:
+            base = normalize(os.path.realpath(lp)) if os.path.exists(lp) else lp
+            if base.lower() != lp.rstrip("/").lower() and base.lower() != lp.lower():
+                out.append(normalize(base.rstrip("/") + rest))
+            seg, _, tail = rest.lstrip("/").partition("/")
+            if "/" in rest.lstrip("/") and "$" not in seg:
+                with os.scandir(base) as names:
+                    for n, e in enumerate(names):
+                        if n >= 10000:
+                            return None                     # too many names to look through
+                        if e.is_symlink() and fnmatch.fnmatch(e.name, seg):
+                            out.append(normalize(os.path.realpath(e.path) + ("/" + tail if tail else "")))
+        except OSError:
+            pass
+        return out
+
     def link_forms(r, raw):
         # Every path this target may really be: as written, with links on disk followed, and
         # through any link this command made.
@@ -1231,6 +1271,8 @@ def compute(data):
         rf = None if is_pattern(r) else real_form(r, raw)
         if rf and rf.lower() != r.lower():
             forms.append(rf)
+        if is_pattern(r):
+            forms += pattern_forms(r + ("/" if raw.rstrip().endswith(("/", "/.")) else "")) or []
         for lk, tg in LINKS.items():
             if under(r, lk) or (r.lower() == lk.lower() and raw.rstrip().endswith(("/", "/."))):
                 forms.append(normalize(tg + r[len(lk):]))
@@ -3257,11 +3299,18 @@ def main():
     import json
     try:
         data = json.loads(os.fdopen(3, "rb").read().decode("utf-8", "replace") or "{}")
-    except Exception:
-        sys.exit(0)                 # fail open on a payload the guard cannot parse
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+    except Exception:               # RecursionError too: Python 3.9 stops at about 1,000 levels of nesting
+        sys.stderr.write("BLOCKED by command-guard [UNREADABLE]: this tool call could not be read, so it is refused rather than let "
+                         "through unchecked.\n"
+                         "DO THIS INSTEAD: send the call again in its usual form, or ask the person to run it themselves.\n")
+        sys.exit(2)
     check_size(data)
     try:
         out = compute(data)
+    except RecursionError:
+        too_complex("it is nested too deeply to judge")
     except Exception:
         # An error inside the guard while judging a parsed payload. Input can be shaped to raise
         # one, so a command that names a protected path is refused; anything else fails open.

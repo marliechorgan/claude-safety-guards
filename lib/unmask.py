@@ -326,8 +326,8 @@ def drop_trailing_backslash(s):
     return s[:-1] if n % 2 == 1 else s
 
 
-def strip_continuations(ctx, s):
-    """Remove backslash-newline outside single quotes."""
+def _join_all(ctx, s):
+    """Remove backslash-newline outside single quotes, whether or not a # comes before it."""
     if "\\\n" not in s:
         return s
     out = []
@@ -356,6 +356,62 @@ def strip_continuations(ctx, s):
     out.append(s[last:])
     ctx.tick(n)
     return "".join(out)
+
+
+def _join_but_comments(ctx, s):
+    """Remove backslash-newline where the shell does if every # after a blank or an operator starts a comment, which ends
+    at the line break whatever comes before it, so the next line is a command of its own."""
+    if "\\\n" not in s:
+        return s
+    out = []
+    i = 0
+    n = len(s)
+    inq = indq = False
+    last = 0
+    while i < n:
+        c = s[i]
+        if inq:
+            if c == "'":
+                inq = False
+            i += 1
+        elif c == "\\":
+            if i + 1 < n and s[i + 1] == "\n":
+                out.append(s[last:i])
+                i += 2
+                last = i
+            else:
+                i += 2
+        elif c == '"':
+            indq = not indq
+            i += 1
+        elif c == "'" and not indq:
+            inq = True
+            i += 1
+        elif c == "#" and not indq and (i == 0 or s[i - 1] in " \t\n;&|()"):
+            end = s.find("\n", i)
+            i = n if end < 0 else end
+        else:
+            i += 1
+    out.append(s[last:])
+    ctx.tick(n)
+    return "".join(out)
+
+
+# A line that ends in a backslash is joined to the next one, unless it is a comment. Whether a # starts a comment depends on
+# what comes before it (`a\ #` and `${x/ #/}` do not), and a wrong guess hides a command either way. So a command is read both
+# ways when it makes a difference, and both plain forms are judged. READING[0]: comments count. DIFFERS[0]: it mattered.
+READING = [False]
+DIFFERS = [False]
+
+
+def strip_continuations(ctx, s):
+    if "\\\n" not in s:
+        return s
+    joined = _join_all(ctx, s)
+    other = _join_but_comments(ctx, s)
+    if other != joined:
+        DIFFERS[0] = True
+    return other if READING[0] else joined
 
 
 # ---------------------------------------------------------------- escapes and decoders
@@ -4103,6 +4159,26 @@ def plain_status(command):
     """(plain form, status). status is "plain" (a non-empty plain form), "nothing" (nothing to see through),
     "unsure" (the text cannot be split into words, or part of it was unreadable and nothing else was found:
     the caller must not read "" as "nothing there") or "gave_up" (a limit was reached). Never raises."""
+    READING[0] = DIFFERS[0] = False
+    text, status = _plain_status(command)
+    if not DIFFERS[0] or status == "gave_up":
+        return text, status
+    READING[0] = True
+    try:
+        other, status2 = _plain_status(command)
+    finally:
+        READING[0] = False
+    if status2 == "gave_up":
+        return other or text, status2
+    if text and other and other != text:
+        return text + "\n" + other, "plain"
+    if text or other:
+        return text or other, "plain"
+    return "", ("unsure" if "unsure" in (status, status2) else "nothing")
+
+
+def _plain_status(command):
+    """plain_status for one way of reading the comments."""
     state = {"gave_up": False, "unsure": False}
     try:
         text = _plain(command, state)
@@ -4164,6 +4240,8 @@ def main(argv):
             pass
         sys.stdout.write(line)
         sys.stdout.flush()
+    except (RecursionError, MemoryError):
+        return 3            # too deep or too big to read: gave up, never "nothing to see"
     except BaseException:
         pass
     return 0

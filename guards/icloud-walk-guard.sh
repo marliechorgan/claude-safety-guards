@@ -371,13 +371,13 @@ def here_runs(body):
             found.append(run)
         elif not body.startswith("(", i):   # $(( 1 + $(cmd) )): go on inside it
             tries += 1
-            j = here_close(body, i) if tries < 500 else None
+            j = here_close(body, i) if tries < 40 else None
             if j and not re.search(r"\bcase\b|#|<<", body[i:j]):
                 found.append(body[i:j - 1])
                 i = j
             elif i > line:                  # its end is not certain: the rest of its line, and once the rest of the body
                 rest = [body[i:]] if line < 0 else []
-                line = body.find("\n", i) if "\n" in body[i:] else len(body)
+                line = body.find("\n", i) % (len(body) + 1)
                 end = here_close(body[i:line], 0)
                 found += [body[i:i + end - 1] if end else body[i:line]] + rest
 

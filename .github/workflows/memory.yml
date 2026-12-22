@@ -1,5 +1,5 @@
-name: five
-# Five checks on one candidate commit, before a release round.
+name: controls
+# The round's job 6b alone: every list goes red on a planted fault.
 on:
   push:
     branches: [ci/memory-check]
@@ -12,22 +12,12 @@ concurrency:
   group: memory
   cancel-in-progress: true
 jobs:
-  five:
+  controls:
     strategy:
       fail-fast: false
       matrix:
         run:
-          - python3 tests/run_cases.py
-          - python3 tests/test_pieces.py && python3 -I -S tests/test_unmask.py && python3 tests/test_docs.py
-          - python3 tests/test_setup.py && python3 tests/test_shadow.py
-          - python3 tests/test_judge.py
-          - python3 tests/test_guard_run_plain.py && python3 tests/test_guard_run.py && python3 tests/test_precheck_sound.py
-          - python3 fuzz/ordinary.py
-          - JUDGE=1 python3 fuzz/ordinary.py
-          - python3 fuzz/accept.py /bin/bash /bin/zsh
-          - python3 tests/plant_breaks.py
           - bash fuzz/trial.sh "$PWD" "$RUNNER_TEMP/old"
-          - python3 tests/test_links_on_disk.py && python3 tests/test_unreadable.py && python3 tests/test_perl_wrapper.py
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

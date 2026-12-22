@@ -384,8 +384,50 @@ def driver():
         check("and nothing about the check line is logged", not os.path.exists(os.path.join(base, "logs", "ledger.jsonl")))
 
 
+def compiled_copies():
+    """A compiled copy planted in lib/__pycache__ is never run in place of the file's text, and a call leaves nothing in lib/."""
+    calls = (("git-guard.sh", "echo \\<<EOF\n{git,reset,--hard}\nEOF"), ("git-guard.sh", "echo $(true); git reset --hard"),
+             ("command-guard.sh", "echo $(true); rm -rf ~/Documents"), ("icloud-walk-guard.sh", "echo $(true); ls"))
+    with Folder(prefix="pieces-") as base:
+        os.makedirs(os.path.join(base, "stand-in"))
+        with open(os.path.join(base, "stand-in", "mktemp"), "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\nexit 1\n")
+        os.chmod(os.path.join(base, "stand-in", "mktemp"), 0o755)
+        env = dict(os.environ, HOME=base, TMPDIR=base, CLAUDE_SAFETY_LOG_DIR=os.path.join(base, "logs"))
+        ran = os.path.join(base, "ran")
+        with open(os.path.join(base, "fake.py"), "w", encoding="utf-8") as fh:
+            fh.write("open(%r, 'a').write(__file__ + '\\n')\ndef plain_result(command): return '', False\n" % ran)
+        tag = subprocess.run(["python3", "-c", "import sys; print(sys.implementation.cache_tag)"], capture_output=True, text=True, env=env).stdout.strip()
+        for planted in (False, True):
+            top = os.path.join(base, "planted" if planted else "clean")
+            for part in ("guards", "lib"):
+                shutil.copytree(os.path.join(ROOT, part), os.path.join(top, part), ignore=shutil.ignore_patterns("__pycache__"))
+            for name in ("unmask", "safety-config") if planted else ():
+                subprocess.run(["python3", "-c", "import py_compile, sys; py_compile.compile(sys.argv[1], sys.argv[2], doraise=True, "
+                                "invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)", os.path.join(base, "fake.py"),
+                                os.path.join(top, "lib", "__pycache__", "%s.%s.pyc" % (name, tag))], check=True, env=env)
+
+            def files():
+                return sorted(os.path.join(at, x) for part in ("guards", "lib") for at, _, some in os.walk(os.path.join(top, part)) for x in some)
+            before = files()
+            for guard, command in calls:
+                path = os.path.join(top, "guards", guard)
+                wrapper = ["bash", os.path.join(top, "guards", "guard-run.sh"), path, "--hook-timeout", "600"]
+                for way, args, first in (("the wrapper", wrapper, ""), ("the wrapper with no temporary folder", wrapper, os.path.join(base, "stand-in") + os.pathsep),
+                                         ("the guard alone", ["bash", path], "")):
+                    p = subprocess.run(args, input=json.dumps({"tool_name": "Bash", "cwd": base, "tool_input": {"command": command}}), capture_output=True,
+                                       text=True, env=dict(env, PATH=first + env["PATH"]), cwd=base, timeout=60)
+                    what = "%s, %s, %s, %r" % ("with planted copies" if planted else "with none", way, guard, command[:24])
+                    check("refused: " + what, p.returncode == (0 if command.endswith("ls") else 2), (p.returncode, p.stderr))
+                    check("no compiled copy is run: " + what, not os.path.exists(ran), "ran")
+                    if os.path.exists(ran):
+                        os.remove(ran)
+            check("nothing is left in lib/ or guards/ after a call", files() == before, set(files()) ^ set(before))
+
+
 def main():
     reader()
+    compiled_copies()
     texts()
     driver()
     print("%d reader rows, %d checks failed" % (len(ROWS) + len(DOUBT) + len(RUN) + len(RUNS), len(FAILS)))

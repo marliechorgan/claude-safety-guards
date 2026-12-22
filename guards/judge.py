@@ -290,16 +290,19 @@ def source(name):
             text = fh.read()
     except (OSError, ValueError):
         return None
-    found = list(LAUNCH.finditer(text))
-    if name not in SETTINGS or not found or not os.access(path, os.X_OK):
+    if name not in SETTINGS or not os.access(path, os.X_OK):
         return None
+    other = False if "\nPY\n" in text and text.endswith('\nexit "$RC"\n') else None
+    found = list(LAUNCH.finditer(text))
+    if not found:
+        return other
     begin = found[-1].end()
     end, start = text.find("\nPY\n", begin) + 1, text.find("\nJUDGE=-\n") + 1
-    if not end or not start or hashlib.sha256((text[start:begin] + text[end:]).encode()).hexdigest()[:16] != LAUNCHERS[name]:
-        return False if end and text.endswith('\nexit "$RC"\n') else None
     given = re.findall(r"([A-Z_]+)=", found[-1].group(1))
     if sorted(given) != sorted(list(SETTINGS[name]) + ([WORKED[name]] if name in WORKED else [])):
-        return False
+        return other
+    if not end or not start or hashlib.sha256((text[start:begin] + text[end:]).encode()).hexdigest()[:16] != LAUNCHERS[name]:
+        return other
     return "\n" * text.count("\n", 0, begin) + text[begin:end]     # tracebacks keep the .sh file's line numbers
 
 

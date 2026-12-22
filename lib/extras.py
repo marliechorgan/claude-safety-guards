@@ -24,7 +24,8 @@ MISREAD = re.compile(r"""<<|(?:[$<>]\(|`|\$\{).*?['"`#\\\n]|\#[^\n#;|&]*[;|&]"""
 OPERATOR = re.compile(r"""(?<![\w"'\\])(?:\d|''|""|'\d*[<>;|&()]+\d*'|"\d*[<>;|&()]+\d*"|\\[<>;|&()])+""")
 # find ... -exec ... \\; and the \\( \\) of find and test are part of their own command, and are left as they are there.
 TESTS = re.compile(r"[\s!]*(?:(?:if|elif|while|until|then|do|else|sudo|time|command)\s+|!\s*)*(?:g?find|test|expr|\[)\s")
-ENDS = re.compile(r"""\\.|'[^']*'|"(?:[^"\\]|\\.)*"|([;|&\n()`]|(?<!\S)[{}](?!\S))""", re.S)
+ENDS = re.compile(r"""\$'(?:[^'\\]|\\.)*'|\\.|'[^']*'|"(?:[^"\\]|\\.)*"|([;|&\n()`]|(?<!\S)[{}](?!\S))""", re.S)
+LINE_END = re.compile(r"(?<!\\)(?:\\\\)*\n")          # one that no backslash joins to the next line: a quote misread here costs one line at most
 MAX_PIECES = 40000
 ALLOWED = 10                                    # how this file ends when it allows. The launcher refuses a 0: a damaged file ends that way
 FEW = 60                                        # as many lines are judged one at a time when the guard lost its place
@@ -404,7 +405,7 @@ def scoped(items):
 
 def plain_words(text):
     """The text with each quoted or escaped operator that is a word of its own as the word _, which no guard can take for an operator."""
-    ends = [m.end() for m in ENDS.finditer(text) if m.group(1)]         # where a real separator ends one command and the next begins
+    ends = sorted([m.end() for m in ENDS.finditer(text) if m.group(1)] + [m.end() for m in LINE_END.finditer(text)])      # where a real separator ends one command and the next begins
 
     def one(m):
         kind = set(re.sub(r"[^<>;|&()]", "", m.group(0)))

@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 env:
-  BASE: d15b7da9dfa1483ee87a0849d117edfbeb306598
+  BASE: 803fb3572f2cd127039823e1743481240379cb5a
 jobs:
   linux:
     strategy:

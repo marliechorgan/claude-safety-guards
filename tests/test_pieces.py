@@ -263,6 +263,22 @@ def texts():
                   'time git push /usr/bin/find', 'A="$(find .)" git push', 'exec -a find git push', 'stdbuf -o find git push'):
         c = start + " \\( --force"
         check("no search or test: %r" % start, extras.plain_words(c) == start + " _ --force", extras.plain_words(c))
+    for c in ('x="$(dirname "$(pwd)")"',
+              'x="$(dirname "${y}")"',
+              'echo "a: $(f $((x * 2)))" "$(g "$(h "$(i)")")"',
+              'cat "${a}">"${b}"',
+              'echo "$(a)"&&echo "$(b)"',
+              'cd "$(dirname "$(readlink "$0")")" && ls', 'x="$(f "$1")"; y="$(f "$x ")"', 'x="$(f "$2")">"$1"'):
+        check("the end of a string is left: %r" % c, extras.plain_words(c) == c, extras.plain_words(c))
+    for c, want in (('x="$(f "$1")"; git push 2">" --force', 'x="$(f "$1")"; git push _ --force'), ('git push $(true)">" --force', 'git push $(true)_ --force'),
+                    ('git push ${x}")" --force', 'git push ${x}_ --force'),
+                    ('echo "$(a)"; git push $(true)">" --force', 'echo "$(a)"; git push $(true)_ --force'),
+                    ('x="$(dirname "$(pwd)")"; git push ")" --force', 'x="$(dirname "$(pwd)")"; git push _ --force'),
+                    ('echo \'"\'; git push $(true)">" --force', 'echo \'"\'; git push $(true)_ --force'),
+                    ('echo \\"; git push $(true)">" --force', 'echo \\"; git push $(true)_ --force'),
+                    ('echo a # it"s\ngit push $(true)">" --force', 'echo a # it"s\ngit push $(true)_ --force'),
+                    ('cat <<E\n"\nE\ngit push $(true)">" --force', 'cat <<E\n"\nE\ngit push $(true)_ --force')):
+        check("a quoted word after a bracket: %r" % c, extras.plain_words(c) == want, extras.plain_words(c))
     old, extras.MAX_PIECES = extras.MAX_PIECES, 10
     try:
         extras.further("echo `x`\n" * 20)

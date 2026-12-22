@@ -31,6 +31,7 @@ STARTERS = "|".join((r"if|elif|while|until|then|do|else|command|exec|nohup|noglo
 VALUE = r"""[A-Za-z_]\w*=(?:[^\s'"`$\\;&|()<>]|'[^']*'|"[^"`$\\]*")*"""
 TESTS = re.compile(r"[\s!]*(?:(?:(?:[\w.~+-]*/)*(?:%s)|%s)\s+)*\\?(?:[\w.~+-]*/)*(?:g?find|bfs|test|expr|\[)\s" % (STARTERS, VALUE))
 ENDS = re.compile(r"""\$'(?:[^'\\]|\\.)*'|\\.|'[^']*'|"(?:[^"\\]|\\.)*"|([;|&\n()`]|(?<!\S)[{}](?!\S))""", re.S)
+PART = re.compile(r"""'[^']*'|"[^"]*"|\\.|\d""")       # what OPERATOR joins to one word
 LINE_END = re.compile(r"(?<!\\)(?:\\\\)*\n")          # one that no backslash joins to the next line: a quote misread here costs one line at most
 MAX_PIECES = 40000
 ALLOWED = 10                                    # how this file ends when it allows. The launcher refuses a 0: a damaged file ends that way
@@ -409,14 +410,53 @@ def scoped(items):
     return [common] + own
 
 
+# From here on the simple reading below is not sure where a string ends.
+UNSURE = re.compile(r"<<|(?:^|[\s;|&()])#|\bcase\b|`")
+STRINGS = re.compile(r"""\\.|\$'(?:[^'\\]|\\.)*'|'[^']*'|\$?\(|\$\{|[)}"']""", re.S)
+IN_STRING = re.compile(r"""\\.|\$\(|\$\{|["`]""", re.S)
+
+
+def ending_quotes(text):
+    """Where a " surely ends a string, read up to the first thing that makes that unsure. In "$(f "$(g)")" the one before the last )."""
+    m = UNSURE.search(text)
+    stop, found, open_, at = m.start() if m else len(text), set(), [], 0
+    while True:
+        inside = bool(open_) and open_[-1] == '"'
+        m = (IN_STRING if inside else STRINGS).search(text, at, stop)
+        if not m:
+            return found
+        at, word = m.end(), m.group(0)
+        if word == '"':
+            if inside:
+                open_.pop()
+                found.add(m.start())
+            else:
+                open_.append('"')
+        elif word in ("$(", "("):
+            open_.append(")")
+        elif word == "${":
+            open_.append("}")
+        elif word == "`" or word == "'" or word[-1] == "'" and "}" in open_:
+            return found                        # an open quote, or one inside ${ }, where its meaning depends on what is around it
+        elif word in (")", "}"):
+            if open_ and open_[-1] == word:
+                open_.pop()
+            elif word == ")":
+                return found
+
+
 def plain_words(text):
     """The text with each quoted or escaped operator that is a word of its own as the word _, which no guard can take for an operator."""
     ends = sorted([m.end() for m in ENDS.finditer(text) if m.group(1)] + [m.end() for m in LINE_END.finditer(text)])      # where a real separator ends one command and the next begins
+
+    ending = ending_quotes(text)
 
     def one(m):
         kind = set(re.sub(r"[^<>;|&()]", "", m.group(0)))
         if not kind:
             return m.group(0)                   # digits, or an empty word
+        if any(q.group(0)[0] == '"' and m.start() + q.start() in ending for q in PART.finditer(m.group(0))):
+            return m.group(0)                   # the end of a string, and then a real operator
         k = bisect.bisect_right(ends, m.start())
         mine = text[ends[k - 1] if k else 0:m.start()]
         keep = TESTS.match(mine) and (kind <= set("()") or kind == {";"} and re.search(r"\s-(?:exec|ok)(?:dir)?\s", mine))

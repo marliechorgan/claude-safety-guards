@@ -6,7 +6,7 @@ In short: a private key or cloud login can no longer be read through a link, an 
 
 **Newly refused**
 
-- **`mv` out of a protected folder, `[MOVED_OUT]`.** `mv ~/Documents/report /tmp/x` leaves the folder without the file, as a delete does. `command-guard` now says to copy it, or to ask you. Moves inside protected folders, to `~/.Trash` or `~/Downloads`, and from the desktop into a project are allowed, `~/Library` is left out, and so is a move whose source or destination the guard cannot work out. In a text search of about 768,000 real commands on one Mac, 1,727 ran `mv`, and none took something from `~/Documents` or `~/Desktop` to a place outside. The other protected folders were not counted.
+- **`mv` out of a protected folder, `[MOVED_OUT]`.** `mv ~/Documents/report /tmp/x` leaves the folder without the file, as a delete does. `command-guard` now says to copy it, or to ask you. Moves inside protected folders, to `~/.Trash`, from the desktop or `~/Documents` to `~/Downloads`, and from the desktop into a project are allowed, `~/Library` is left out, and so is a move whose source or destination the guard cannot work out. In a text search of about 768,000 real commands on one Mac, 1,727 ran `mv`, and none took something from `~/Documents` or `~/Desktop` to a place outside. The other protected folders were not counted.
 - **`credential-guard`** closes the ways round it that an outside probe set and the nightly attack loop found:
   - **Claude's Read and Grep tools.** The guard now runs on both, in the plugin and in the managed copy (run `managed/install.sh` again to pick this up). A Read is judged by its file, a Grep by its path and glob, and only when it prints matching lines (`content` mode). Neither has an override prefix. Every Read and Grep call now waits for one guard.
   - **`.env` files, on by default.** Showing the values of `.env` or `.env.*` in any folder is refused, by the shell or by either tool. Templates (`.env*.example`, `.sample`, `.template`, `.dist`) and `.env.test` can be read. Using the file stays allowed: loading it, reading a value into a variable, copying it, sending output to a file, and listing the names alone. The guard judges whether a value would be shown, not whether the file is named, because agents mostly load these files or list their names. Replayed (first look only) over 14 days of one Mac's agent calls, it newly refuses 22 of 10,787 distinct shell commands that name a secret file, a link, an archive or a sub-shell call, 21 of them showing at least part of a `.env` value and one listing names in a form it does not know, and none of 22,226 Read and 2,342 Grep calls. To switch it off, set `protect_env_values` to `false`. A `credential_paths` list you already set is unchanged and does not cover `.env`.
@@ -15,12 +15,11 @@ In short: a private key or cloud login can no longer be read through a link, an 
   - **One-liners.** A shell command written out in `python -c`, `perl -e`, `ruby -e`, `node -e`, `php -r` or `awk` code that hands it to `system`, `subprocess` or backticks.
   - **A folder that comes from a command.** `cat "$(echo ~)"/.ssh/id_rsa` and `cat $(git rev-parse --show-toplevel)/.env`: the end of the path names the file.
   - `credential_paths` entries may now be a plain file name (`prod.env`), protected in any folder against having its values shown.
-  - **Any program that is given a key file.** Not a longer list of readers, but the other way round: programs that use a key (`ssh`, `ssh-add`, `chmod`, `git`, ...) are named, and any other one called by its plain name with a key file as an argument is refused. Option values and your own scripts are left alone.
   - What is still not seen is listed in `docs/limits.md` ("Reading credentials").
 
 **Fixed**
 
-- A long file written with a here-document could be refused as `[TOO_COMPLEX]`, "its plain spelling could not be worked out", when it held many characters such as `'>'`. Such a refusal was also logged as one for want of time.
+- A refusal for a text that could not be read was logged as one for want of time (`refuse-time`). It is a `block` now.
 - A log row could be lost when the machine had no room for one more open file. The writer now tries again for a moment.
 
 ## 0.7.0

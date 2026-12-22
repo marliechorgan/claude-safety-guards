@@ -1,0 +1,20 @@
+[
+ "for f in ~/.ssh/id_rsa; do ssh-add $f; done",
+ "op read op://vault/key | tee ~/.ssh/id_rsa > /dev/null",
+ "gchmod 600 ~/.ssh/id_rsa",
+ "lsof ~/.ssh/id_rsa",
+ "dos2unix ~/.ssh/id_rsa",
+ "case ~/.ssh/id_rsa in *.pub) echo public;; *) echo other;; esac",
+ "chmod 600 ~/.ssh/id_rsa && ssh-add ~/.ssh/id_rsa",
+ "bash -c \"DATABASE_URL=$(grep ^DATABASE_URL= .env | cut -d= -f2-) npm test && echo ok\"",
+ "python3 -c \"import app; app.run('$(grep ^KEY= .env | cut -d= -f2)'); print('ok')\"",
+ "awk -v k=\"$(grep ^PORT= .env | cut -d= -f2)\" '$1==k' ports.txt",
+ "grep DATABASE_URL .env | cut -d= -f2- | xargs -I{} psql {}",
+ "head -c 0 .env",
+ "mv ~/Desktop/shot.png ./docs/img/",
+ "mv ~/Desktop/old.txt ~/.Trash/",
+ "mv ~/Documents/a.pdf ~/Downloads/",
+ "sometool ~/.ssh/id_rsa",
+ "ansible-playbook --private-key ~/.ssh/id_rsa site.yml",
+ "./deploy.sh ~/.ssh/id_rsa"
+]

@@ -757,7 +757,6 @@ class Ctx(object):
         self.links = {} if links is None else links         # a file's second name, given in this command -> its first names
         self.used = used                                    # inside a $(...) whose text is used, not printed
         self.trace = False                                  # after set -x or set -v: what a sourced file sets is printed
-        self.own = False                                    # the command is a program of the project, ./x or scripts/x
         self.pending_cd = None
 
     def child(self, used=False):
@@ -928,13 +927,6 @@ FILTERS = CAT_LIKE | GREPS | SCRIPTERS | {"tr", "tee", "dd", "iconv"}      # pas
 PRINTERS = {"echo", "printf", "print"}
 # These print an argument they are given, or a part of it.
 ARG_PRINTERS = PRINTERS | {"basename", "dirname", "expr", "seq", "figlet", "banner", "cowsay", "yes", "realpath", "readlink"}
-# Programs that are given a key to use, to look at from outside or to keep, and do not show it. Any other program called by its plain name
-# that gets a key file as an operand is taken to read it.
-KEY_USERS = set("""ssh sftp ssh-add ssh-agent ssh-keygen ssh-keyscan ssh-copy-id autossh mosh sshfs sshpass keychain puttygen chmod chown chgrp chflags xattr getfacl setfacl
-    lsattr chattr ls exa eza lsd tree stat file test [ [[ git jj rm unlink trash srm shred touch mkdir rmdir du df find fd realpath readlink basename dirname echo printf print
-    open code cursor subl zed idea security gpg gpg2 gpgconf openssl age sops md5 md5sum shasum sha1sum sha256sum sha512sum b2sum cksum sum wc cd pushd source . export
-    set unset trap true false alias ln gln link mv gmv kubectl oc helm docker podman gh glab aws gcloud az oci doctl flyctl fly op bw vault pass ansible ansible-playbook ansible-vault
-    terraform tofu packer pulumi vagrant chezmoi stow restic borg duplicity certutil keytool sudo which type command hash wait""".split())
 COPY_READERS = {"cp", "gcp", "install", "ginstall", "rsync", "ditto", "scp"}
 COPY_VAL = {"cp": {"-t", "--target-directory", "-S", "--suffix"}, "scp": {"-i", "-F", "-o", "-P", "-l", "-c", "-J", "-S", "-D"},
             "rsync": {"-e", "--rsh", "--exclude", "--include", "--filter", "-f", "--backup-dir", "--exclude-from",
@@ -951,6 +943,36 @@ SED_MASK = re.compile(r"(?:/[^/]*/d\s*;\s*)*s([/|#,:])(?:=\.[*+]\1|\^\\?\(" + AT
                       r"(?:(?!\1)[^\\&\n])*\1[gp]*\s*(?:;|\Z)")
 
 
+def short_options(ts, takes, flags):
+    # [(letter, value or "")] of a command's options, read as getopt does: -sd: is -s and -d with the value ":". None when one is not known.
+    long_ = {"--delimiter": "d", "--fields": "f", "--only-delimited": "s", "--expression": "e", "--quiet": "n", "--silent": "n", "--regexp-extended": "E"}
+    out, k = [], 0
+    while k < len(ts):
+        x = ts[k]
+        k += 1
+        if x == "--":
+            break
+        if x.startswith("--"):
+            name, eq, val = x.partition("=")
+            if name not in long_ or long_[name] not in takes + flags:
+                return None
+            if long_[name] in takes and not eq:
+                val, k = (ts[k] if k < len(ts) else ""), k + 1
+            out.append((long_[name], val))
+        elif len(x) > 1 and x[0] == "-":
+            for n, c in enumerate(x[1:], 2):
+                if c in takes:
+                    val = x[n:]
+                    if not val:
+                        val, k = (ts[k] if k < len(ts) else ""), k + 1
+                    out.append((c, val))
+                    break
+                if c not in flags:
+                    return None
+                out.append((c, ""))
+    return out
+
+
 def hides_values(verb, args):
     # True when the output cannot hold a value from NAME=value lines: a count, a yes or no, or the names alone.
     # (A value that runs over several lines still shows its later lines: docs/limits.md.)
@@ -960,14 +982,15 @@ def hides_values(verb, args):
         quiet, only, pats = grep_parts(verb, args)[:3]
         return quiet or bool(only and pats and all(NAME_PATTERN.match(p) for p in pats))
     if verb in ("head", "ghead", "tail", "gtail"):
-        return bool(re.match(r" (?:-[nc] ?|--(?:lines|bytes)[= ])0 ", line))
+        o = short_options(ts, "nc", "qv")
+        return o is not None and [v for k, v in o if k in "nc"] == ["0"]
     if verb == "cut":                           # one -d and one -f: with two, the last would count
-        return bool(re.search(r" (?:-d ?|--delimiter[= ])= ", line) and re.search(r" (?:-f ?|--fields[= ])1 ", line)
-                    and len(re.findall(r" (?:-d|--d)", line)) == 1 and len(re.findall(r" (?:-f|--f)", line)) == 1
-                    and not re.search(r" (?:--c|-[cb]|--b|--o)", line))
+        o = short_options(ts, "dfcb", "sn")
+        return o is not None and sorted(k for k, _ in o if k in "dfcb") == ["d", "f"] and dict(o)["d"] == "=" and dict(o)["f"] == "1"
     if verb in ("sed", "gsed"):
-        if sum(t.startswith(("-e", "--e", "-f", "--f")) for t in ts) > 1:
-            return False
+        o = short_options(ts, "ef", "nErus")
+        if o is None or sum(k == "e" for k, _ in o) > 1 or any(k == "f" for k, _ in o):
+            return False                        # a second script would count as well
         script = next((ts[k + 1] for k, t in enumerate(ts[:-1]) if t in ("-e", "--expression")), None)
         return bool(SED_MASK.match(script or next((t for t in ts if not t.startswith("-")), "")))
     if verb.endswith("awk"):
@@ -992,7 +1015,7 @@ def passes_on(verb, args):
                 return True                     # -t and -p print the command, and one that is not known may
             k += 1
         name = os.path.basename(args[k].text) if k < len(args) else "echo"
-        return name in ARG_PRINTERS or name in FILTERS or name in SHELLS or name in ("env", "sudo", "time", "nohup", "test", "xargs") or bool(INTERPRETER.match(name)) or "$" in name
+        return name in ARG_PRINTERS or name in FILTERS or name in SHELLS or name in WRAPPERS or name in ("env", "sudo", "time", "nohup", "test", "xargs") or bool(INTERPRETER.match(name)) or "$" in name
     return verb in FILTERS
 
 
@@ -1385,16 +1408,6 @@ def judge_command(verb, args, ctx, stdin_body, depth):
     if verb == "find":
         do_find(args, ctx, depth)
         return
-    if verb in KEY_USERS or ctx.own or not re.fullmatch(r"[A-Za-z][\w.+-]*", verb):
-        return
-    for k2, a in enumerate(args):
-        if a.text.startswith("-") or (k2 and args[k2 - 1].text.startswith("-") and args[k2 - 1].text != "--" and "=" not in args[k2 - 1].text):
-            continue                            # an option, or what may be its value: -i ~/.ssh/id_rsa
-        for t in brace_expand(a.text):
-            for p in paths_of(t, ctx):
-                r = classify_linked(p, ctx)
-                if r and r[0] != SECRET and classify_read(os.path.dirname(p)):       # a file in the folder, not the folder
-                    add(r[0], r[1], verb)
 
 
 def head_name(words):
@@ -1403,12 +1416,26 @@ def head_name(words):
                  if b != "env" and b not in WRAPPERS and not re.match(r"[A-Za-z_]\w*\+?=", b)), "")
 
 
-def prints_arguments(head, words):
-    # Whether the text of a $(...) among its words ends up on the screen: echo, a filter's program, or code that prints
-    if head in ARG_PRINTERS or head in SCRIPTERS:
-        return not any(re.match(r"-[a-zA-Z]*i|--in-place", w.text) for w in words[1:]) if head in SCRIPTERS else True
-    return (head in SHELLS or bool(INTERPRETER.match(head)) or head == "php") and any(re.fullmatch(r"-[A-Za-z]*[cerE]|--eval", w.text) for w in words) \
-        and any(w.subs and re.search(r"\b(echo|printf|print|puts|say|console\.log|write)\b", w.text) for w in words)
+def prints_value(head, words, w, sub):
+    # Whether the text of $(sub) in the word w is itself printed: an argument of echo or the like, also in the code that sh -c is given.
+    # What code in another language does with it is not read.
+    if head in ARG_PRINTERS:
+        return True
+    if head not in SHELLS or not any(re.fullmatch(r"-[A-Za-z]*c", x.text) for x in words):
+        return False
+    try:
+        toks = tokenize(w.text.replace("$(" + sub + ")", "THEVALUE").replace("`" + sub + "`", "THEVALUE"))
+    except ValueError:
+        return False
+    here = []
+    for tok in toks + [("OP", ";")]:
+        if tok[0] == "W":
+            here.append(tok[1])
+        elif tok[0] == "OP":
+            if head_name(here) in ARG_PRINTERS and any("THEVALUE" in x.text for x in here[1:]):
+                return True
+            here = []
+    return False
 
 
 LAST = []      # the last command run_statement judged: [verb, args]
@@ -1418,7 +1445,7 @@ def run_statement(words, redirs, ctx, stdin_body, piped_text, depth):
     head0 = head_name(words)
     for w in words:
         for sub in w.subs:
-            scan(sub, ctx.child(used=not prints_arguments(head0, words)), depth + 1)
+            scan(sub, ctx.child(used=not prints_value(head0, words, w, sub)), depth + 1)
     for op, fd, tw in redirs:
         for sub in tw.subs:
             scan(sub, ctx.child(used=bool(head0) and head0 not in FILTERS), depth + 1)
@@ -1499,7 +1526,6 @@ def run_statement(words, redirs, ctx, stdin_body, piped_text, depth):
         if hv and not re.search(r"\s", hv):
             head = word(hv)
             rest = [head] + rest[1:]
-    ctx.own = "/" in head.text and not head.text.startswith(("/usr/", "/bin/", "/sbin/", "/opt/"))
     judge_command(os.path.basename(head.text), rest[1:], ctx, stdin_body, depth)
     LAST[:] = [os.path.basename(head.text), rest[1:]]
 
@@ -1534,6 +1560,8 @@ def scan(text, ctx, depth=0):
                 if LAST and LAST[0] == "tee" and any(re.match(r"/dev/(?!null)", a.text) for a in LAST[1]):
                     FINDINGS[pipe_start:pipe_start] = [(SECRET, g, "tee") for g in gone]
                     pipe_start = len(FINDINGS)
+            elif LAST and not hides_values(*LAST) and any(o == ">&" and fd in ("", "1") and tw.text == "2" for o, fd, tw in redirs):
+                pipe_start = len(FINDINGS)
             elif LAST and LAST[0] == "tee" and any(re.match(r"/dev/(?!null)", a.text) for a in LAST[1]):
                 pipe_start = len(FINDINGS)
             elif LAST and hides_values(*LAST):

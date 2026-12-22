@@ -1701,8 +1701,9 @@ def compute(data):
         # worked out is left alone, and so is a move from one protected folder to another place in one.
         d = resolve(dest) if dest else None
         home = os.path.expanduser("~")
-        if d and any(under_eq(d, os.path.join(home, x)) for x in (".Trash", "Downloads")):
-            return None                         # the Trash is the safer delete, and Downloads is where things are sorted from
+        if d and under_eq(d, os.path.join(home, ".Trash")):
+            return None                         # the safer delete
+        downloads = bool(d) and under_eq(d, os.path.join(home, "Downloads"))
         if d is None or any(below_guarded(f) or (self_or_ancestor(f, False) or "").rstrip("/").lower() not in HOMES | {""} for f in link_forms(d, dest)):
             return None
         for s in srcs:
@@ -1711,6 +1712,8 @@ def compute(data):
                 p = below_guarded(literal_prefix(r) if is_pattern(r) else r, is_pattern(r)) if r and under_guarded(r) else None
                 if p and p.rstrip("/").lower() == os.path.join(home, "Desktop").lower() and not temporary(d):
                     continue                    # a screenshot from the desktop into a project is ordinary work
+                if p and downloads and p.rstrip("/").lower() in [os.path.join(home, x).lower() for x in ("Desktop", "Documents")]:
+                    continue                    # where people sort things from
                 if p:
                     return ("MOVED_OUT", "`mv` taking %s out of a protected folder (%s)" % (r, p))
         return None

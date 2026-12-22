@@ -639,10 +639,8 @@ class Judge(object):
             exec(compile(text_of_it, path, "exec"), lib.__dict__)       # its text, never a compiled copy that lies beside it
             self.spelled = lib
         plain, gave_up = self.spelled.plain_result(text)
-        if gave_up and not self.added:          # a part of an added text need not be a command at all: half a here-document, say
-            raise ValueError("its plain spelling could not be worked out")
         if gave_up:
-            return ""
+            raise ValueError("its plain spelling could not be worked out")
         return plain if plain and plain != text else ""
 
     def followed(self, text):

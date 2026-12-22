@@ -519,11 +519,11 @@ cd / 2>/dev/null || true
 # _extras_whole <payload>: a guard hands a command that is easily misread to lib/extras.py. A cut-off copy of that file could end
 # early and allow. The guard's launcher looks too; here the refusal is recorded as a damaged install.
 _extras_whole() {
-  local extras="${GUARD%/*}/../lib/extras.py"
+  local extras="${GUARD%/*}/../lib/extras.py" digits='["'\''\][0-9]+[<>]'
   [ "${GUARD##*/}" != ingress-guard.sh ] && [ -e "$extras" ] || return 0
   case "$1" in
-    *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'* | *[\'\"\\][\<\>\;\&\|\(\)]* | *[\'\"\\][0-9][\<\>]*) _unmask_intact "$extras" && return 0 ;;
-    *) return 0 ;;
+    *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'* | *[\'\"\\][\<\>\;\&\|\(\)]*) _unmask_intact "$extras" && return 0 ;;
+    *) if ! [[ $1 =~ $digits ]] || _unmask_intact "$extras"; then return 0; fi ;;
   esac
   echo "BLOCKED by guard-run [library-incomplete]: the safety plugin's library 'extras.py' is empty or cut off, so this" \
        "command cannot be judged and is refused rather than waved through unchecked." >&2

@@ -20,6 +20,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import resource
 import shutil
 import signal
@@ -45,13 +46,13 @@ SHELL = ["command-guard", "config-guard", "egress-guard", "git-guard", "listen-b
 PARENT = "/var/tmp" if os.access("/var/tmp", os.W_OK) else None      # see run_cases.py
 # The shell part of each guard (its lines before the Python, comments and blank lines left out). judge.py does this work
 # itself (SETTINGS, source() and start_all() there). When one changes, change judge.py to match, then the hash here.
-SHELL_PARTS = {"command-guard": "f587c1f62b85e26c",
-               "config-guard": "7143433d630142c9",
-               "egress-guard": "847fc3d948515e55",
-               "git-guard": "cd411b4f5e4d33ca",
-               "listen-bind-guard": "50d2ef8ce4e13b04",
-               "icloud-walk-guard": "b4b3ff67c09957b1",
-               "credential-guard": "fd491e74368700f3"}
+SHELL_PARTS = {"command-guard": "94731c350ae0eb46",
+               "config-guard": "de840916a43fc232",
+               "egress-guard": "af0f691d8f577192",
+               "git-guard": "95f95d46e2d5f6b7",
+               "listen-bind-guard": "1e6085cc75bb565f",
+               "icloud-walk-guard": "23662d075475d39b",
+               "credential-guard": "12c1ea556ca91c4a"}
 
 
 def shell_part(guard):
@@ -61,6 +62,14 @@ def shell_part(guard):
     text = text[:start] + text[text.index("\nPY\n", start):]        # the lines before its Python and the lines after it
     lines = [s for s in text.splitlines() if s.strip() and not s.lstrip().startswith("#")]
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
+
+
+def shape(guard):
+    """The launcher's lines from JUDGE=- to the start line, and the lines after the Python, as a number (LAUNCHERS in judge.py)."""
+    with open(os.path.join(ROOT, "guards", guard + ".sh"), encoding="utf-8") as fh:
+        text = fh.read()
+    begin = text.rindex("<<'PY'\n") + 7
+    return hashlib.sha256((text[text.index("\nJUDGE=-\n") + 1:begin] + text[text.index("\nPY\n", begin) + 1:]).encode()).hexdigest()[:16]
 
 
 def payload(command, **extra):
@@ -362,7 +371,8 @@ class Broken(Bench):
             "cut off": lambda: self.edit(g, lambda t: t[:len(t) // 2]),
             "cut off between two lines": lambda: self.edit(g, lambda t: t[:t.index("\n", len(t) // 2) + 1]),
             "not executable": lambda: os.chmod(self.path(g), 0o644),
-            "a new variable from the shell part": lambda: self.edit(g, lambda t: t.replace('\npython3 -I -S -B', '\nNEW="$NEW" python3 -I -S -B')),
+            "a new variable from the shell part": lambda: self.edit(g, lambda t: t.replace('\npython3 -I -S "$@"', '\nNEW="$NEW" python3 -I -S "$@"')),
+            "a start line changed": lambda: self.edit(g, lambda t: t.replace("import functools, importlib.util", "import importlib.util")),
             "something after the Python": lambda: self.edit(g, lambda t: t + "exit 0\nPY\n"),
             "a line after the Python changed": lambda: self.edit(g, lambda t: t.replace('exit "$RC"\n', 'exit 0\n')),
             "another shape": lambda: self.edit(g, lambda t: "#!/bin/bash\nexit 0\n"),
@@ -1019,6 +1029,11 @@ class Kept(unittest.TestCase):
     def test_the_guards_shell_parts_are_the_ones_judge_py_knows(self):
         self.assertEqual({g: shell_part(g) for g in SHELL}, SHELL_PARTS,
                          "a guard's shell part changed: judge.py does that work itself, so bring it in line, then change SHELL_PARTS")
+
+    def test_each_guards_start_and_ending_are_the_ones_judge_py_knows(self):
+        with open(os.path.join(ROOT, "guards", "judge.py"), encoding="utf-8") as fh:
+            known = dict(re.findall(r'^    "([a-z-]+)": "([0-9a-f]{16})",$', fh.read(), re.M))
+        self.assertEqual({g: shape(g) for g in SHELL}, known, "look at what changed in the launcher, then put the new number in LAUNCHERS")
 
     def test_judge_py_never_looks_for_a_managed_copy(self):
         # An installed managed copy is not proof that Claude Code runs it: a policy from an organisation's server or from

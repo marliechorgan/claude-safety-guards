@@ -65,11 +65,14 @@ for _fd, _name in enumerate(("stdin", "stdout", "stderr")):
         setattr(sys, _name, stream(_fd))
 
 import ast
+import bisect
 import contextlib
 import fcntl
 import fnmatch
 import functools
+import glob
 import hashlib
+import importlib.util
 import io
 import json
 import re
@@ -85,7 +88,8 @@ START = time.monotonic_ns()
 # Three guards import the settings reader. Python would keep a compiled copy beside it, and next time run that copy
 # instead: a file an agent could plant. So the children neither write one nor look where one could be.
 sys.dont_write_bytecode, sys.pycache_prefix = True, "/dev/null/none"
-GUARDS_USE = ast, fnmatch, functools, shlex     # not used here: one import before the forks is cheaper than one in every child
+# Not used here. One import before the forks, while Python's own compiled copies still count, is cheaper than one in every child.
+GUARDS_USE = ast, bisect, fnmatch, functools, glob, importlib.util, shlex
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.normpath(os.path.join(HERE, "..", "lib"))
 # What each guard's shell part works out before its Python starts: variable -> (setting, wants the call's folder).
@@ -97,11 +101,21 @@ SETTINGS = {
     "egress-guard": {"EGRESS_ALLOWED": ("egress_allowed_hosts", False)},
 }
 WORKED = {"credential-guard": "CG_PATHS_SET"}       # set to 1 when the setting could be read, 0 when not
-LAUNCH = re.compile(r"""^((?:[A-Z_]+="\$[A-Z_]+" )*)python3 -I -S -B -X pycache_prefix=/dev/null/none "\$JUDGE" "\$0" 3< <\(printf '%s' "\$HOOK_INPUT"\) <<'PY'\n""", re.M)
-# The lines after a guard's Python, which read its exit code, are the same in every guard but for its name: their SHA-256.
-AFTER = "cd6aebf47fc2e3eb304839a104320dee6706511c94a51cd988690a239522d105"
+LAUNCH = re.compile(r"""^((?:[A-Z_]+="\$[A-Z_]+" )*)python3 -I -S ("\$JUDGE"|"\$@") "\$0" 3< <\(printf '%s' "\$HOOK_INPUT"\) <<'PY'\n""", re.M)
+# How each guard's Python is started and how its exit code is read: the lines from JUDGE=- to the start line, and all lines after the
+# Python. The first 16 digits of their SHA-256, as in this release. A guard with any other start or ending is not one this program
+# knows how to run, so it is refused. tests/test_judge.py names the new number after a change; look at the change first.
+LAUNCHERS = {
+    "command-guard": "4b0f9e71bb613913",
+    "config-guard": "408c32813651fc92",
+    "credential-guard": "4531c92debf7536e",
+    "egress-guard": "d58e98e77278677a",
+    "git-guard": "4aba625bc90fa762",
+    "icloud-walk-guard": "4c8e422dccf469a6",
+    "listen-bind-guard": "8f9fec166dcc4dc0",
+}
 # With one of these in the payload the launcher hands the guard's Python to lib/extras.py, which judges the command in pieces too.
-MARKS = re.compile(rb"""<<|[$<>]\(|`|\$\{|\#|\\u|['"\\][<>;&|()]|['"\\][0-9][<>]""")
+MARKS = re.compile(rb"""<<|[$<>]\(|`|\$\{|\#|\\u|['"\\][<>;&|()]|['"\\][0-9]+[<>]""")
 PIECES_ALLOW = 10                                   # how extras.py ends when it allows. A 0 is not its answer
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 INSTEAD = "DO THIS INSTEAD: "
@@ -277,8 +291,8 @@ def source(name):
     if name not in SETTINGS or not found or not os.access(path, os.X_OK):
         return None
     begin = found[-1].end()
-    end = text.find("\nPY\n", begin) + 1
-    if not end or hashlib.sha256(text[end + 3:].replace(name, "GUARD").encode()).hexdigest() != AFTER:
+    end, start = text.find("\nPY\n", begin) + 1, text.find("\nJUDGE=-\n") + 1
+    if not end or not start or hashlib.sha256((text[start:begin] + text[end:]).encode()).hexdigest()[:16] != LAUNCHERS[name]:
         return None
     given = re.findall(r"([A-Z_]+)=", found[-1].group(1))
     if sorted(given) != sorted(list(SETTINGS[name]) + ([WORKED[name]] if name in WORKED else [])):

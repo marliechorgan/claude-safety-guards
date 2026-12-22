@@ -10,6 +10,7 @@ pieces or no time left is a refusal. The pieces have 10 seconds of processor tim
 Each further text gets the second look too: lib/unmask.py re-spells it, and that is judged as well.
 CONTRACT.md, "Judged in pieces", has the rules. Standard library only; nothing in a command is ever run.
 """
+import bisect
 import io
 import json
 import os
@@ -21,7 +22,9 @@ import sys
 MISREAD = re.compile(r"""<<|(?:[$<>]\(|`|\$\{).*?['"`#\\\n]|\#[^\n#;|&]*[;|&]""", re.S)
 # A quoted or escaped operator is a word like any other: grep '>' f. A guard that takes it for a real one loses what follows it.
 OPERATOR = re.compile(r"""(?<![\w"'\\])(?:\d|''|""|'\d*[<>;|&()]+\d*'|"\d*[<>;|&()]+\d*"|\\[<>;|&()])+""")
-KEEPS = {";": re.compile(r"-(?:exec|ok)(?:dir)?\s"), "(": re.compile(r"(?:^|[\s;|&(])(?:find|test|expr|\[)\s")}       # find ... \\; and \\( \\)
+# find ... -exec ... \\; and the \\( \\) of find and test are part of their own command, and are left as they are there.
+TESTS = re.compile(r"[\s!]*(?:(?:if|elif|while|until|then|do|else|sudo|time|command)\s+|!\s*)*(?:g?find|test|expr|\[)\s")
+ENDS = re.compile(r"""\\.|'[^']*'|"(?:[^"\\]|\\.)*"|([;|&\n()`]|(?<!\S)[{}](?!\S))""", re.S)
 MAX_PIECES = 40000
 ALLOWED = 10                                    # how this file ends when it allows. The launcher refuses a 0: a damaged file ends that way
 FEW = 60                                        # as many lines are judged one at a time when the guard lost its place
@@ -401,13 +404,16 @@ def scoped(items):
 
 def plain_words(text):
     """The text with each quoted or escaped operator that is a word of its own as the word _, which no guard can take for an operator."""
+    ends = [m.end() for m in ENDS.finditer(text) if m.group(1)]         # where a real separator ends one command and the next begins
+
     def one(m):
         kind = set(re.sub(r"[^<>;|&()]", "", m.group(0)))
         if not kind:
             return m.group(0)                   # digits, or an empty word
-        line = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
-        keep = KEEPS[";"] if kind == {";"} else KEEPS["("] if kind <= set("()") else None
-        return m.group(0) if keep and keep.search(line) else "_"
+        k = bisect.bisect_right(ends, m.start())
+        mine = text[ends[k - 1] if k else 0:m.start()]
+        keep = TESTS.match(mine) and (kind <= set("()") or kind == {";"} and re.search(r"\s-(?:exec|ok)(?:dir)?\s", mine))
+        return m.group(0) if keep else "_"
     return OPERATOR.sub(one, text)
 
 
@@ -707,6 +713,7 @@ def seconds(name, default, most):
 
 
 if __name__ == "__main__":
+    import fnmatch, glob, importlib.util, shlex, signal, time     # noqa: E401,F401  what the guards import, while compiled copies still count
     # The guard's Python may import a file of ours. It must run that file's text: no compiled copy is read or written.
     sys.dont_write_bytecode, sys.pycache_prefix = True, os.devnull + "/none"
     with os.fdopen(3, "rb") as fh:

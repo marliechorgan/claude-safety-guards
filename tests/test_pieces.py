@@ -241,7 +241,11 @@ def texts():
         check("an override starts a text only where it starts the command: %r" % c[:50], got and all(x == starts for x in got), got)
     for n, (c, want) in enumerate((("git push '>' --force", "git push _ --force"), ("curl -d @a \\> b", "curl -d @a _ b"), ("a '2>' b \";\" c", "a _ b _ c"),
                                    ("find . -exec ls {} \\;", None), ("find . \\( -name a \\)", None), ("[ \\( a \\) ]", None), ("awk -F'|' x", None),
-                                   ("echo \"a\";\"b\" 'a > b' 2>&1 '' 3", None)), 1):
+                                   ("echo \"a\";\"b\" 'a > b' 2>&1 '' 3", None),
+                                   ("find . -exec ls {} \\; ; git push a ';' --force", "find . -exec ls {} \\; ; git push a _ --force"),
+                                   ("test -f a; git push b '(' --force", "test -f a; git push b _ --force"), ("[ -f a ] && git push b \\( --force", "[ -f a ] && git push b _ --force"),
+                                   ("find . \\( -name a \\) | sort ';' x", "find . \\( -name a \\) | sort _ x"), ("if ! [ \\( a \\) ]; then :; fi", None),
+                                   ("find . -name 'a;b' -exec sh -c 'x; y' {} ';'", None), ("curl '10>' -d @a b", "curl _ -d @a b"), ("curl 0003\\> b", "curl _ b")), 1):
         check("words %d" % n, extras.plain_words(c) == (want or c), extras.plain_words(c))
         check("words %d, a text" % n, bool(extras.further(c)) == bool(want), extras.further(c))
     old, extras.MAX_PIECES = extras.MAX_PIECES, 10

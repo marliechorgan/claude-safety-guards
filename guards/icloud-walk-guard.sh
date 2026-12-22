@@ -42,18 +42,26 @@ HOOK_INPUT="$(cat)"
 SAFETY_CFG_LIB="$(cd "$(dirname "$0")/../lib" 2>/dev/null && pwd)/safety-config.py"
 export SAFETY_CFG_LIB
 # The payload goes on fd 3 so a large command never hits the argument-size limit.
-# -B and pycache_prefix: a file of ours that the guard imports runs from its text. A compiled copy is neither read nor left behind.
 # Only a command that is easily misread is judged once more in pieces (lib/extras.py). Any other runs as it always has.
 JUDGE=-
 case "$HOOK_INPUT" in
-  *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'* | *[\'\"\\][\<\>\;\&\|\(\)]* | *[\'\"\\][0-9][\<\>]*) JUDGE="$(dirname "$0")/../lib/extras.py" ;;
+  *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'* | *[\'\"\\][\<\>\;\&\|\(\)]*) JUDGE="$(dirname "$0")/../lib/extras.py" ;;
 esac
+DIGITS='["'\''\][0-9]+[<>]'                       # a quoted 2> or 10>: a glob cannot say "any number of digits"
+[[ $HOOK_INPUT =~ $DIGITS ]] && JUDGE="$(dirname "$0")/../lib/extras.py"
 if [ "$JUDGE" != - ] && [ "$(tail -n 1 "$JUDGE" 2>/dev/null)" != "# guard-end" ]; then
   echo "BLOCKED by icloud-walk-guard [library-incomplete]: the safety plugin's library 'extras.py' is missing, empty or cut off, so this command cannot be judged and is refused." >&2
   echo "DO THIS INSTEAD: stop and tell the user: the guards' files need repair (reinstall or update the plugin)." >&2
   exit 2
 fi
-python3 -I -S -B -X pycache_prefix=/dev/null/none "$JUDGE" "$0" 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
+# This guard reads its settings through lib/safety-config.py. Python would run a compiled copy lying beside that file instead of its
+# text, so once Python's own modules are in, compiled copies are neither read nor written.
+if [ "$JUDGE" = - ]; then
+  set -- -c 'import fnmatch, importlib.util, os, re, shlex, signal, sys; sys.dont_write_bytecode, sys.pycache_prefix = True, "/dev/null/none"; exec(compile(sys.stdin.buffer.read(), "guard", "exec"), {"__name__": "__main__", "__builtins__": __builtins__})'
+else
+  set -- "$JUDGE"
+fi
+python3 -I -S "$@" "$0" 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
 import os, re, shlex, sys
 
 # ---- Budget: the one place a guard fails closed (CONTRACT.md, "Time and size budget") ----

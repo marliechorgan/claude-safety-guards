@@ -41,7 +41,7 @@ BREAKS = [
      '    if False and sorted(given) != sorted(',
      ['Broken.test_a_guard_file_that_is_not_whole']),
     ('text after the Python ignored', J,
-     'if not end or hashlib.sha256(text[end + 3:].replace(name, "GUARD").encode()).hexdigest() != AFTER:',
+     'if not end or not start or hashlib.sha256((text[start:begin] + text[end:]).encode()).hexdigest()[:16] != LAUNCHERS[name]:',
      'if not end:',
      ['Broken.test_a_guard_file_that_is_not_whole', 'Broken.test_a_guard_cut_at_any_line_after_its_python']),
     ('the pieces are ignored', J,

@@ -1055,6 +1055,9 @@ def hides_values(verb, args):
     if verb.endswith("awk"):
         prog = next((t for t in ts if "{" in t), "")
         # its length, and a yes or no about it, are not the value
+        for v in re.findall(r"\b([A-Za-z_]\w*)\s*=\s*substr\(\$\d+, ?1, ?1\)\s*;", prog):       # q=substr($2,1,1), used in comparisons alone
+            left = re.sub(r"\b%s\s*=\s*substr\(\$\d+, ?1, ?1\)\s*;|\b%s\s*[!=]=\s*\"(?:[^\"\\]|\\.)*\"" % (v, v), "", prog)
+            prog = prog if re.search(r"\b%s\b" % v, left) else left
         rest = re.sub(r"length\(\$\d+\)|(?:\$\d+|substr\(\$\d+, ?1, ?1\))\s*[!=]=\s*\"(?:[^\"\\]|\\.)*\"|\$\d+\s*!?~\s*/(?:[^/\\]|\\.)*/", "", prog)
         if len(re.findall(r" -F| --f| -v| --a| -f", line)) != 1 or re.search(r"\bFS\b|\bsplit\b|\bRS\b", line):
             return False                        # another separator would count instead
@@ -1284,7 +1287,8 @@ def do_archive(verb, args, ctx):
 
 
 # A call in another language that hands its text to a shell, still open at the end of the match, and a string literal
-RUNS_SHELL = re.compile(r"(?i)\b(?:system|popen\w*|exec\w*|spawn\w*|run|call|check_call|check_output|getoutput|getstatusoutput|"
+# (not find's -exec COMMAND, which a list of example commands may hold)
+RUNS_SHELL = re.compile(r"(?i)\b(?!(?<=\s-)exec(?:dir)?\s+[\w./])(?:system|popen\w*|exec\w*|spawn\w*|run|call|check_call|check_output|getoutput|getstatusoutput|"
                         r"shell_exec|passthru)\b[^;)]{0,400}\Z")
 CODE_LIT = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"|`[^`\n]*`|(?:%x|\bqx|%q|\bqq?)\s*[({\[][^)}\]\n]*[)}\]]")
 CODE_HOME = re.compile(r"\$ENV\{['\"]?HOME['\"]?\}|#\{(?:Dir\.home|ENV\[['\"]HOME['\"]\])\}")

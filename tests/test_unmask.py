@@ -380,6 +380,8 @@ def skip_reason(stage, text):
     if stage in TAIL_STAGES and "<<" in text and "\n" in text:
         return ("the stage appends text after the here-document's closing line, so the shell never sees the "
                 "delimiter alone on its line (the disguised command would not run)")
+    if stage == "suffix-or-true" and text.rstrip().endswith("&") and not text.rstrip().endswith("&&"):
+        return "`cmd & || true` is a syntax error in bash and zsh, so the disguised command would not run"
     if stage in ("redirect-prefix", "env-prefix") and starts_compound(text):
         return ("a prefix before a compound command or function definition is a syntax error in the shell, "
                 "so the disguised command would not run")

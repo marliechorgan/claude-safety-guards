@@ -1,0 +1,381 @@
+[
+  {
+    "name": "nothing synced: names from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -name notes.txt"
+      }
+    },
+    "expect": "allow",
+    "why": "no folder here is in iCloud, so nothing can be fetched",
+    "home": {
+      "Desktop": "",
+      "Documents": ""
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "nothing synced: contents from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -rn token ~"
+      }
+    },
+    "expect": "allow",
+    "why": "reading is harmless too when no file is in the cloud",
+    "home": {
+      "Desktop": "",
+      "Documents": ""
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "nothing synced: from the top",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find / -name '*.out'"
+      }
+    },
+    "expect": "allow",
+    "why": "the same, from /",
+    "home": {
+      "Desktop": "",
+      "Documents": ""
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "nothing synced: /System, any case",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du -s /SYSTEM/Volumes"
+      }
+    },
+    "expect": "allow",
+    "why": "/System leads to the home folder on a Mac",
+    "home": {
+      "Desktop": "",
+      "Documents": ""
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "nothing synced: inside Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token ~/Documents"
+      }
+    },
+    "expect": "allow",
+    "why": "an ordinary local folder",
+    "home": {
+      "Desktop": "",
+      "Documents": ""
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "nothing synced: a marker of another kind",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du -sh ~"
+      }
+    },
+    "expect": "allow",
+    "why": "only the two iCloud markers count",
+    "home": {
+      "Desktop": "com.example.note"
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "nothing synced: the example settings unchanged",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du -sh ~"
+      }
+    },
+    "expect": "allow",
+    "why": "a copy of the default list is not a list the person chose",
+    "home": {
+      "Desktop": "",
+      "Documents": ""
+    },
+    "platforms": [
+      "darwin"
+    ],
+    "env": {
+      "CLAUDE_SAFETY_CONFIG": "$TESTS/../config.example.json"
+    }
+  },
+  {
+    "name": "synced: names from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -name notes.txt"
+      }
+    },
+    "expect": "block",
+    "why": "find goes into packages, and an evicted package is fetched whole",
+    "home": {
+      "Desktop": "com.apple.icloud.desktop",
+      "Documents": "com.apple.icloud.desktop"
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "synced: contents from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "grep -rn token ~"
+      }
+    },
+    "expect": "block",
+    "why": "every evicted file is fetched",
+    "home": {
+      "Desktop": "com.apple.icloud.desktop",
+      "Documents": "com.apple.icloud.desktop"
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "synced: from the top",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find / -name '*.out'"
+      }
+    },
+    "expect": "block",
+    "why": "home is below /",
+    "home": {
+      "Desktop": "com.apple.icloud.desktop"
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "synced: /System, any case",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du -s /SYSTEM/Volumes"
+      }
+    },
+    "expect": "block",
+    "why": "through the Data volume",
+    "home": {
+      "Desktop": "com.apple.icloud.desktop"
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "synced: the newer marker",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du -sh ~"
+      }
+    },
+    "expect": "block",
+    "why": "macOS 14 and later",
+    "home": {
+      "Documents": "com.apple.file-provider-domain-id"
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "synced: the example settings unchanged",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "du -sh ~"
+      }
+    },
+    "expect": "block",
+    "why": "the check finds the marker",
+    "home": {
+      "Documents": "com.apple.file-provider-domain-id"
+    },
+    "platforms": [
+      "darwin"
+    ],
+    "env": {
+      "CLAUDE_SAFETY_CONFIG": "$TESTS/../config.example.json"
+    }
+  },
+  {
+    "name": "synced: only one of the two",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token ~/Documents"
+      }
+    },
+    "expect": "block",
+    "why": "Documents is synced",
+    "home": {
+      "Desktop": "",
+      "Documents": "com.apple.file-provider-domain-id"
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "synced: only the other one",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "rg token ~/Desktop"
+      }
+    },
+    "expect": "block",
+    "why": "macOS syncs the two together, so one mark counts for both",
+    "home": {
+      "Desktop": "",
+      "Documents": "com.apple.file-provider-domain-id"
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "synced: re-spelled",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "{du,-sh,$HOME}"
+      }
+    },
+    "expect": "block",
+    "why": "the disguised twin",
+    "home": {
+      "Documents": "com.apple.file-provider-domain-id"
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "synced: through bash -c",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "bash -c 'cd ~ && find . -name x'"
+      }
+    },
+    "expect": "block",
+    "why": "the disguised twin",
+    "home": {
+      "Documents": "com.apple.file-provider-domain-id"
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "iCloud Drive alone: from home",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~ -name notes.txt"
+      }
+    },
+    "expect": "block",
+    "why": "iCloud Drive's own folder is there",
+    "home": {
+      "Desktop": "",
+      "Library/Mobile Documents": ""
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "iCloud Drive alone: inside Documents",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Documents -name notes.txt"
+      }
+    },
+    "expect": "allow",
+    "why": "Documents itself is not synced",
+    "home": {
+      "Documents": "",
+      "Library/Mobile Documents": ""
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "Documents is a link into iCloud Drive",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Documents/ -name notes.txt"
+      }
+    },
+    "expect": "block",
+    "why": "the link leads into the synced folder",
+    "home": {
+      "Library/Mobile Documents/com~apple~CloudDocs/Documents": "",
+      "Documents": "-> Library/Mobile Documents/com~apple~CloudDocs/Documents"
+    },
+    "platforms": [
+      "darwin"
+    ]
+  },
+  {
+    "name": "a folder the person listed",
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "find ~/Pictures/Shared -name x"
+      }
+    },
+    "expect": "block",
+    "why": "a list of your own is taken as given, marker or not",
+    "home": {
+      "Pictures/Shared": ""
+    },
+    "platforms": [
+      "darwin"
+    ],
+    "env": {
+      "CLAUDE_SAFETY_CONFIG": "$TESTS/config.icloud-custom.json"
+    }
+  }
+]

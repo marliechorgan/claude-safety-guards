@@ -20,8 +20,20 @@
 # From / the Data volume is a second route to the same home (/System/Volumes/Data/...), so each
 # route needs its own exclusion. Names are compared ignoring case, as the default Mac volume does.
 #
+# Which walks fetch: reading a file's contents (grep -r, rg, find -exec cat) downloads every evicted
+# file it reads. A walk by name or size (find -name, du, tree) downloads no ordinary file: an evicted
+# folder gives up its list of names only. But a package (an app, a photo library, a document kept as a
+# folder) is evicted and fetched as one item, and these tools go into packages like any folder. So a
+# names-only walk is blocked as well. Sources: Apple's TN3150 and the File Provider documentation.
+#
+# The guard acts only where something is synced. macOS syncs ~/Desktop and ~/Documents together, so all
+# the default folders count as soon as either of those two, or a folder it lies in, carries the mark
+# macOS puts on a synced folder (SYNC_MARKS) or leads into ~/Library/Mobile Documents, and also when
+# the mark cannot be read. With neither synced, only ~/Library/Mobile Documents counts, if it exists.
+#
 # The synced folders come from icloud_paths in the safety config (default ~/Desktop, ~/Documents and
-# ~/Library/Mobile Documents), resolved from $HOME. A relative start is resolved against the
+# ~/Library/Mobile Documents), resolved from $HOME. A list that differs from the default is taken as
+# given, with no check for the mark. A relative start is resolved against the
 # payload's cwd, following any cd (or pushd) earlier in the same command. Wrappers (sudo, env, xargs,
 # timeout, ...), sh -c, eval, chains, pipes and a find -exec command are read through.
 #
@@ -37,7 +49,8 @@
 # Contract (CONTRACT.md): exit 0 allows, exit 2 blocks with a message on stderr. A command it
 # cannot parse is allowed. CLAUDE_GUARD_OVERRIDE='reason' lets one command through when a person
 # is present; it is refused when CLAUDE_SAFETY_UNATTENDED=1.
-# Tests only: CLAUDE_SAFETY_FORCE_PLATFORM=darwin|linux makes the guard act as on that system.
+# Tests only: CLAUDE_SAFETY_FORCE_PLATFORM=darwin|linux makes the guard act as on that system; darwin
+# also takes the default folders as synced, so it can only add blocks.
 HOOK_INPUT="$(cat)"
 SAFETY_CFG_LIB="$(cd "$(dirname "$0")/../lib" 2>/dev/null && pwd)/safety-config.py"
 export SAFETY_CFG_LIB
@@ -487,6 +500,7 @@ MARK = ""        # put in front of a word whose first character was quoted: '
 GLOBCH = re.compile(r"[*?\[]")
 DATA_VOL = "/System/Volumes/Data"
 DEFAULT_AREAS = ["~/Desktop", "~/Documents", "~/Library/Mobile Documents"]
+CHOSEN = [False]        # icloud_paths is a list the person wrote, not the default
 ACTIONS = {"-print", "-print0", "-printf", "-fprint", "-fprint0", "-fprintf", "-ls", "-fls", "-exec",
            "-execdir", "-ok", "-okdir", "-delete", "-quit", "-prune"}
 FIND_NAMES = {"-path": ("path", False), "-wholename": ("path", False), "-ipath": ("path", True),
@@ -941,6 +955,49 @@ def plan(prog, args, cwd, known, home, pwd):
     return None
 
 
+# macOS sets these extended attributes on ~/Desktop and ~/Documents when they are synced; the first is
+# also on a folder another cloud service keeps (File Provider), which evicts in the same way.
+SYNC_MARKS = (b"com.apple.file-provider-domain-id", b"com.apple.icloud.desktop")
+
+
+def marked(path):
+    """Does this folder carry a sync mark? None when that cannot be read. Reads the folder's own
+    attributes, never what is in it."""
+    try:
+        import ctypes
+        import errno
+        get = ctypes.CDLL(None, use_errno=True).getxattr
+        get.restype = ctypes.c_ssize_t
+        get.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32,
+                        ctypes.c_int]
+        for m in SYNC_MARKS:
+            if get(os.fsencode(path), m, None, 0, 0, 0) >= 0:
+                return True
+            if ctypes.get_errno() not in (errno.ENOATTR, errno.ENOTSUP):
+                return None
+    except Exception:
+        return None
+    return False
+
+
+def synced(area, home):
+    """False only when this default folder is known not to be synced."""
+    real = os.path.realpath(area)
+    try:
+        os.stat(real)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    if under(fold(real), fold(os.path.realpath(home + "/Library/Mobile Documents"))):
+        return True
+    while real != "/":
+        if marked(real) is not False:
+            return True
+        real = os.path.dirname(real)
+    return False
+
+
 def load_areas(home):
     items = None
     try:
@@ -954,6 +1011,7 @@ def load_areas(home):
         expand = lambda v: os.path.expanduser(str(v))
     if not isinstance(items, list):
         items = DEFAULT_AREAS
+    CHOSEN[0] = items != DEFAULT_AREAS
     areas = []
     for it in items:
         p = expand(it)
@@ -1173,8 +1231,19 @@ def find_hit(cmd, cwd=""):
     if not home.startswith("/") or home == "/":
         return None
     areas = load_areas(home)
-    if not areas:
-        return None
+    hit = walk_hit(cmd, cwd, home, areas) if areas else None
+    if not hit or CHOSEN[0] or os.environ.get("CLAUDE_SAFETY_FORCE_PLATFORM"):
+        return hit
+    # A walk reaches a default folder. Look now, not before, whether those folders are synced, so a
+    # command that walks nowhere near them costs nothing more.
+    # Desktop and Documents are one switch in macOS: either one synced, and nothing is let off.
+    desktop, documents, drive = areas
+    if synced(desktop, home) or synced(documents, home):
+        return hit
+    return walk_hit(cmd, cwd, home, [drive]) if synced(drive, home) else None
+
+
+def walk_hit(cmd, cwd, home, areas):
     cur = os.path.normpath(cwd) if cwd.startswith("/") else None
     known = {}
     for env, words in commands(cmd):

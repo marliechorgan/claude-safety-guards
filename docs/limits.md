@@ -46,6 +46,16 @@ Variables, quoting, wrappers, `sh -c` and command substitution are followed by t
 
 `rm -rf ~/.cache/pip` or a scratch folder in your home is blocked, because the guard judges where a delete lands, not whether you will miss it. Add the folder to `delete_allowed_roots` in your settings if agents should clear it.
 
+Removing empty folders is the exception, because no file can go with them: `rmdir` in any form, `find … -exec rmdir {} +`, and `find … -type d … -delete`, since `find` cannot delete a folder that holds anything. What is given up is the empty folder itself: a mount point or a folder a program expects to find can disappear. Protected and system folders keep theirs. For `-delete` the guard has to be sure that only folders are met, so it still refuses when:
+
+- `-type d` is missing or comes after `-delete` (`find … -empty -delete` takes empty files too)
+- the tests hold `-o`, `!`, a comma, parentheses, `-exec` or anything else that could let a file through, even when it does not
+- links are followed (`-L`, `-H`, `-follow`), or a test's value is a variable
+
+## Searches where nothing is synced
+
+`icloud-walk-guard` steps aside for `~/Desktop` and `~/Documents` when neither carries the mark macOS puts on a synced folder ([how it decides](guards.md#more-on-icloud-walk-guard)). It will not notice a folder synced by a tool that sets no such mark; list that folder in `icloud_paths` and it is always guarded. The mark was checked on one Mac with sync on (macOS 27.3), not on every macOS version.
+
 ## Writing over a file in a protected folder
 
 `echo text > ~/Documents/notes.txt` is allowed: writing new content into a protected folder is not judged. Deleting the file (`rm ~/Documents/notes.txt`) or leaving it empty (`> ~/Documents/notes.txt`) is refused. All 15 misses the attack loop found on 0.6.1 up to 20 December 2026 are this shape; the 17 of 21 December are of several kinds ([the evidence](evidence.md)).

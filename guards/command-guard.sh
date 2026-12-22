@@ -1367,6 +1367,37 @@ def compute(data):
             i += 1
         return out
 
+    # find's tests and actions that take no word and one word. Only what is listed here is read by
+    # deletes_only_folders; anything else (-exec, -fprintf, -L, -follow, -o, !, a parenthesis) is not.
+    FIND_ALONE = {"-a", "-and", "-daystart", "-delete", "-depth", "-empty", "-ls", "-mount", "-nogroup",
+                  "-nouser", "-print", "-print0", "-true", "-x", "-xdev"}
+    FIND_ONE = {"-amin", "-anewer", "-atime", "-cmin", "-cnewer", "-ctime", "-gid", "-group", "-iname",
+                "-inum", "-ipath", "-iregex", "-iwholename", "-links", "-maxdepth", "-mindepth", "-mmin",
+                "-mtime", "-name", "-newer", "-path", "-perm", "-printf", "-regex", "-size", "-type",
+                "-uid", "-user", "-wholename"}
+
+    def deletes_only_folders(args):
+        # True when -delete can only ever meet a folder: a plain list of tests, all joined by AND,
+        # with `-type d` before every -delete. args still hold their redirections, since a quoted '>'
+        # that is a test's value looks like one. find deletes a folder as rmdir does, so one that holds
+        # anything stays. A word whose value or place is not certain makes the answer no.
+        starts = find_start_paths(args)
+        i, folders = len(starts), False
+        if args[:i] != starts:
+            return False                # an option in front (-L, -H) changes what -type d means
+        while i < len(args):
+            w = args[i]
+            if w in FIND_ONE and i + 1 < len(args):
+                if any(c in args[i + 1] for c in "$`{<>"):
+                    return False
+                folders = folders or (w == "-type" and args[i + 1] == "d")
+                i += 2
+            elif w in FIND_ALONE and (w != "-delete" or folders):
+                i += 1
+            else:                       # redirections may close the command, nothing else
+                return not strip_redirections(args[i:])
+        return True
+
     def redirect_targets(segment, appends=True):
         # > and >> targets at the top quoting level, dequoted. 2>&1 and >&2 name no file.
         # appends=False leaves out >> targets: appending nothing changes nothing.
@@ -1709,13 +1740,17 @@ def compute(data):
                     return r
         return None
 
-    def check_removal(base, args):
+    def check_removal(base, args, raw):
         # Every verb whose effect is to delete, judged by the same containment model.
         shorts = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
         rec = "r" in shorts or "R" in shorts or "--recursive" in args
         force = "f" in shorts or "--force" in args
         vals = operands(args)
-        if base in ("rm", "srm", "rmdir"):
+        if base == "rmdir":
+            # rmdir removes only a folder that holds nothing, so where it lands is not judged,
+            # except for protected and system paths.
+            return judge_delete(vals, base, rec, False)[0]
+        if base in ("rm", "srm"):
             if not vals:
                 if rec or force:
                     return (SOFT, "recursive or forced `%s` with targets fed in at run time" % base)
@@ -1785,7 +1820,11 @@ def compute(data):
                 hard, outside = judge_delete(starts, "find -delete", not filtered, True)
                 if hard:
                     return hard
-                if outside:
+                # Nothing but empty folders can go: the same allowance as rmdir's.
+                runs = find_exec_commands(raw)
+                only_empty = all(c and base_name(c[0]) == "rmdir" for c in runs) if runs and not any(
+                    a in ("-delete", "-fdelete") for a in raw) else deletes_only_folders(raw)
+                if outside and not only_empty:
                     return (SOFT, "`find` deleting under %s, outside the allowed roots" % outside[0])
             for c in execs:
                 # The command find runs, with {} standing for something under each start path.
@@ -2980,7 +3019,7 @@ def compute(data):
                       lambda: check_relocate(base, args),
                       lambda: check_disk_power(base, args, segment),
                       lambda: check_recovery(base, args),
-                      lambda: check_removal(base, args)):
+                      lambda: check_removal(base, args, tokens[1:])):
             r = check()
             if r:
                 return r

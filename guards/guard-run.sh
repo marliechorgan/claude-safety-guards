@@ -55,7 +55,6 @@ SELF="$0"
 case "$SELF" in /*) ;; *) SELF="$PWD/$SELF" ;; esac
 UNMASK="${SELF%/*}/../lib/unmask.py"
 RECORD="${SELF%/*}/../lib/record.py"      # writes the log rows; guards/judge.py uses the same file
-ONECOPY="${SELF%/*}/../lib/onecopy.py"    # tells whether the managed copy judges this call the same way
 
 LOGDIR="${CLAUDE_SAFETY_LOG_DIR:-${CLAUDE_PLUGIN_DATA:-$HOME/.local/state/claude-safety}}"
 
@@ -443,21 +442,6 @@ _second_pass() {
   JUDGE=1
 }
 
-# --- One copy runs --------------------------------------------------------------------
-# When the root-owned managed copy will judge this call exactly as this copy would, this copy stands down. The proof,
-# and what it rests on, is in lib/onecopy.py; without that file this copy runs.
-MANAGED_HOME="/Library/Application Support/ClaudeCode"
-MANAGED_OWNER=0
-MANAGED_PY="/Library/Developer/CommandLineTools/usr/bin/python3"
-
-# _managed_runs_same: succeed only when the managed copy will judge this call exactly as this copy would.
-_managed_runs_same() {
-  [ -d "$MANAGED_HOME/claude-safety" ] && [ -x "$MANAGED_PY" ] || return 1
-  case "$SELF" in "$MANAGED_HOME"/*) return 1 ;; esac          # this is the managed copy
-  GR_MH="$MANAGED_HOME" GR_MO="$MANAGED_OWNER" GR_GUARD="$GUARD" GR_SELF="$SELF" GR_IN="$WORK/in" \
-    "$MANAGED_PY" -I -S "$ONECOPY" < /dev/null 2>/dev/null
-}
-
 # --- Integrity gate ----------------------------------------------------------------
 # A guard caught mid-write does not fail closed on its own: an empty file exits 0, and a
 # file cut off at a line boundary may still parse and allow. Both look like a normal
@@ -514,11 +498,6 @@ if [ ! -s "$WORK/in" ]; then
        "nothing on PATH is standing in for cat." >&2
   GR_FINAL=1 _record absent 2
   exit 2
-fi
-# One copy runs: the managed copy judges this call the same way, so this one stands down.
-if _managed_runs_same; then
-  _record_later stood-down 0
-  exit 0
 fi
 # A command that may be disguised has the library started now, beside the first run. Its answer is read
 # only if that run allows; otherwise it is stopped on the way out.

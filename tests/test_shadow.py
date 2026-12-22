@@ -118,11 +118,11 @@ class ShadowTest(unittest.TestCase):
         self.hook(self.payload("ls", OTHERS[1]))                    # waits for both
         self.assertEqual([r["id"] for r in self.lines() if r["what"] == "end"], [OTHERS[0]], "and the work is still done")
 
-    def test_settings_and_standing_down(self):
-        # A stand-in for judge.py that refuses unless it is handed the settings, and a call it cannot stand down for.
+    def test_the_settings_it_uses(self):
+        # A stand-in for judge.py that refuses unless it is handed the settings and the whole call.
         with open(os.path.join(self.copy, "guards", "judge.py"), "w", encoding="utf-8") as fh:
             fh.write("import json, os, sys\nd = json.load(sys.stdin)\n"
-                     "ok = os.environ.get('CLAUDE_SAFETY_CONFIG') == os.environ['WANT'] and 'transcript_path' not in d "
+                     "ok = os.environ.get('CLAUDE_SAFETY_CONFIG') == os.environ['WANT'] and d['transcript_path'] "
                      "and d['tool_input']['command'] == 'git status' and d['cwd']\nsys.exit(0 if ok else 2)\n")
         data = os.path.join(self.base, "data")
         os.makedirs(data)

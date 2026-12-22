@@ -2,10 +2,9 @@
 """plant_breaks.py: every test of guards/judge.py has been seen to fail.
 
   python3 tests/plant_breaks.py [first [last]]      one or a range, by number
-  python3 tests/plant_breaks.py --macos              only those whose test needs macOS (the stand-down tests)
 
 Copies the repo, plants one break in the copy and runs the tests that must catch it, for each break below. Exit 0 when all
-were caught. Off macOS the ones that need it are left out, and said. Nothing in a payload is executed.
+were caught. Nothing in a payload is executed.
 """
 import os
 import re
@@ -15,7 +14,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-J, R, O = "guards/judge.py", "lib/record.py", "lib/onecopy.py"
+J, R = "guards/judge.py", "lib/record.py"
 # name, file, text to replace, replacement (or a list of each), tests that must fail
 BREAKS = [
     ('compiled copies kept and read by the guards', J,
@@ -122,18 +121,6 @@ BREAKS = [
      '            tempfile.tempdir = "/tmp" ',
      '            raise ',
      ['Around.test_no_room_on_disk']),
-    ('any one wired guard is enough', O,
-     'if not set(names) <= set(wired):',
-     'if not set(names) & set(wired):',
-     ['StandDown.test_only_when_the_managed_copy_judges_with_the_same_files']),
-    ('libraries not compared', O,
-     '    for f in sorted(python_files(mine_lib) | python_files(their_lib)):\n',
-     '    for f in ():\n',
-     ['StandDown.test_only_when_the_managed_copy_judges_with_the_same_files']),
-    ('the managed copy stands down', O,
-     'if not os.path.isdir(root) or os.path.realpath(here) == os.path.realpath(os.path.join(root, "guards")):',
-     'if not os.path.isdir(root):',
-     ['StandDown.test_the_managed_copy_never_stands_down']),
     ('no redaction', R,
      '        text = re.sub(pat, rep, text, flags=re.S)\n',
      '        pass\n',
@@ -207,17 +194,10 @@ BREAKS = [
 
 
 def main(argv):
-    only_mac = "--macos" in argv
-    argv = [a for a in argv if a != "--macos"]
-    left_out = 0
     first, last = ([int(a) for a in argv] * 2)[:2] if argv else (1, len(BREAKS))
     missed = 0
     for i, (name, path, old, new, tests) in enumerate(BREAKS, 1):
-        needs_mac = any(t.startswith("StandDown") for t in tests)
-        if not first <= i <= last or (only_mac and not needs_mac):
-            continue
-        if needs_mac and sys.platform != "darwin":
-            left_out += 1
+        if not first <= i <= last:
             continue
         with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
             text = fh.read()
@@ -242,8 +222,6 @@ def main(argv):
                 print("%s %2d %s -> %s" % ("caught" if caught else "MISSED", i, name, t), flush=True)
         finally:
             shutil.rmtree(base, ignore_errors=True)
-    if left_out:
-        print("%d left out: their tests need macOS" % left_out)
     print("%d missed" % missed if missed else "OK: every planted break was caught")
     return 1 if missed else 0
 

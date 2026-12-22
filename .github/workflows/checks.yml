@@ -38,9 +38,9 @@ jobs:
       - name: One program for all the guards (every case, the same rows, every failure)
         if: ${{ !cancelled() }}
         run: python3 tests/test_judge.py
-      - name: Every test of judge.py fails on a planted break (on macOS, only the tests that need it)
-        if: ${{ !cancelled() }}
-        run: python3 tests/plant_breaks.py ${{ runner.os == 'macOS' && '--macos' || '' }}
+      - name: Every test of judge.py fails on a planted break (on Linux, it is the same on both)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: python3 tests/plant_breaks.py
       - name: The shadow logger reports a planted disagreement
         if: ${{ !cancelled() }}
         run: python3 tests/test_shadow.py

@@ -59,9 +59,9 @@ python3 -I -S guards/judge.py command-guard.sh git-guard.sh < payload
 - **Trying a release.** `judge.py` has no mode in which it records without deciding. `test-kit/shadow-hook.sh` has another copy judge some calls beside the live hooks, from a hook of your own, and throws the answer away; `setup.sh doctor` reports such a hook as `SHADOW` and does not count its guards as wired.
 - **Licence.** `command-guard.sh` is AGPL-3.0-or-later and `judge.py` is MIT. `judge.py` holds none of its code (tested); it reads the installed file and runs it.
 
-## One copy runs
+## Both copies run
 
-On macOS the plugin's `judge.py` and `guard-run.sh` stand down (exit 0, nothing printed, a `stood-down` row per guard in `calls-*.jsonl`) when the root-owned managed copy will judge the same call the same way. The check is `lib/onecopy.py`, used by both. It rests only on root-owned files: every managed guard this hook runs, the same runner (`judge.py` or `guard-run.sh`) and every `lib/*.py` are owned by root, not links, not writable by group or others (nor are their folders), and byte for byte this copy's; a root-owned managed settings file wires the managed launcher with the same runner and each of these guards' names, for this payload's `hook_event_name` and `tool_name`, and last changed before the session's transcript file was created; no managed file sets `disableAllHooks`; the settings file this copy would read holds the same JSON as the managed `config.json`; and the session's `HOME` and `TMPDIR` are the ones the launcher gives the managed copy. Anything it cannot check, or any error, runs the guard. The environment can only make this copy run (a different `HOME`, `TMPDIR` or settings file); it can make it stand down only where the managed copy would judge the call the same way. The managed copy never stands down.
+With the plugin and the managed copy both on, both judge every call, and a call needs both to allow it. Neither copy stands down for the other: a root-owned file shows that the managed copy is installed, not that Claude Code uses it. A policy sent by an organisation's server or by device management takes the place of the managed settings file, hooks included.
 
 ## Configuration
 

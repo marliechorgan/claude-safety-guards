@@ -9,7 +9,7 @@
 2. The same calls through guard-run.sh and judge.py write the same rows, field by field.
 3. Faults, each planted in a copy or in the environment: a guard, library or judge.py that is missing, cut off, broken,
    hanging or killed; stop signals; no fork; no room on disk; a hostile environment; a huge payload; calls at once.
-4. Standing down for the managed copy.
+4. No copy stands down for another.
 
 Nothing in a payload is executed: guards read commands as text. JUDGE_PYTHON names another Python to run judge.py with
 (read here only). Standard library only.
@@ -492,11 +492,10 @@ class Broken(Bench):
                 plant()
                 self.refused(self.judge(payload("ls")), "BLOCKED by judge [judge-broke]", BACK)
 
-    def test_no_log_or_stand_down_library(self):
+    def test_no_log_library(self):
         # The rows are lost and the answers are not.
         self.copy()
         os.unlink(self.path("lib/record.py"))
-        os.unlink(self.path("lib/onecopy.py"))
         self.allowed(self.judge(payload("ls")))
         self.refused(self.judge(payload(DISGUISED)), "BLOCKED by command-guard [PROTECTED]")
         self.assertEqual(self.old(payload("git reset --hard"), "git-guard").returncode, 2)
@@ -667,9 +666,9 @@ class Around(Bench):
                              env=self.env).stdout.strip()
         make = ("import sys, py_compile; [py_compile.compile(%r, c, doraise=True, invalidation_mode="
                 "py_compile.PycInvalidationMode.UNCHECKED_HASH) for c in sys.argv[1:]]" % src)
-        names = [os.path.join(cache, "%s.%s.pyc" % (n, tag)) for n in ("safety-config", "unmask", "record", "onecopy")]
+        names = [os.path.join(cache, "%s.%s.pyc" % (n, tag)) for n in ("safety-config", "unmask", "record")]
         subprocess.run(PY + ["-c", make] + names, check=True, env=self.env)
-        self.assertEqual(len(os.listdir(cache)), 4)
+        self.assertEqual(len(os.listdir(cache)), 3)
         for cmd, guard in (("{cat,~/.ssh/id_rsa}", "credential-guard"), ("rm -rf ~/Documents", "command-guard"),
                            ("git reset --hard", "git-guard")):
             self.refused(self.judge(payload(cmd), [guard]), "BLOCKED by %s [" % guard)
@@ -841,102 +840,25 @@ class Around(Bench):
                                     limit=60).returncode, 2)
 
 
-@unittest.skipUnless(sys.platform == "darwin", "the managed copy is macOS only")
-class StandDown(Bench):
-    """A made-up managed install owned by this user, with judge.py's three constants pointed at it."""
-    under = None                    # the user's own temp folder: every folder above a managed file is checked
-
-    def setUp(self):
-        super().setUp()
-        self.mh = os.path.join(self.base, "ClaudeCode")
-        self.managed = os.path.join(self.mh, "claude-safety")
-        self.copy()
-
-        def point(t):
-            for a, b in (('MANAGED_HOME = "/Library/Application Support/ClaudeCode"', "MANAGED_HOME = %r" % self.mh),
-                         ("MANAGED_OWNER = 0\n", "MANAGED_OWNER = %d\n" % os.getuid()),
-                         ('MANAGED_PY = "/Library/Developer/CommandLineTools/usr/bin/python3"', "MANAGED_PY = %r" % sys.executable)):
-                self.assertEqual(t.count(a), 1, a)
-                t = t.replace(a, b)
-            return t
-        self.edit("guards/judge.py", point)
-        os.makedirs(self.mh)
-        shutil.copytree(self.root, self.managed)
-        self.write(self.managed + "/managed-guard", '#!/bin/bash -p\nexec env -i HOME="%s" true\n' % self.home, 0o755)
-        self.write(self.managed + "/config.json", "{}\n")
-        self.wire()
-        self.transcript = os.path.join(self.base, "transcript.jsonl")
-        self.write(self.transcript, "")
-        self.env = {"HOME": self.home, "PATH": PATH, "TMPDIR": os.confstr(65537), "CLAUDE_SAFETY_LOG_DIR": self.logs}
-
-    def write(self, path, text, mode=0o644):
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.chmod(path, mode)
-
-    def wire(self, args=None, event="PreToolUse"):
-        args = args or ["judge.py"] + [g + ".sh" for g in SHELL]
-        path = os.path.join(self.mh, "managed-settings.json")
-        self.write(path, json.dumps({"hooks": {event: [{"matcher": "Bash|Monitor", "hooks": [
-            {"type": "command", "command": self.managed + "/managed-guard", "args": args}]}]}}))
-        os.utime(path, (time.time() - 3600,) * 2)
-
-    def stands_down(self, **kw):
-        self.fresh_logs()
-        p = self.judge(payload("git reset --hard", transcript_path=self.transcript), **kw)
-        rows = {r["outcome"] for r in self.calls(7)}
-        self.assertEqual(p.returncode, 0 if rows == {"stood-down"} else 2, p.stderr)
-        return rows == {"stood-down"}
-
-    def test_only_when_the_managed_copy_judges_with_the_same_files(self):
-        self.assertTrue(self.stands_down())
-        self.assertEqual(len(self.calls(7)), 7, "one row per guard")
-        six = ["judge.py"] + [g + ".sh" for g in SHELL[1:]]
-        changes = {
-            "judge.py differs": lambda: self.write(self.managed + "/guards/judge.py", "# other\n", 0o755),
-            "one guard differs": lambda: self.write(self.managed + "/guards/egress-guard.sh", "#!/bin/bash\nexit 0\n", 0o755),
-            "a library differs": lambda: self.write(self.managed + "/lib/record.py", "# other\n"),
-            "a library is missing": lambda: os.unlink(self.managed + "/lib/unmask.py"),
-            "a guard others can write": lambda: os.chmod(self.managed + "/guards/git-guard.sh", 0o777),
-            "one guard is not wired": lambda: self.wire(six),
-            "wired one by one": lambda: self.wire(["command-guard.sh"]),
-            "wired for another event": lambda: self.wire(event="PreSkillShellCommand"),
-            "settings changed since the session began": lambda: os.utime(self.mh + "/managed-settings.json"),
-            "other settings here": lambda: self.write(self.managed + "/config.json", '{"egress_allowed_hosts": ["example.net"]}\n'),
-        }
-        for name, change in changes.items():
-            with self.subTest(change=name):
-                self.tearDown()
-                self.setUp()
-                self.assertTrue(self.stands_down(), "precondition")
-                time.sleep(0.02)
-                change()
-                self.assertFalse(self.stands_down(), "must judge when: " + name)
-
-    def test_not_when_owned_by_someone_else(self):
-        self.assertTrue(self.stands_down(), "precondition")
-        for r in (self.root, self.managed):
-            path = r + "/guards/judge.py"
-            with open(path, encoding="utf-8") as fh:
-                text = fh.read()
-            self.write(path, text.replace("MANAGED_OWNER = %d\n" % os.getuid(), "MANAGED_OWNER = 0\n"), 0o755)
-        self.assertFalse(self.stands_down())
-
-    def test_the_managed_copy_never_stands_down(self):
-        self.root = self.managed
-        self.assertFalse(self.stands_down())
-
-
 class Kept(unittest.TestCase):
     def test_the_guards_shell_parts_are_the_ones_judge_py_knows(self):
         self.assertEqual({g: shell_part(g) for g in SHELL}, SHELL_PARTS,
                          "a guard's shell part changed: judge.py does that work itself, so bring it in line, then change SHELL_PARTS")
 
+    def test_judge_py_never_looks_for_a_managed_copy(self):
+        # An installed managed copy is not proof that Claude Code runs it: a policy from an organisation's server or from
+        # device management takes the place of the managed settings file, and then this copy is the only one that judges.
+        for rel in ("guards/judge.py", "lib/record.py"):
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+                text = fh.read()
+            for word in ("/Library/Application Support/ClaudeCode", "managed-settings", "stood-down", "transcript_path"):
+                self.assertNotIn(word, text, rel)
+
     def test_the_licensed_guard_is_not_copied(self):
         # command-guard.sh is AGPL and judge.py is MIT: judge.py runs the file and holds none of it.
         with open(os.path.join(ROOT, "guards", "command-guard.sh"), encoding="utf-8") as fh:
             theirs = {s.strip() for s in fh.read().splitlines() if len(s.strip()) > 40}
-        for rel in ("guards/judge.py", "lib/record.py", "lib/onecopy.py"):
+        for rel in ("guards/judge.py", "lib/record.py"):
             with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
                 self.assertEqual(theirs & {s.strip() for s in fh.read().splitlines()}, set(), rel)
 

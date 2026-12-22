@@ -33,8 +33,8 @@ Nothing in a test case is ever run: the guards read each command as text. All of
 ```
 guards/      the hooks that block dangerous actions; judge.py runs several for one call, guard-run.sh runs one
 hooks/       the wiring that tells Claude Code when to run each guard
-lib/         the settings reader (safety-config.py), unmask.py, which re-spells a disguised command plainly, record.py,
-             which writes the log rows, and onecopy.py, which tells when the managed copy judges the same call
+lib/         the settings reader (safety-config.py), unmask.py, which re-spells a disguised command plainly, and
+             record.py, which writes the log rows
 tests/       the test cases for every guard, and tests for the wrapper, its second look, unmask.py and these pages
 setup.sh     install, update, uninstall, doctor, self-test and first-run replay in one command
 setup/       the doctor and the self-test

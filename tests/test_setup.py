@@ -170,8 +170,8 @@ def test_doctor(base):
         text = fh.read().replace("/Library/Application Support/ClaudeCode/claude-safety/managed-guard", launcher)
     write(os.path.join(managed, "managed-settings.json"), text)
     rc, out = doctor(home, managed, project)
-    check("doctor: plugin + managed copy is the designed setup, not flagged",
-          rc == 0 and "designed setup" in out and "TWICE" not in out and "managed settings" in out, out)
+    check("doctor: plugin + managed copy is allowed, and says both run",
+          rc == 0 and "both judge every call" in out and "TWICE" not in out and "managed settings" in out, out)
     os.remove(os.path.join(managed, "claude-safety", "guards", "judge.py"))
     rc, out = doctor(home, managed, project)
     check("doctor: a managed copy without its judge.py is flagged", rc == 1 and "MISSING  wrapper" in out, out)
@@ -182,7 +182,7 @@ def test_doctor(base):
         for g in ("command-guard.sh", "git-guard.sh")]}]}}
     write(os.path.join(managed, "managed-settings.json"), json.dumps(older))
     rc, out = doctor(home, managed, project)
-    check("doctor: an updated plugin beside an older managed copy is not flagged", rc == 0 and "designed setup" in out, out)
+    check("doctor: an updated plugin beside an older managed copy is not flagged", rc == 0 and "both judge every call" in out, out)
     write(os.path.join(managed, "managed-settings.json"), text)
     # A launcher that keeps its guards beside itself, not in guards/, is not reported missing.
     home2, managed2, project2 = tree(base, "managed-flat", plugin_root=None)

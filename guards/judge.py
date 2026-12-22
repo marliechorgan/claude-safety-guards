@@ -78,9 +78,6 @@ sys.dont_write_bytecode, sys.pycache_prefix = True, "/dev/null/none"
 GUARDS_USE = ast, fnmatch, functools, shlex     # not used here: one import before the forks is cheaper than one in every child
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.normpath(os.path.join(HERE, "..", "lib"))
-MANAGED_HOME = "/Library/Application Support/ClaudeCode"
-MANAGED_OWNER = 0
-MANAGED_PY = "/Library/Developer/CommandLineTools/usr/bin/python3"
 # What each guard's shell part works out before its Python starts: variable -> (setting, wants the call's folder).
 # tests/test_judge.py fails when a guard's shell part changes, so this table is looked at again.
 SETTINGS = {
@@ -414,7 +411,6 @@ class Call:
         self.end = lowered("CLAUDE_SAFETY_BACKSTOP_SECONDS", BACKSTOP_SECONDS)
         self.data, self.raw, self.kids, self.rows = None, b"", [], []
         self.library = self.plain = None
-        self.stood_down = False
 
     def left(self):
         return self.end - (time.monotonic_ns() - START) / 1e9
@@ -447,9 +443,6 @@ class Call:
         os.environ["SAFETY_CFG_LIB"] = os.path.join(LIB, "safety-config.py")
         with contextlib.suppress(OSError):
             os.chdir("/")
-        if self.managed_copy_judges_it():
-            self.stood_down = True
-            return
         self.note_start()
         self.start_all()
         while self.advance():
@@ -487,16 +480,6 @@ class Call:
         for fd, _ in poll.poll(max(0, seconds * 1000)):
             if fd in waiting[fd][0].fds():              # an earlier one in this list may have closed it
                 waiting[fd][0].ready(fd)
-
-    def managed_copy_judges_it(self):
-        if not (os.path.isdir(os.path.join(MANAGED_HOME, "claude-safety")) and os.access(MANAGED_PY, os.X_OK)):
-            return False
-        try:
-            same = load("onecopy.py")["runs_same"]
-        except Exception:
-            return False
-        return same(MANAGED_HOME, MANAGED_OWNER, os.path.join(HERE, os.path.basename(__file__)),
-                    [os.path.join(HERE, x.name + ".sh") for x in self.looks], self.data, os.environ)
 
     def start_all(self):
         data = self.data
@@ -717,8 +700,8 @@ class Call:
 
     def final_rows(self, undecided):
         for x in self.looks:
-            v = "stood-down" if self.stood_down else x.verdict or undecided[0]
-            rc = 0 if self.stood_down else x.rc if x.verdict else undecided[1]
+            v = x.verdict or undecided[0]
+            rc = x.rc if x.verdict else undecided[1]
             hint = "allow" if v == "block" and x.rc == 0 else v      # a JSON deny: record.py reads its reason from stdout
             self.rows.append(self.row(x, verdict=hint, rc=rc, out=x.out.decode("utf-8", "replace"),
                                       err=x.err.decode("utf-8", "replace"), via=x.via, final=True, **{"as": x.as_}))

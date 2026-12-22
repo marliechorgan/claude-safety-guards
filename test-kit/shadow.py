@@ -9,8 +9,7 @@ can never decide a call. It writes to FOLDER/seen-YYYY-MM-DD.jsonl (mode 600) a 
 the call's id, how it was chosen, judge.py's exit code, each guard that refused with its class, and a hash of the redacted
 command and folder, keyed with a random key kept in FOLDER/key (mode 600). No text of the command is kept, plain or redacted.
 The line also says where the settings came from: a hook in your own settings is not told a plugin's data folder, so settings
-kept only there are not seen, and a difference may be theirs. The call is judged even where judge.py would stand down for a
-managed copy with the same files.
+kept only there are not seen, and a difference may be theirs.
 
 `report` compares those calls with the ledger.jsonl of the guards that decided, on the call's id where the ledger has one,
 else on the same keyed hash within two minutes. A ledger holds refusals, so a call with no row there was let through. It
@@ -102,18 +101,6 @@ def settings_from():
     return ("home" if home else "built-in"), {}
 
 
-def always_judged(raw):
-    """The call without its transcript path, which judge.py needs to stand down for a managed copy: standing down would
-    read as an allow here."""
-    try:
-        d = json.loads(raw.decode("utf-8", "replace"))
-        if isinstance(d, dict) and d.pop("transcript_path", None) is not None:
-            return json.dumps(d).encode()
-    except (ValueError, RecursionError):
-        pass
-    return raw
-
-
 def hook(folder, call, how, guards):
     os.umask(0o077)
     raw = sys.stdin.buffer.read()
@@ -122,7 +109,7 @@ def hook(folder, call, how, guards):
     add(folder, dict(row, what="begin"))
     start = time.monotonic()
     where, keep = settings_from()
-    p = subprocess.run([sys.executable, "-I", "-S", os.path.join(ROOT, "guards", "judge.py")] + guards, input=always_judged(raw),
+    p = subprocess.run([sys.executable, "-I", "-S", os.path.join(ROOT, "guards", "judge.py")] + guards, input=raw,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                        env=dict(os.environ, CLAUDE_SAFETY_LOG_DIR="/dev/null/none", CLAUDE_PLUGIN_DATA="/dev/null/none", **keep))
     ms = int((time.monotonic() - start) * 1000)

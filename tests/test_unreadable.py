@@ -55,6 +55,9 @@ def main():
         return text.replace('"EXTRA"', extra or '"a test"')
 
     deep = "[" * 3000 + "]" * 3000
+    # A disguised command is caught by the second look only. An extra field that breaks its reader must not switch it off.
+    disguised = [("command-guard", "{rm,-rf,~/Documents}"), ("git-guard", "{git,reset,--hard}")]
+    depths = [900, 20000, 60000, 100000, 200000]
     try:
         for path, runner, (guard, bad) in itertools.product(paths, ("guard-run.sh", "judge.py"), REFUSED.items()):
             checks = [("harmless", call("ls"), (0,)), ("refused", call(bad), (2,)),
@@ -68,6 +71,12 @@ def main():
                     fails += 1
                     print("FAIL %s, %s, %s (%s): exit %s, want %s | %s" % (
                         runner, guard, name, path.split(":")[0], rc, want, err[:120].replace("\n", " ")))
+        for path, runner, (guard, bad), n in itertools.product(paths, ("guard-run.sh", "judge.py"), disguised, depths):
+            rc, err = judge(guard, call(bad, "[" * n + "]" * n), path, runner)
+            ran += 1
+            if rc != 2:
+                fails += 1
+                print("FAIL %s, %s, disguised, nested %d deep (%s): exit %s, want 2" % (runner, guard, n, path.split(":")[0], rc))
     finally:
         shutil.rmtree(base, ignore_errors=True)
     print("%d checks, %d wrong" % (ran, fails))

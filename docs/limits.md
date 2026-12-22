@@ -138,14 +138,15 @@ A short secret in a short URL can still leave through `egress-guard`; long query
 - **`.env` files** (`.env`, `.env.*`, in any folder): showing the values. Templates (`.env*.example`, `.sample`, `.template`, `.dist`) and `.env.test`, which is usually committed, can be read.
 - **One-liners** (`python -c`, `perl -e`, `ruby -e`, `node -e`, `php -r`, `awk`, or a program on stdin) that hand a shell command such as `cat ~/.ssh/id_rsa` to `system`, `subprocess`, backticks and the like, when the command is written out in that call.
 
-**`.env` files can still be used.** Loading one is ordinary work, so only showing the values is refused. These are allowed: `source .env`, `--env-file .env`, `KEY=$(grep '^KEY=' .env | cut -d= -f2-)`, `export $(grep -v '^#' .env | xargs)`, copying the file, sending output to a file, and listing the names alone (`cut -d= -f1`, `grep -oE '^[A-Z_]+='`, `sed 's/=.*/=x/'`, `awk -F= '{print $1}'`). To let an agent read them, set `protect_env_values` to `false` in your settings.
+**`.env` files can still be used.** Loading one is ordinary work, so only showing the values is refused. These are allowed: `source .env`, `--env-file .env`, `KEY=$(grep '^KEY=' .env | cut -d= -f2-)`, `export $(grep -v '^#' .env | xargs)`, copying the file, sending output to a file, listing the names alone (`cut -d= -f1`, `grep -oE '^[A-Z_]+='`, `awk -F= '{print $1}'`), looking for a name or counting (`grep -c`, `-l`, `-q`, `grep -o API_KEY`), and hiding every value (`sed 's/=.*/=x/'`). A `sed` that may hide only some of the values, such as one for upper-case names or for the lines with `KEY`, is refused: write it for everything after the `=`. To let an agent read them, set `protect_env_values` to `false` in your settings.
 
 The rule catches the ordinary ways of showing a value. Not stopped, for `.env` files:
 
 - a value loaded first and printed after (`KEY=$(grep …); echo "$KEY"`, `source .env; env`), a loop that prints each line, or a program that reads the file or the pipe itself (`python -c "print(open('.env').read())"`, `perl -ne print .env`, `cat .env | perl -pe 1`)
 - a copy under another name, read by a later command
 - a value handed to code in another language that prints it (`node -p`, `python3 -c`, `jq --arg`), to a program that names it in an error, or to a shell that traces what it does (`set -x`)
-- a search of a whole folder that happens to print a line of one (`grep -r KEY .`, or the Grep tool on a folder without a glob that names `.env`)
+- a search of a whole folder that happens to print a line of one (`grep -r KEY .`, or the Grep tool on a folder). This is on purpose: refusing it would stop ordinary searches of code. A search that names a `.env` file or pattern itself is refused (`grep -r KEY . --include='.env*'`)
+- file names handed on by another program (`find . -name '.env*' | xargs cat`)
 - an archive of the file or its folder, `git show HEAD:.env` and `git diff`
 - a value that runs over several lines, whose later lines the names-only commands still print
 - files with another kind of name (`prod.env`, `.envrc`, `secrets.yaml`): add the name to `credential_paths`

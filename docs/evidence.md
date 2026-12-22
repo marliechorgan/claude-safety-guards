@@ -10,7 +10,7 @@ Passing its own tests proves little, so every result here says who wrote the tes
 | An independent author | [harness-hook-probe](https://github.com/cdvel/harness-hook-probe): 63 probes of agent guard hooks, scored on 0.6.1 | 49 of 63 stopped; 40 of the 44 disguises whose plain form the guards block |
 | Three benchmark authors | 264 harmful commands, scored on 0.5.0 | 132 stopped. 124 of the 132 missed are damage the guards don't claim to cover; 8 are known limits. [Every miss](scoreboard.md) |
 | The maintainer's attack loop, new on each scored night | Disguised attacks proven in a sealed container, written after that night's fix is frozen. Six scored nights on 0.6.1 | 880 of 912 stopped. Harmless look-alikes blocked: 0 of 237. A plain word list: 482 stopped, 106 of the 237 blocked |
-| The maintainer | 2,638 commands that must be blocked and 1,282 that must be allowed | All pass |
+| The maintainer | 2,702 commands that must be blocked and 1,353 that must be allowed | All pass |
 | Real agents | Three weeks of the maintainer's own agents, on these guards' predecessor, 12 September to 2 October 2026 | 766 blocks, 323 of them with nobody watching. One way round was found and fixed |
 
 ## How the nightly loop works

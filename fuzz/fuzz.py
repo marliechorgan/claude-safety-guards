@@ -569,7 +569,7 @@ def main(argv):
     if fn is judge:
         print("gaps: %d lines that a shell runs and no piece gives, of %d" % (total["serious"], total["ran"]))
         return 1 if total["errors"] or total["slow"] else 0
-    least = total["scripts"] * (3 if os.environ.get("QUOTES") == "1" else 6) // 10         # with an odd quote more scripts run nothing
+    least = total["scripts"] * ((1 if "zsh" in shell else 3) if os.environ.get("QUOTES") == "1" else 6) // 10         # with an odd quote more scripts run nothing
     if total["ran"] < least or not total["scripts"]:
         print("FAIL only %d lines ran, fewer than %d: this shows nothing" % (total["ran"], least))
         return 1

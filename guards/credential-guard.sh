@@ -844,23 +844,53 @@ def link_key(p):
         return fold(p)
 
 
+def other_names(path, ctx):
+    # The path, and what it names by way of the second names this command gave. A name is resolved when it is given (do_link), so one step
+    # is enough; the others are for symbolic links made before the ones they point to.
+    out = step = [path]
+    for _ in range(8 if ctx.links else 0):
+        found = []
+        for p in step:
+            k = link_key(p)
+            for link, firsts in ctx.links.items():
+                if k == link or k.startswith(link + "/") or (GLOBCH.search(k) and fnmatch.fnmatch(link, k)):
+                    rest = p[len(p) - len(k) + len(link):] if k.startswith(link + "/") else ""
+                    for f in firsts:
+                        f = os.path.normpath(f + rest)
+                        if f not in out and f not in found and len(out) + len(found) < 32:
+                            found.append(f)
+        if not found:
+            break
+        out, step = out + found, found
+    return out
+
+
 def classify_linked(path, ctx):
-    # classify_read of a path, and of what it names once the second names this command gave are followed
-    todo, seen = [path], set()
-    while todo and len(seen) < 256:
-        p = todo.pop()
-        if p in seen:
-            continue
-        seen.add(p)
-        r = classify_read(p)
-        if r:
-            return r
-        k = link_key(p) if ctx.links else ""
-        for link, firsts in ctx.links.items():
-            if k == link or k.startswith(link + "/") or (GLOBCH.search(k) and fnmatch.fnmatch(link, k)):
-                todo += [os.path.normpath(f + (p[len(p) - len(k) + len(link):] if k.startswith(link + "/") else ""))
-                         for f in firsts]
-    return None
+    # classify_read of a path, and of what it names once the second names are followed
+    return next((r for r in map(classify_read, other_names(path, ctx)) if r), None)
+
+
+def leads_somewhere(path):
+    # Whether a name for this path could lead to a protected file: the path is one, or is above a protected folder. A wildcard may stand
+    # for any name, so only the folders before it count.
+    if classify_read(path):
+        return True
+    for v in variants(path):
+        parts = [x for x in fold(v).split("/") if x]
+        parts = parts[:next((n for n, x in enumerate(parts) if GLOBCH.search(x)), len(parts))]
+        if any(len(parts) <= len(fp) and all(map(fnmatch.fnmatch, parts, fp)) for s in STORES for fp in s[0]):
+            return True
+    return False
+
+
+def give_name(link, firsts, ctx, sym=False):
+    # Remember a second name, resolved now: a chain of moves cannot grow, and a name that cannot lead to a protected file is not kept. A
+    # symbolic link (or a copy of one) is kept in any case, for what it points to may be made later.
+    known = list(dict.fromkeys(x for f in firsts for x in other_names(f, ctx)))
+    keep = [x for x in known if leads_somewhere(x)] or (known if sym or len(known) > len(set(firsts)) else [])
+    if keep and len(ctx.links) < 256:
+        here = ctx.links.setdefault(link_key(link), [])
+        here += [x for x in keep if x not in here][:16 - len(here)]
 
 
 def judge_word(w, ctx, verb, copying=False):
@@ -896,16 +926,18 @@ def do_link(verb, args, ctx):
         into = len(ops) != 1 or tdir.endswith("/")
     else:
         into = True
+    dv = var_value(tdir, ctx.env)
     for src in ops:
         if verb in ("ln", "gln", "link") and not sym:
             judge_word(src, ctx, verb, copying=True)
-        for d in places(tdir, ctx):
-            v = var_value(src.text, ctx.env) or ""
+        v = var_value(src.text, ctx.env)
+        if not v or not dv:
+            continue
+        for c in ctx.cwds or [NOWHERE]:       # both names are taken in the same folder, whichever of the possible ones it is
+            d = os.path.normpath(os.path.join(c, dv))
             link = os.path.join(d, os.path.basename(v.rstrip("/"))) if into or os.path.isdir(d) else d
             # a symbolic link's relative target starts from the folder the link is in
-            firsts = [os.path.normpath(os.path.join(os.path.dirname(link), v))] if sym and v else places(src.text, ctx)
-            if len(ctx.links) < 64:
-                ctx.links.setdefault(link_key(link), []).extend(firsts)
+            give_name(link, [os.path.normpath(os.path.join(os.path.dirname(link) if sym else c, v))], ctx, sym)
 
 
 def root_paths(words, ctx):
@@ -942,13 +974,29 @@ COPY_VAL = {"cp": {"-t", "--target-directory", "-S", "--suffix"}, "scp": {"-i", 
             "install": {"-m", "-o", "-g", "-S", "-t", "--target-directory"}, "ditto": {}}
 
 
-# One piece of a pattern that matches names only, and a grep -o pattern made of them: ^[A-Z_]+=, ^(A|B)=, ^A_[A-Z]*\|^B_[A-Z]*
-ATOM = r"(?:\[[\w-]+\]|\[\^=\]|\\[ws+?]|[\w*+?#])"
-NAME = r"\^(?:%s|\\?\((?:%s|\\?\|)*\\?\))*=?" % (ATOM, ATOM)
+# One piece of a pattern that matches names only, and a grep -o pattern made of them: ^[A-Z_]+=, ^(A|B)=, ^A_[A-Z]*\|^B_[A-Z]*, ^[^#=]+
+ATOM = r"(?:\[[\w-]+\]|\[\^[^\]\[\\]*=[^\]\[\\]*\]|\\[ws+?]|[\w*+?# ])"
+NAME = r"\^(?:%s|\\?\((?:%s|\\?\|)*\\?\))*(?:=|\(\?==\))?" % (ATOM, ATOM)
 NAME_PATTERN = re.compile(NAME + r"(?:\\?\|" + NAME + r")*\Z")
-# A sed script whose first act on each line it prints is to drop or replace everything after the =
-SED_MASK = re.compile(r"(?:/[^/]*/d\s*;\s*)*s([/|#,:])(?:=\.[*+]\1|\^\\?\(" + ATOM + r"+=?\\?\)=?\.\*\1\\1)"
-                      r"(?:(?!\1)[^\\&\n])*\1[gp]*\s*(?:;|\Z)")
+GREP_ONLY = re.compile(r"-(?:[oEnhHiwxaPFGRsINe]|r)+|--(?:only-matching|(?:extended|basic|perl)-regexp|fixed-strings|ignore-case|no-filename|with-filename|line-number|"
+                       r"no-messages|recursive|text|word-regexp|colou?r|colou?r=\w+|regexp|(?:regexp|include|exclude|exclude-dir|glob)=.*)|--?", re.S)
+# A sed script whose first act on each line is to drop or replace everything after the first =. In a plain expression + ( ) are
+# characters of the text, so there are two of them. Under -n one more is certain: it prints only the lines where the name was found.
+MASK = r"(?:/[^/]*/d\s*[;\n]\s*)*s([/|#,:])(?:%s)(?:(?!\1)[^\\&\n])*\1[gp]*\s*(?:[;\n](?!\s*[rRwWe]\b)|\Z)"
+SED_MASK = {True: re.compile(MASK % r"=\.[*+]\$?\1|\(=\)\.[*+]\$?\1\\1|\^?\(\[\^=\][*+](?:\)=|=\))\.\*\$?\1\\1"),
+            False: re.compile(MASK % r"=\.\*\$?\1|\\\(=\\\)\.\*\$?\1\\1|\^?\\\(\[\^=\]\*(?:\\\)=|=\\\))\.\*\$?\1\\1")}
+SED_NAMES = re.compile(r"s([/|#,:])\^\\?\(" + ATOM + r"+=?\\?\)=?\.\*\$?\1\\1(?:(?!\1)[^\\&\n])*\1p\s*\Z")
+
+
+def plain_names(pattern):
+    # A grep -o pattern of whole words written out (API_KEY, (API|DB)_KEY=): it can print only what the command says itself. Each word needs
+    # three characters, for a list of single letters would spell a value.
+    if not re.fullmatch(r"(?:\\?[(|)]|[\w-]|\\b|=(?=\\?[|)]|\Z))+", pattern):
+        return False
+    long_ = lambda s: bool(re.search(r"[\w-]{3}", s))
+    p = re.sub(r"\\b|=", "", pattern).replace("\\", "")
+    outer = re.sub(r"\([^()]*\)", lambda m: "+" * 3 if all(map(long_, m.group()[1:-1].split("|"))) else "/", p)
+    return all(long_(x) or "+++" in x for x in outer.split("|"))
 
 
 def short_options(ts, takes, flags):
@@ -988,7 +1036,9 @@ def hides_values(verb, args):
     line = " " + " ".join(ts) + " "
     if verb in GREPS:
         quiet, only, pats = grep_parts(verb, args)[:3]
-        return quiet or bool(only and pats and all(NAME_PATTERN.match(p) for p in pats))
+        # -A, -v, --passthru and the like print whole lines all the same, so every option has to be a known one
+        known = all(GREP_ONLY.fullmatch(t) and not (verb in ("rg", "ag", "ack") and re.match(r"-\w*r", t)) for t in ts if t.startswith("-") and t not in pats)
+        return quiet or bool(only and known and pats and all(NAME_PATTERN.match(p) or plain_names(p) for p in pats))
     if verb in ("head", "ghead", "tail", "gtail"):
         o = short_options(ts, "nc", "qv")
         return o is not None and [v for k, v in o if k in "nc"] == ["0"]
@@ -1000,14 +1050,16 @@ def hides_values(verb, args):
         if o is None or sum(k == "e" for k, _ in o) > 1 or any(k == "f" for k, _ in o):
             return False                        # a second script would count as well
         script = next((ts[k + 1] for k, t in enumerate(ts[:-1]) if t in ("-e", "--expression")), None)
-        return bool(SED_MASK.match(script or next((t for t in ts if not t.startswith("-")), "")))
+        script = script or next((t for t in ts if not t.startswith("-")), "")
+        return bool(SED_MASK[any(k in "Er" for k, _ in o)].match(script) or any(k == "n" for k, _ in o) and SED_NAMES.match(script))
     if verb.endswith("awk"):
         prog = next((t for t in ts if "{" in t), "")
-        rest = re.sub(r"length\(\$\d+\)|\$\d+\s*[!=]=\s*\"\"", "", prog)
+        # its length, and a yes or no about it, are not the value
+        rest = re.sub(r"length\(\$\d+\)|(?:\$\d+|substr\(\$\d+, ?1, ?1\))\s*[!=]=\s*\"(?:[^\"\\]|\\.)*\"|\$\d+\s*!?~\s*/(?:[^/\\]|\\.)*/", "", prog)
         if len(re.findall(r" -F| --f| -v| --a| -f", line)) != 1 or re.search(r"\bFS\b|\bsplit\b|\bRS\b", line):
             return False                        # another separator would count instead
         return bool(re.search(r" -F ?= ", line) and re.fullmatch(r"[^{}]*\{[^{}]*\}\s*", rest)
-                    and set(re.findall(r"\$\w*", rest)) == {"$1"} and not re.search(r"\bprint\s*(?:[;}]|\Z)", rest))
+                    and set(re.findall(r"\$\w*", rest)) == {"$1"} and not re.search(r"\bprint\s*(?:[;}]|\Z)|\bgetline\b|\bsystem\b", rest))
     return False
 
 
@@ -1618,7 +1670,7 @@ def scan_text(text, ctx, depth=0):
             if into:
                 gone = drop_secret(pipe_start, len(FINDINGS))
                 for p in places(into[-1], ctx):
-                    ctx.links.setdefault(link_key(p), []).extend(g for g in gone if g.startswith("/"))
+                    give_name(p, [g for g in gone if g.startswith("/")], ctx)
                 if LAST and LAST[0] == "tee" and any(re.match(r"/dev/(?!null)", a.text) for a in LAST[1]):
                     FINDINGS[pipe_start:pipe_start] = [(SECRET, g, "tee") for g in gone]
                     pipe_start = len(FINDINGS)
@@ -1705,7 +1757,7 @@ HINTS = {
           "and the .pub file can be read freely",
     CLOUD: "do not read cloud credential files; use the provider CLI with the configured profile (aws s3 ls, aws sts get-caller-identity) "
            "so the secret is used without entering the conversation",
-    SECRET: "the names alone can be listed (grep -oE '^[A-Za-z_0-9]+=' FILE), a template such as .env.example can be read, and the "
+    SECRET: "the names alone can be listed (grep -oE '^[A-Za-z_0-9]+=' FILE), or every value hidden (sed 's/=.*/=x/' FILE), a template such as .env.example can be read, and the "
             "values can be used without showing them (set -a; . ./.env; set +a, or KEY=$(grep '^KEY=' FILE | cut -d= -f2-))",
     OTHER: "do not read or copy this file, which the credential_paths setting protects; run the tool that uses it, "
            "or ask the user for the one value you need",

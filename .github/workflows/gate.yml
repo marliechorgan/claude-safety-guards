@@ -30,7 +30,7 @@ jobs:
           - {what: 'random scripts, zsh 2', run: 'python3 fuzz/fuzz.py guards "$(command -v zsh)" 250 "$((12000 + GITHUB_RUN_NUMBER))" --show 12'}
           - {what: 'nothing refused before is allowed, a slice', run: python3 fuzz/weaker.py --slice 12 && python3 fuzz/weaker.py --control}
           - {what: 'a reader that fails, function by function', run: python3 tests/test_reader_faults.py}
-          - {what: an open quote, run: 'python3 tests/test_open_quote.py && python3 fuzz/weaker.py --ends && QUOTES=1 python3 fuzz/fuzz.py guards /bin/bash 160 "$((7000 + GITHUB_RUN_NUMBER))" --show 12'}
+          - {what: an open quote, run: 'python3 tests/test_open_quote.py && python3 tests/test_work_grows.py && python3 fuzz/weaker.py --ends && QUOTES=1 python3 fuzz/fuzz.py guards /bin/bash 160 "$((7000 + GITHUB_RUN_NUMBER))" --show 12'}
           - {what: a planted loss is seen, run: bash fuzz/gate-planted.sh}
     runs-on: ubuntu-latest
     timeout-minutes: 15

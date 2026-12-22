@@ -571,7 +571,7 @@ class Broken(Bench):
             "settings read": ("        self.settings = self.settings_on_disk()\n", True),
             "first guard started": ("            self.pump(0)                                # note the time", False),
             "all guards started": ("        while self.advance():\n", False),
-            "second look": ("            x.kid = self.start(self.plain_call", False),
+            "second look": ("            self.run(x, self.plain_call", False),
             "decided": ("        code, out, err = call.answer()\n    except Stopped", False),
         }
         settings = os.path.join(self.base, "own.json")
@@ -805,7 +805,7 @@ class Around(Bench):
     def test_a_limit_can_be_lowered_and_never_raised(self):
         with open(self.path("guards/judge.py"), encoding="utf-8") as fh:
             src = fh.read()
-        space = {"os": os}
+        space = {"os": os, "signal": signal}
         exec(src[src.index("def lowered("):src.index("def count_work_not_waiting(")], space)
         self.assertEqual((space["BACKSTOP_SECONDS"], space["CPU_SECONDS"]), (570, 20))
         self.addCleanup(os.environ.pop, "JUDGE_TEST_LIMIT", None)

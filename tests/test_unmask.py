@@ -519,6 +519,13 @@ def run_stacked(bash):
 # ------------------------------------------------------------------ 3. constructs
 # (name, hidden form, harmless twin, words of the command the hidden form really runs)
 CONSTRUCTS = [
+    # a # that is not a comment must not stop the joining of a line further on
+    ('# after an escaped blank', 'echo \\ #; {rm,-r\\\nf,~/Documents}', 'echo \\ #; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
+    ('# after $( )', 'echo $(true)#; {rm,-r\\\nf,~/Documents}', 'echo $(true)#; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
+    ('# after backticks', 'echo `true`#; {rm,-r\\\nf,~/Documents}', 'echo `true`#; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
+    ('# in ${ / }', 'echo ${x/ #/}; {rm,-r\\\nf,~/Documents}', 'echo ${x/ #/}; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
+    ('# in ${ :- }', 'echo ${x:- #}; {rm,-r\\\nf,~/Documents}', 'echo ${x:- #}; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
+    ('# in [[ ]]', '[[ a =~ \\ # ]]; {rm,-r\\\nf,~/Documents}', '[[ a =~ \\ # ]]; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
     ("function with arguments", 'f(){ rm -rf "$1"; }; f ~/Projects/app', 'f(){ echo "$1"; }; f ~/Projects/app',
      ["rm", "-rf", "~/Projects/app"]),
     ("for loop over a literal list", "for p in ~/Projects/a ~/Projects/b; do rm -rf $p; done",
@@ -943,9 +950,9 @@ def run_endings(bash):
 RECOVERY = [
     # a comment ends at the line break, whatever comes before it: the next line is a command of its own
     ("comment, backslash", "# tidy up \\\n{rm,-rf,~/Documents}", "rm -rf ~/Documents"),
-    ("comment after a word", "echo a # note \\\n{rm,-rf,~/Documents}", "echo a\nrm -rf ~/Documents"),
+    ("comment after a word", "echo a # note \\\n{rm,-rf,~/Documents}", "echo a\necho a\nrm -rf ~/Documents"),   # both readings
     ("a # inside a word", "echo a#b \\\n{x,y}", "echo a#b x y"),
-    ("apostrophe in quotes", "echo \"it's\" \\\n{x,y}", "echo \"it's\" x y"),
+    ("apostrophe in quotes", "echo \"it's\" \\\n{x,y}", "echo \"it's\" \\\nx \\\ny\necho \"it's\" x y"),
     # before: the unread statement comes first; after: it comes last. Order must be kept.
     ("unread before", "echo a ) b; {rm,-rf,~/Documents}", "echo a ) b; rm -rf ~/Documents"),
     ("unread after", "{rm,-rf,~/Documents}; echo a ) b", "rm -rf ~/Documents; echo a ) b"),

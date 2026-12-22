@@ -50,14 +50,21 @@ def call(command, victim=None, after=0.0):
 
 wrong, seen = [], {}
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 60
+ENOUGH = max(1, N // 10)
 for name, command in BAD.items():
     begun = time.monotonic()
     call(command), call(command), call(command)
     whole = (time.monotonic() - begun) / 3          # the moments are spread over what a call takes on this machine
     for victim in ("judge.py", "a child"):
-        for n in range(N):
-            after = whole * n / N
+        # On a fast machine a child of the plainest call lives so briefly that few of the N moments meet one. Then moments follow, at random,
+        # until there are enough, at most five times N: every one of them counts like the others.
+        hits = 0
+        for n in range(6 * N):
+            if n >= N and hits >= ENOUGH:
+                break
+            after = whole * (n / N if n < N else R.random())
             code, hit = call(command, victim, after)
+            hits += hit == victim
             seen[(name, hit, code)] = seen.get((name, hit, code), 0) + 1
             if code == 0 or hit == "a child" and code != 2 or hit == "nothing" and code != 2:
                 wrong.append((name, hit, round(after, 3), code))
@@ -66,6 +73,6 @@ for key, n in sorted(seen.items(), key=str):
 print("untouched: refused %s, harmless %s" % ([call(c)[0] for c in BAD.values()], call("ls")[0]))
 kills = sum(n for (_, hit, _), n in seen.items() if hit != "nothing")
 print("%d kills, wrong: %s" % (kills, wrong or "none"))
-few = [(name, victim) for name in BAD for victim in ("judge.py", "a child") if sum(n for (a, hit, _), n in seen.items() if (a, hit) == (name, victim)) < max(1, N // 10)]
-print("kinds with fewer than %d kills: %s" % (max(1, N // 10), few or "none"))
+few = [(name, victim) for name in BAD for victim in ("judge.py", "a child") if sum(n for (a, hit, _), n in seen.items() if (a, hit) == (name, victim)) < ENOUGH]
+print("kinds with fewer than %d kills: %s" % (ENOUGH, few or "none"))
 sys.exit(1 if wrong or few or call("ls")[0] != 0 else 0)

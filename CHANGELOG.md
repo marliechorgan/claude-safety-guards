@@ -3,6 +3,7 @@
 ## 0.7.0
 
 - The guards run their settings reader from its text on every call. Python kept a compiled copy of it in `lib/__pycache__`, and a copy put there by something else would have run in its place. 0.6.5 did this for commands judged in pieces only.
+- **A call is refused, `[settings-changed]`, when the safety settings change or go away while it is judged.** Three guards read the settings themselves and quietly used the built-in ones when the file or its reader had gone, as an update in the middle of a call can cause. A folder you had added to the protected list was then not protected for that call. Running the command again is enough.
 
 ## 0.6.5
 

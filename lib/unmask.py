@@ -3935,15 +3935,15 @@ HERE_CODE = re.compile(r"""(?P<blank>[ \t]+)|(?P<newline>\n)|(?P<joined>\\\n)|(?
 HERE_QUOTED = re.compile(r"""(?P<word>[^"\\$`]+|\\(?:.|\n)|""" + HERE_VAR + "|" + HERE_SUM + r"""|\$(?=["\s]))|(?P<close>")|(?P<sub>\$\((?!\())""", re.A)
 HERE_RUNS = re.compile(r"\\|`|\$\(")
 HERE_OPENS = re.compile(r"[$<>]\(|`")
-HERE_CLOSERS = re.compile(r"[\\'\"()]")
+HERE_CLOSERS = re.compile(r"[\\'\"()]|(?<=[\s;|&(])#")
 HERE_GUESS = re.compile(r"<<-?[ \t]*\\?(['\"]?)([^\s'\";|&<>()]+)")
 HERE_SHELLS = re.compile(r"(?:ba|z|k|da|a|fi|c|tc|mk)?sh")
 HERE_PROGRAMS = re.compile(r"(?:python|pypy|perl|ruby|node|php|awk|osascript|deno|bun)[\w.]*", re.A)
 
 
-def here_close(text, i, stop=None):
-    """The index after the ) that closes a $( whose text starts at i, found by quotes and parentheses alone, as bash 3.2
-    does; None when there is none."""
+def here_close(text, i, comments=False):
+    """The index after the ) that closes a $( whose text starts at i, found by quotes and parentheses alone (and, if asked,
+    comments); None when there is none."""
     depth, double = 1, False
     while True:
         m = HERE_CLOSERS.search(text, i)
@@ -3958,6 +3958,9 @@ def here_close(text, i, stop=None):
             i = text.find("'", i) + 1
             if not i:
                 return None
+        elif c == "#":
+            if comments and not double:
+                i = text.find("\n", i) + 1 or len(text)
         elif c in "()" and not double:
             depth += 1 if c == "(" else -1
             if not depth:
@@ -3965,9 +3968,13 @@ def here_close(text, i, stop=None):
 
 
 def here_agree(text, start, end, quoted):
-    """Whether bash 3.2 runs nothing else in text[start:end], the inside of a $( ) that holds a here-document. It may take
-    a ) in the body for the end. Inside "..." the rest is then quoted text, up to a quote."""
-    i = here_close(text, start)
+    """Whether bash 3.2 runs nothing else in text[start:end], the inside of a $( ) that holds a here-document. It finds the
+    end by quotes, parentheses and comments, so it may take a ) in the body for it. Inside "..." the rest is then quoted
+    text, up to a quote. Both ways of reading a # must come out right."""
+    return all(here_agrees(text, end, quoted, here_close(text, start, way)) for way in (False, True))
+
+
+def here_agrees(text, end, quoted, i):
     if i is None or i == end:
         return True                         # it finds no end: an error, and nothing runs
     if i > end or not quoted:
@@ -3991,11 +3998,11 @@ def here_tick(text, i):
 
 def here_runs(body):
     """The commands in $(...) and `...` in a body whose end word is not quoted: the shell runs them to fill it in."""
-    found, i, rest = [], 0, False
+    found, i, line, tries = [], 0, -1, 0
     while True:
         m = HERE_RUNS.search(body, i)
         if not m:
-            return found
+            return list(dict.fromkeys(found))
         i = m.end()
         if m.group(0) == "\\":
             i += 1
@@ -4003,13 +4010,16 @@ def here_runs(body):
             run, i = here_tick(body, i)
             found.append(run)
         elif not body.startswith("(", i):   # $(( 1 + $(cmd) )): go on inside it
-            j = here_close(body, i)
+            tries += 1
+            j = here_close(body, i) if tries < 500 else None
             if j and not re.search(r"\bcase\b|#|<<", body[i:j]):
                 found.append(body[i:j - 1])
                 i = j
-            elif not rest:                  # its end is not certain: the rest of the body is judged with it, once
-                rest = True
-                found.append(body[i:])
+            elif i > line:                  # its end is not certain: the rest of its line, and once the rest of the body
+                rest = [body[i:]] if line < 0 else []
+                line = body.find("\n", i) if "\n" in body[i:] else len(body)
+                end = here_close(body[i:line], 0)
+                found += [body[i:i + end - 1] if end else body[i:line]] + rest
 
 
 def here_documents(text):

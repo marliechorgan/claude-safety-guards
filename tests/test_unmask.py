@@ -668,7 +668,7 @@ def run_override(bash):
             continue
         for name, d in kit.variants(c):
             if (name in OUTSIDE_PASS_MARK or skip_reason(name, c) or starts_compound(d)
-                    or tokens(plain_form(c) or c) is None):
+                    or not readings(c)):
                 continue
             pairs.append((name, c, d))
     in_fixed_order(pairs, 20261206)

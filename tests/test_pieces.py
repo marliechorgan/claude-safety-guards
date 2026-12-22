@@ -252,6 +252,11 @@ def texts():
                                    ("find . -name a \\\n -exec ls {} \\;", None)), 1):
         check("words %d" % n, extras.plain_words(c) == (want or c), extras.plain_words(c))
         check("words %d, a text" % n, bool(extras.further(c)) == bool(want), extras.further(c))
+    for c in ("grep -c '^<<<<<<<\\|^>>>>>>>' a.py b.py", "sed -n 's/\\(a\\)\\|b/\\1/p' f", 'grep "x\\|y" f', "perl -ne 'print if /<(\\w+)>\\(/' f"):
+        check("a pattern in quotes is left: %r" % c, extras.plain_words(c) == c, extras.plain_words(c))
+    for c, want in (("bash -c 'git push \\> --force'", "bash -c 'git push _ --force'"), ("bash -c 'git push \">\" --force'", "bash -c 'git push _ --force'"),
+                    ("echo \"$(git push '>' --force)\"", "echo \"$(git push _ --force)\"")):
+        check("a word of its own in quotes is made plain: %r" % c, extras.plain_words(c) == want, extras.plain_words(c))
     for start in ('/usr/bin/find', '/opt/homebrew/bin/bfs', '\\find', 'LC_ALL=C find', 'env LC_ALL=C find', "env -i A='b c' find",
                   'nice find', 'nice -n 10 find', 'nohup find', 'timeout 60 find', 'timeout -k 5 60s find', 'sudo -n -u me find',
                   'time -p find', 'caffeinate -i find', 'stdbuf -oL find', 'ionice -c3 nice /usr/bin/find', 'command find', '! find',

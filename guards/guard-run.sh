@@ -625,7 +625,8 @@ _second_pass() {
   fi
   # The second run writes no rows of its own (a guard's override row is written once, by the first run).
   mkdir -p "$WORK/nolog" 2>/dev/null
-  CLAUDE_SAFETY_LOG_DIR="$WORK/nolog" CLAUDE_PLUGIN_DATA="$WORK/nolog" CLAUDE_SAFETY_BUDGET_SECONDS="$bv" _run_limited "$wu" "$WORK/in2" "$WORK/out2" "$WORK/err2" "$GUARD" "$@"
+  CLAUDE_SAFETY_LOG_DIR="$WORK/nolog" CLAUDE_PLUGIN_DATA="$WORK/nolog" CLAUDE_SAFETY_BUDGET_SECONDS="$bv" \
+  CLAUDE_SAFETY_CLOCK_SECONDS="$((wu > 2 ? wu - 1 : 1))" _run_limited "$wu" "$WORK/in2" "$WORK/out2" "$WORK/err2" "$GUARD" "$@"
   _folder_there
   : > "$WORK/m3"
   if [ "$LIM_KILLED" = 1 ]; then
@@ -699,6 +700,22 @@ export CLAUDE_PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$PWD}"
 export PYTHONNOUSERSITE=1
 cd / 2>/dev/null || true
 
+# _extras_whole <payload>: a guard hands a command that is easily misread to lib/extras.py. A cut-off copy of that file could end
+# early and allow. The guard's launcher looks too; here the refusal is recorded as a damaged install.
+_extras_whole() {
+  local extras="${GUARD%/*}/../lib/extras.py"
+  [ "${GUARD##*/}" != ingress-guard.sh ] && [ -e "$extras" ] || return 0
+  case "$1" in
+    *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'*) _unmask_intact "$extras" && return 0 ;;
+    *) return 0 ;;
+  esac
+  echo "BLOCKED by guard-run [library-incomplete]: the safety plugin's library 'extras.py' is empty or cut off, so this" \
+       "command cannot be judged and is refused rather than waved through unchecked." >&2
+  echo "DO THIS INSTEAD: stop and tell the user: the guards' files need repair (reinstall or update the plugin)." >&2
+  GR_FINAL=1 _record absent 2
+  exit 2
+}
+
 if [ -z "$WORK" ]; then
   # No temp space: run the guard straight through and log the verdict without detail.
   CALL="$(head -c $((MAX_CALL + 1)))"                   # a call cut short there is one the guard cannot read, and refuses
@@ -708,6 +725,8 @@ if [ -z "$WORK" ]; then
     GR_FINAL=1 _record absent 2
     exit 2
   fi
+  _extras_whole "$CALL"
+  export CLAUDE_SAFETY_CLOCK_SECONDS="$((LIMIT - 2))"
   printf '%s' "$CALL" | "$GUARD" "$@"
   RC=${PIPESTATUS[1]}
   case "$RC" in 0) ;; 2) GR_FINAL=1 _record block 2 ;; *) GR_FINAL=1 _record break "$RC" ;; esac
@@ -753,18 +772,9 @@ if [ -f "$UNMASK" ]; then
     _unmask_intact "$UNMASK" && _start_library
   fi
 fi
-# A guard hands a command that is easily misread to lib/extras.py. A cut-off copy of that file could end early and allow.
-EXTRAS="${GUARD%/*}/../lib/extras.py"
-case "${PAYLOAD_TEXT:-#}" in
-  *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'*)
-    if [ -e "$EXTRAS" ] && ! _unmask_intact "$EXTRAS"; then
-      echo "BLOCKED by guard-run [library-incomplete]: the safety plugin's library 'extras.py' is empty or cut off, so this" \
-           "command cannot be judged and is refused rather than waved through unchecked." >&2
-      echo "DO THIS INSTEAD: stop and tell the user: the guards' files need repair (reinstall or update the plugin)." >&2
-      GR_FINAL=1 _record absent 2
-      exit 2
-    fi ;;
-esac
+_extras_whole "${PAYLOAD_TEXT:-#}"
+# How long the guard may take by the clock for judging in pieces, so that it refuses before this hook is stopped.
+export CLAUDE_SAFETY_CLOCK_SECONDS="$((LIMIT - 2))"
 # The braces keep bash's own notice of a background job that died (the library, killed from outside) off stderr.
 # It runs in the background and is waited for, so a stop signal is handled at once (_stopped), not after it.
 { "$GUARD" "$@" < "$WORK/in" > "$WORK/out" 2> "$WORK/err" & GPID=$!; wait "$GPID"; RC=$?; } 2>/dev/null

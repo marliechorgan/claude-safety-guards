@@ -6,7 +6,7 @@ A guard's launcher runs this file with the guard's own Python on standard input 
      judges further texts made from the command: its lines, each closed in itself, so that no quote, bracket or
      here-document of one line can hide the next. Any refusal refuses the call.
 So nothing here can take a refusal away: a mistake in this file can only miss an addition or add a refusal. An error, too many
-pieces or no time left is a refusal. The limit of 5 seconds the guard sets on itself covers all of it.
+pieces or no time left is a refusal. The pieces have 10 seconds of processor time of their own.
 Each further text gets the second look too: lib/unmask.py re-spells it, and that is judged as well.
 CONTRACT.md, "Judged in pieces", has the rules. Standard library only; nothing in a command is ever run.
 """
@@ -47,11 +47,19 @@ HERE_VAR = r"\$(?:[A-Za-z_]\w*|[0-9@*?$!#-](?![\w{\[(])|\{[!#]?\w+(?:\[[\w@*]+\]
 HERE_SUM = r"\$\(\([\w +*/%<>-]*\)\)"
 # Forms with nothing in them that could open or close anything: ((n=2)), `date +%F`, ${x// /_}
 HERE_PLAIN = r"\(\([\w +*/=%:.-]*\)\)|`[\w +*/=%:.-]*`|\$\{\w+[\w +*/=%:.-]*\}"
-HERE_CODE = re.compile(r"""(?P<blank>[ \t]+)|(?P<newline>\n)|(?P<joined>\\\n)|(?P<word>\\[!-~]|'[^']*'|\$'(?:[^'\\]|\\[^'])*'|"""
+# Everyday forms, each on one line and with nothing in it that could open anything: $(( (a+b)/2 )), for ((i=0; i<3; i++)),
+# [[ $t =~ ^v[0-9]+$ ]], ${1:-"no message"}, ${1:?usage: x <name>}, <(ls a).
+HERE_ARITH = r"[\w \t+*/%=!&|^~,?:.-]|[<>](?![<>(])|\$(?=\w)|\$\((?!\()(?:[\w ./:,@%+=*~|-]|<(?![<(])|\$(?=\w))*\)"
+HERE_ARITH = r"(?:\$?\(\((?:%s|\((?:%s|\((?:%s)*\))*\))*\)\)|for[ \t]+\(\((?:;|%s)*\)\))" % ((HERE_ARITH,) * 4)
+HERE_TEST = r"""\[\[[ \t](?:[^\s'"`#<>\\$()]|[ \t]|[()]|\$(?![({'"])|\$\{\w+\}|\\[.\w+*?$^|/-])*[ \t]\]\](?=[\s;|&)]|$)"""
+HERE_WORDS = r"""\$\{\w+:?[-=+?](?:"[\w ./:,@%+=-]*"|(?:[\w ./:,@%+=!?*-]|[<>](?![<(]))*)\}"""
+HERE_FEED = r"""(?<=[ \t])[<>]\((?:[\w ./:,@%+=*~|-]|\$(?=\w)|"[\w ./$-]*")*\)"""
+HERE_CODE = re.compile(r"""(?P<blank>[ \t]+)|(?P<newline>\n)|(?P<joined>\\\n)|(?P<word>""" + "|".join((HERE_ARITH, HERE_TEST, HERE_WORDS, HERE_FEED))
+                       + r"""|\\[!-~]|'[^']*'|\$'(?:[^'\\]|\\[^'])*'|"""
                        + HERE_VAR + "|" + HERE_SUM + "|" + HERE_PLAIN + r"""|[^\s\\'"$`#;|&()<>]+)|(?P<space>\\[ ])|(?P<open>")|(?P<sub>\$\((?!\())"""
                        r"""|(?P<comment>\#)|(?P<text><<<(?!<))|(?P<here><<(?P<dash>-?)[ \t]*(?:(?P<quote>['"])(?P<in>\w[\w.-]*)(?P=quote)"""
                        r"""|(?P<bare>(?!\d+[<>])\w[\w.-]*))(?=[ \t\n;|&>]))|(?P<operator>[;|&]|(?<![<>])(?<![\s;|&]=)\((?!\()|\)|<(?![<(])|>(?!\())""", re.A)
-HERE_QUOTED = re.compile(r"""(?P<word>[^"\\$`]+|\\(?:.|\n)|""" + HERE_VAR + "|" + HERE_SUM + "|" + HERE_PLAIN.partition("|")[2] + r"""|\$(?=["\s]))|(?P<close>")|(?P<sub>\$\((?!\())""", re.A)
+HERE_QUOTED = re.compile(r"""(?P<word>[^"\\$`]+|\\(?:.|\n)|""" + HERE_VAR + "|" + HERE_SUM + "|" + HERE_PLAIN.partition("|")[2] + r"""|\$(?=\(\()""" + HERE_ARITH + "|" + HERE_WORDS + r"""|\$(?=["\s]))|(?P<close>")|(?P<sub>\$\((?!\())""", re.A)
 HERE_RUNS = re.compile(r"\\|`|\$\(")
 HERE_CLOSERS = re.compile(r"\$\(|[\\'\"()]|(?<=[\s;|&(])#")
 HERE_SHELLS = re.compile(r"(?:ba|z|k|da|a|fi|c|tc|mk)?sh")
@@ -149,7 +157,37 @@ def here_documents(text, quotes=None):
     """([document, ...], places where a comment starts, where doubt starts or None). A document is (where its << is, where
     its end word stops, whether that is quoted, body start, body end, start of the line after it, whether it is in
     a $( )). `quotes` collects (start, end) of each quoted word in which nothing is run."""
-    docs, comments, waiting, i, n, before, brackets, clear = [], set(), [], 0, len(text), "newline", 0, 0
+    docs, comments, start = [], set(), 0
+    while True:
+        words = []
+        found, marks, doubt, reach = here_read(text, start, words)
+        docs, comments = docs + found, comments | marks
+        if quotes is not None:
+            quotes += [q for q in words if doubt is None or q[1] <= doubt]
+        start = None if doubt is None else here_after(text, doubt, reach)
+        if start is None:
+            return docs, comments, doubt
+
+
+def here_after(text, doubt, reach):
+    """Where reading may start afresh after a doubt: on the next line, if the doubtful lines close by every count there is, so that
+    whatever they mean they are over. None when they do not, or hold a <<."""
+    at, end = text.rfind("\n", 0, doubt) + 1, max(doubt, reach)
+    for _ in range(30):                     # they may close a few lines further down
+        end = text.find("\n", end)
+        part = text[at:end]
+        if end < 0 or "<<" in part:
+            return None
+        if (not part.endswith("\\") and not ticks(part) and all(part.count(a) == part.count(b) for a, b in ("()", "[]", "{}"))
+                and closed(part)[1]):
+            return end + 1
+        end += 1
+    return None
+
+
+def here_read(text, i, quotes):
+    """here_documents() from one place on, up to the first doubt, and how far it was read."""
+    docs, comments, waiting, n, before, brackets, clear, depth, test = [], set(), [], len(text), "newline", 0, 0, 0, False
     stack = []                              # what is open: ('"', start) or ("$(", start of its text, in quotes, documents so far)
     while i < n:
         quoted = bool(stack) and stack[-1][0] == '"'
@@ -166,7 +204,7 @@ def here_documents(text, quotes=None):
         if quoted:
             if kind == "close":
                 start = stack.pop()[1]
-                if quotes is not None and not re.search(r"`|\$\(", text[start:i]):
+                if not re.search(r"`|\$\(", re.sub(r"\\.", "", text[start:i], flags=re.S)):
                     quotes.append((start, i))
                 before = "word"
             elif kind == "sub":
@@ -181,8 +219,8 @@ def here_documents(text, quotes=None):
             continue
         elif kind == "comment":
             end = text.find("\n", at) % (n + 1)
-            if not stack and before == "newline":
-                comments.add(at)            # the first thing on its line, with nothing open
+            if not stack and (before == "newline" or before == "blank" and not (waiting or depth or brackets or test)):
+                comments.add(at)            # the first thing on its line, or after a plain blank with nothing at all open
                 i = end
                 continue
             if at >= clear and re.search(r"""['"`$\\(){}\[\]]|<<""", text[at:end]):
@@ -224,6 +262,8 @@ def here_documents(text, quotes=None):
             if stack and c == "(" or waiting and c in "()":
                 i = at
                 break
+            if not stack and c in "()":
+                depth = max(0, depth + (1 if c == "(" else -1))
             if stack and c == ")":
                 _, start, inner, had, _ = stack.pop()
                 if len(docs) > had and not here_agree(text, start, i, inner):
@@ -231,22 +271,25 @@ def here_documents(text, quotes=None):
                     break
         elif kind == "word":
             word = m.group(0)
-            if quotes is not None and word[0] == "'":
+            if word[0] == "'":
                 quotes.append((at, i))
             kind = "word" if word[0] != "$" else "other"
             if stack and re.search(r"\bcase\b", word):
                 i = at
                 break
-            if word[0] not in "\\'$":
+            if word in ("[[", "]]"):
+                test = word == "[["
+            if word[0] not in "\\'$<>(" and not word.startswith(("[[ ", "[[\t")):
                 for c in re.findall(r"[\[\]]", word):
                     brackets = max(0, brackets + (1 if c == "[" else -1))
         if kind != "blank" or before != "newline":
             before = kind if kind != "operator" or m.group(0) in ";|&" else "other"
     if i >= n and not stack and not waiting:
-        return docs, comments, None
+        return docs, comments, None, i
+    reach = i
     if stack:                               # what is in a $( ) or a quote that never closed as expected is not certain either
         docs, i = docs[:stack[0][3]], min(i, stack[0][4])
-    return docs, comments, min([i] + [w[0] for w in waiting])
+    return docs, comments, min([i] + [w[0] for w in waiting]), reach
 
 
 # ---- The further texts ----
@@ -272,6 +315,22 @@ def closed(row):
     if depth < 0:
         return closed(row.replace("(", " ").replace(")", " "))[0], False
     return row + ("\\" if k > len(row) else "") + quote, good
+
+
+def unbracketed(row):
+    """A line whose quotes pair up but whose brackets do not, with the brackets outside its quotes blanked: (python3 -c "...". Else ""."""
+    parts = re.split(r"""(\\.|'[^']*'|"(?:[^"\\]|\\.)*")""", row)
+    if any(re.search(r"""['"`]""", x) for x in parts[::2]):
+        return ""
+    return "".join(x if k % 2 else re.sub(r"[()]", " ", x) for k, x in enumerate(parts))
+
+
+def plain_quotes(text):
+    """$'it\\'s' as 'it'"'"'s': some guards know the first form and some do not, so they would disagree about where it ends."""
+    if "$'" not in text or "\\'" not in text:
+        return text
+    return re.sub(r"""\\.|"(?:[^"\\]|\\.)*"|\$'((?:[^'\\]|\\.)*)'|'[^']*'""", lambda m: m.group(0) if m.group(1) is None or "\\'" not in m.group(1)
+                  else "'" + re.sub(r"\\.", lambda e: "'\"'\"'" if e.group(0) == "\\'" else e.group(0), m.group(1)) + "'", text, flags=re.S)
 
 
 def bits(part):
@@ -361,6 +420,7 @@ def further(command):
             cut += [text[k:start], piece]
             k = end
     lines, cut = ("\n".join(["".join(x) + text[k:]] + runs).replace("\r\n", "\n") for x in (lines, cut))
+    lines, cut = (plain_quotes(x) for x in (lines, cut))
     lines, cut = (x.replace("\\''", "\"'\"'") for x in (lines, cut))      # the same quote, in the form every guard follows
     found = []
     for joined in ("", None):                   # a line that ends in a backslash: with the next one, and by itself
@@ -370,7 +430,8 @@ def further(command):
             rows = [re.sub(r"(?<!<)<<(?!<)", "< <", STARTS.sub(r"\1 ", r)) for r in one.split("\n") if r.strip()]
             items, depth = [], 0
             for r in rows:
-                items += ([(r, depth > 0)] if closed(r)[1] else []) if whole else pieces(r, depth)
+                good = closed(r)[1] or not whole
+                items += pieces(r, depth) if not whole else [(r, depth > 0)] if good else [(x, True) for x in [unbracketed(r)] if x.strip()]
                 depth = max(0, depth + r.count("(") - r.count(")"))
             if len(items) > MAX_PIECES:
                 raise ValueError("more than %d pieces" % MAX_PIECES)
@@ -519,33 +580,91 @@ class Judge(object):
         sys.stderr.quiet, sys.stderr.text = False, ""
         return rc != 2
 
+    def whole(self):
+        """Judge the whole command in a child, where the guard keeps its own 5 seconds: the child's exit code."""
+        try:
+            pid = os.fork()
+        except OSError:
+            return self.run(self.raw)           # no child: judge here, as the guard itself then does
+        if pid:
+            status = os.waitpid(pid, 0)[1]
+            return os.WEXITSTATUS(status) if os.WIFEXITED(status) else self.stop("the check stopped on signal %d" % os.WTERMSIG(status))
+        rc = 1
+        try:
+            rc = self.run(self.raw)
+        except BaseException:
+            import traceback
+            traceback.print_exc()
+        for out in (sys.stdout, sys.stderr):
+            out.flush()
+        os._exit(rc)
+
+    def stop(self, why):
+        """Refuse because the pieces could not be judged."""
+        sys.stderr = sys.__stderr__
+        sys.stderr.write("BLOCKED by %s [TOO_COMPLEX]: this command could not be judged in pieces (%s), so it is refused rather than "
+                         "let through unchecked.\nDO THIS INSTEAD: split it into smaller commands (put long data in a file first and "
+                         "refer to the file), or ask the person to run it themselves.\n" % (self.name.replace(".sh", ""), why))
+        sys.stderr.flush()
+        os._exit(2)
+
     def start(self):
-        rc = self.run(self.raw)                 # the guard forks here: what follows runs in the child it is timing
+        rc = self.whole()
         if rc:
-            sys.stdout.flush()
             sys.exit(rc)
         try:
             self.data = json.loads(self.raw.decode("utf-8", "replace"))
             command = (self.data.get("tool_input") or {}).get("command") if self.data.get("tool_name") in ("Bash", "Monitor") else None
             if not isinstance(command, str) or not MISREAD.search(command):
                 return
+            sys.stdout.flush()
+            pid = os.fork()
+            if not pid:
+                self.child(command)
+            self.wait(pid)
+        except BaseException as e:
+            self.stop("%s: %s" % (type(e).__name__, str(e)[:80]))
+
+    def wait(self, pid):
+        """Wait for the child. Its time is limited in processor time, so a busy machine does not count against the command. The clock
+        only makes sure that this refuses before the hook itself is stopped, which could let the command run."""
+        import signal
+
+        def late(_signum, _frame):
+            os.kill(pid, signal.SIGKILL)
+            self.stop("the machine was too busy to finish in time")
+        signal.signal(signal.SIGALRM, late)
+        signal.setitimer(signal.ITIMER_REAL, seconds("CLAUDE_SAFETY_CLOCK_SECONDS", 20.0, 600.0))
+        status = os.waitpid(pid, 0)[1]
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        if os.WIFSIGNALED(status):
+            self.stop("it takes too long" if os.WTERMSIG(status) in (signal.SIGXCPU, signal.SIGKILL) else "signal %d" % os.WTERMSIG(status))
+        os._exit(2 if os.WEXITSTATUS(status) else 0)
+
+    def child(self, command):
+        try:
+            import resource
+            most = int(-(-2 * seconds("CLAUDE_SAFETY_BUDGET_SECONDS", 5.0, 5.0) // 1))
+            resource.setrlimit(resource.RLIMIT_CPU, (most, most + 1))
 
             def no_fork():
-                raise OSError("one child times all of it")
+                raise OSError("this process is the child that is limited")
             os.fork = no_fork
             os.environ["CLAUDE_SAFETY_LOG_DIR"] = os.devnull + "/none"  # rows are written for the whole command only
-            sys.stdout.flush()
             sys.stdout, sys.stderr = open(os.devnull, "w"), Held(sys.stderr)
             self.pieces(command)
         except BaseException as e:
-            sys.stderr = sys.__stderr__
-            sys.stderr.write("BLOCKED by %s [TOO_COMPLEX]: this command could not be judged in pieces (%s: %s), so it is refused rather "
-                             "than let through unchecked.\nDO THIS INSTEAD: split it into smaller commands (put long data in a file "
-                             "first and refer to the file), or ask the person to run it themselves.\n"
-                             % (self.name.replace(".sh", ""), type(e).__name__, str(e)[:80]))
-            sys.stderr.flush()
-            os._exit(2)
+            self.stop("%s: %s" % (type(e).__name__, str(e)[:80]))
         os._exit(0)
+
+
+def seconds(name, default, most):
+    """A limit from the environment: never above `most`, and the default when it is not a number."""
+    try:
+        v = float(os.environ.get(name) or default)
+    except ValueError:
+        return default
+    return min(v, most) if v > 0 else default
 
 
 if __name__ == "__main__":

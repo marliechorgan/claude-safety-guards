@@ -28,6 +28,16 @@ SPEC.loader.exec_module(extras)
 
 # (name, text, the numbers of the lines that are a body, counted from 0). The first ten are everyday work.
 ROWS = [
+    ("after a comment with an apostrophe", "cd app # don't build yet\ncat <<EOF\nx\nEOF", [2]),
+    ("after a test with a pattern", "[[ $t =~ ^v[0-9]+$ ]] || exit 1\ncat <<EOF\nx\nEOF", [2]),
+    ("after a test with a choice", "if [[ $1 =~ ^(a|b)\\.c$ && -n $2 ]]; then exit; fi # it's fine\ncat <<EOF\nx\nEOF", [2]),
+    ("after a default in quotes", "msg=${1:-\"no message\"}; m=\"${2:-\"a b\"}\"\ncat <<EOF\nx\nEOF", [2]),
+    ("after a counting loop", "for ((i=1; i<=3; i++)); do echo $i; done; until (( n++ >= 3 )); do :; done\ncat <<EOF\nx\nEOF", [2]),
+    ("after a $( ) in arithmetic", "n=$(( $(wc -l < a.json) + 1 )); x=${1:?usage: x <name>}\ncat <<EOF\nx\nEOF", [2]),
+    ("after a doubtful line that closes", "echo $((echo a); (echo b)); n=$(( ${c[$s]:-0} + 1 ))\ncat <<A\nx\nA", [2]),
+    ("after doubtful lines that close together", "mapfile -t a < <(cat b |\n  sed '/^ /d')\ncat <<A\nx\nA", [3]),
+    ("after <( )", "diff <(ls a) <(sort \"$b\" | uniq)\ncat <<EOF\nx\nEOF", [2]),
+    ("after arithmetic with brackets", "m=$(( (a+b)/2 )); ((i % 2 == 0)) && echo \"$(( ($m+1)*2 ))\"\ncat <<EOF\nx\nEOF", [2]),
     ("after everyday shell", "set -e\ncd \"$(dirname \"$0\")\" # go there\nX=$(date +%s); d=`date +%F`; ((n=2)); n=\"${x// /_}\"\ncat <<EOF\nx\nEOF", [4]),
     ("a file from quoted text", "cat <<'EOF' > notes.txt\nit's (a) \"b\" # c\n`x` $(y)\nEOF\nls", [1, 2]),
     ("a file, the other way round", "cat > \"$DIR/a b.md\" <<'EOF'\n# don't\nEOF\nls", [1]),
@@ -59,7 +69,15 @@ ROWS = [
 
 # (name, text): not a here-document, or one the shells or this reader may read differently. Nothing is skipped.
 DOUBT = [
-    ("a trailing comment with an apostrophe", "cd x # don't\ncat <<EOF\nx\nEOF"),
+    ("a doubtful line that leaves a quote open", "echo `echo \\`a\\`` 'b\ncat <<A\nx\nA\n'"),
+    ("a doubtful line whose brackets do not pair", "echo \"$(case a in a) echo '\"';; esac)\"\ncat <<A\nx\nA"),
+    ("a doubtful line with a << in it", "echo $[ a[1]<<2 ]\ncat <<A\nx\nA"),
+    ("a # in open brackets", "x=a(b # it's\n)\ncat <<A\nx\nA"),
+    ("a # in an open test", "[[ a == b # it's\ncat <<A\nx\nA"),
+    ("a # after a |", "[[ a =~ a|#b' ]]\ncat <<A\nx\nA"),
+    ("a # glued to a $( )", "echo $(true)# it's\ncat <<A\nx\nA"),
+    ("a test with a << in it", "[[ a == b<<A ]]\ncat <<A\nx\nA"),
+    ("arithmetic with a shift by a name", "m=$(( (1<<(A)) ))\ncat <<A\nx\nA"),
     ("a # in a word with a << after it", "echo a#b <<A\nx\nA\ny"),
     ("no end line: judged", "cat <<A\nx\ny"),
     ("end word in pieces", "cat <<A'B'\nx\nAB\ny"),
@@ -74,7 +92,6 @@ DOUBT = [
     ("an escaped backslash joins nothing", "cat <<A\nx\\\\\nA\ny"),
     ("a ] that closes nothing", "echo ]; a[1 <<A ]=3\nx\nA"),
     ("$$(", "echo $$(echo \" <<A \")\nx\nA"),
-    ("a # that may be no comment, with a quote after it", "echo a # it's\ncat <<A\nx\nA"),
     ("empty end word", "cat <<''\nx\n\ny"),
     ("end word with $( ) in it", "cat <<A$(echo b)\nx\nA$(echo b)\ny"),
     ("end word with an escaped quote", "cat <<\"A\\\"B\"\nx\nA\"B\ny"),
@@ -267,7 +284,7 @@ def driver():
         env = {"HOME": os.path.join(base, "home"), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TMPDIR": base,
                "CLAUDE_SAFETY_LOG_DIR": os.path.join(base, "logs")}
 
-        def ask(command, plant="", copy=True, wrapper=False, stub=True, bare=False):
+        def ask(command, plant="", copy=True, wrapper=False, stub=True, bare=False, path=None, limits=None):
             with open(guard, "w", encoding="utf-8") as fh:
                 fh.write("#!/bin/bash\nHOOK_INPUT=\"$(cat)\"\n" + (launcher.replace("JUDGE=\"", "UNUSED=\"") if bare else launcher) + STUB % plant + "PY\n# guard-end\n" if stub else real)
             os.chmod(guard, 0o755)
@@ -276,7 +293,7 @@ def driver():
             args = ["bash", os.path.join(ROOT, "guards", "guard-run.sh"), guard] if wrapper else ["bash", guard]
             p = subprocess.run(args, input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": base,
                                                        "tool_input": {"command": command}}),
-                               capture_output=True, text=True, env=env, cwd=base, timeout=60)
+                               capture_output=True, text=True, env=dict(env, PATH=path or env["PATH"], **(limits or {})), cwd=base, timeout=60)
             return p.returncode, p.stderr
 
         opening = "echo \"$(date)\"\n"
@@ -294,15 +311,40 @@ def driver():
         check("an error on a further text is refused", rc == 2 and "[TOO_COMPLEX]" in err, (rc, err))
         rc, err = ask(opening + "ls", "if c.startswith(':'): sys.exit(1)")
         check("a further text that ends in an error is refused", rc == 2 and "[TOO_COMPLEX]" in err, (rc, err))
-        os.remove(lib)
-        check("without extras.py a plain command is judged as ever", ask("ls", copy=False)[0] == 0 and ask("git reset --hard", copy=False)[0] == 2)
-        check("and one with an opening is refused", ask(opening + "ls", copy=False)[0] == 2)
+        # time: what counts is processor time (here at most 1 s), so waiting is no reason to refuse; the clock is only the last resort
+        slow = "if c.startswith(':'):\n    import time\n    end = time.%s() + %s\n    while time.%s() < end: %s"
+        for name, plant, limits, want in (
+                ("a further text that waits longer than its processor time", slow % ("time", 0.5, "time", "time.sleep(0.1)"), {}, 0),
+                ("a further text that works too long", slow % ("process_time", 5, "process_time", "pass"), {}, 2),
+                ("a further text that is not done when the hook is about to end", slow % ("time", 8, "time", "time.sleep(0.1)"), {"CLAUDE_SAFETY_CLOCK_SECONDS": "1"}, 2)):
+            rc, err = ask(opening + "ls", plant, limits=dict({"CLAUDE_SAFETY_BUDGET_SECONDS": "0.5"}, **limits))
+            check(name, rc == want and (want == 0 or "[TOO_COMPLEX]" in err), (rc, err))
         with open(os.path.join(ROOT, "lib", "extras.py"), encoding="utf-8") as fh:
-            whole = fh.read()
-        with open(lib, "w", encoding="utf-8") as fh:
-            fh.write(whole[:whole.index('if __name__ == "__main__":')])
-        rc, err = ask(opening + "ls", copy=False, wrapper=True)
-        check("a cut-off extras.py is refused by the wrapper", rc == 2 and "[library-incomplete]" in err, (rc, err))
+            rows = fh.read().split("\n")
+        stand_in = os.path.join(base, "stand-in")
+        os.makedirs(stand_in)
+        with open(os.path.join(stand_in, "mktemp"), "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\nexit 1\n")
+        os.chmod(os.path.join(stand_in, "mktemp"), 0o755)
+        no_folder = stand_in + os.pathsep + env["PATH"]
+        ways = (("through the wrapper", dict(wrapper=True)), ("through the wrapper with no temporary folder", dict(wrapper=True, path=no_folder)),
+                ("started directly", {}))
+        # any other cut leaves another last line as well (checked below), and the last line is what the launcher looks at
+        cuts = [("whole", len(rows))] + [("missing", None), ("empty", 0)] + [("cut after line %d" % n, n) for n in
+                                                                              (1, len(rows) // 2, rows.index('if __name__ == "__main__":'), len(rows) - 3, len(rows) - 2)]
+        for what, n in cuts:
+            if n is None:
+                os.remove(lib)
+            else:
+                with open(lib, "w", encoding="utf-8") as fh:
+                    fh.write("\n".join(rows[:n]) + ("" if n == len(rows) else "\n" if n else ""))
+            for way, how in ways:
+                got = ask(opening + "ls", copy=False, **how)
+                check("extras.py %s, %s" % (what, way), got[0] == (0 if what == "whole" else 2), got)
+                got = ask("ls", copy=False, **how)
+                check("extras.py %s, a plain command %s" % (what, way), got[0] == 0, got)
+        shown = [n for n in range(len(rows) - 1) if [x for x in rows[:n] if x][-1:] == ["# guard-end"]]
+        check("no cut before the end leaves the end line last", shown == [], shown)
 
         # the real git-guard: overrides and the log
         for f in os.listdir(os.path.join(base, "logs")):

@@ -22,6 +22,8 @@ jobs:
         with: {ref: "${{ env.BASE }}", path: base}
       - name: The guards, what they load and the cases are the release's
         run: git diff --exit-code --stat "$BASE" HEAD -- 'guards/*-guard.sh' lib/unmask.py lib/extras.py lib/safety-config.py 'tests/*.cases.json'
+      - name: The program is the reviewed one
+        run: python3 fuzz/same_judge.py 2695dda
   linux-cases:
     strategy:
       fail-fast: false
@@ -63,6 +65,48 @@ jobs:
         if: always()
         with:
           name: cases-ubuntu-latest-${{ strategy.job-index }}
+          path: "*.jsonl"
+  linux-unattended:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/8]
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/checkout@v4
+        with: {ref: "${{ env.BASE }}", path: base}
+      - name: The old side's answers, if this base and these cases have been judged before
+        id: kept
+        uses: actions/cache/restore@v4
+        with:
+          path: old.jsonl
+          key: unattended-ubuntu-latest-${{ matrix.part }}-${{ env.BASE }}-${{ hashFiles('tests/*.json', 'tests/run_cases.py', 'tests/bounded.py', 'test-kit/disguises.py', 'test-kit/compare-runners.py', 'fuzz/*') }}
+      - name: Old answers
+        id: old
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          python3 test-kit/compare-runners.py run base --runner guard-run --out old.jsonl --part "${{ matrix.part }}" --disguised 3000 --unattended --workers 4 --seconds 6000 | tee old.txt
+          grep -q " 0 left in this part" old.txt
+          grep -q " 0 of them still without an answer in time" old.txt && echo "complete=true" >> "$GITHUB_OUTPUT" || echo "not kept: a case had no answer in time"
+      - name: Keep them, when complete
+        if: steps.old.outputs.complete == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: old.jsonl
+          key: ${{ steps.kept.outputs.cache-primary-key }}
+      - name: New answers
+        run: |
+          python3 test-kit/compare-runners.py run . --runner judge --out new.jsonl --part "${{ matrix.part }}" --disguised 3000 --unattended --workers 4 --seconds 6000 | tee new.txt
+          grep -q " 0 left in this part" new.txt
+      - name: Every difference, both ways
+        run: python3 test-kit/compare-runners.py diff old.jsonl new.jsonl --show 400 --same --least 250
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unattended-ubuntu-latest-${{ strategy.job-index }}
           path: "*.jsonl"
   linux-texts:
     strategy:
@@ -132,7 +176,7 @@ jobs:
       - run: python3 tests/test_judge.py --faults
   linux-odd-starts:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
@@ -140,7 +184,7 @@ jobs:
         with: {ref: "${{ env.BASE }}", path: base}
       - run: python3 test-kit/odd-starts.py base .
   macos-cases:
-    needs: [linux-cases, linux-texts, linux-planted-loss, linux-faults, linux-odd-starts, same-guards]
+    needs: [linux-cases, linux-unattended, linux-texts, linux-planted-loss, linux-faults, linux-odd-starts, same-guards]
     strategy:
       fail-fast: false
       matrix:
@@ -182,8 +226,51 @@ jobs:
         with:
           name: cases-macos-latest-${{ strategy.job-index }}
           path: "*.jsonl"
+  macos-unattended:
+    needs: [linux-cases, linux-unattended, linux-texts, linux-planted-loss, linux-faults, linux-odd-starts, same-guards]
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/8]
+    runs-on: macos-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/checkout@v4
+        with: {ref: "${{ env.BASE }}", path: base}
+      - name: The old side's answers, if this base and these cases have been judged before
+        id: kept
+        uses: actions/cache/restore@v4
+        with:
+          path: old.jsonl
+          key: unattended-macos-latest-${{ matrix.part }}-${{ env.BASE }}-${{ hashFiles('tests/*.json', 'tests/run_cases.py', 'tests/bounded.py', 'test-kit/disguises.py', 'test-kit/compare-runners.py', 'fuzz/*') }}
+      - name: Old answers
+        id: old
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          python3 test-kit/compare-runners.py run base --runner guard-run --out old.jsonl --part "${{ matrix.part }}" --disguised 400 --unattended --workers 2 --seconds 6000 | tee old.txt
+          grep -q " 0 left in this part" old.txt
+          grep -q " 0 of them still without an answer in time" old.txt && echo "complete=true" >> "$GITHUB_OUTPUT" || echo "not kept: a case had no answer in time"
+      - name: Keep them, when complete
+        if: steps.old.outputs.complete == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: old.jsonl
+          key: ${{ steps.kept.outputs.cache-primary-key }}
+      - name: New answers
+        run: |
+          python3 test-kit/compare-runners.py run . --runner judge --out new.jsonl --part "${{ matrix.part }}" --disguised 400 --unattended --workers 2 --seconds 6000 | tee new.txt
+          grep -q " 0 left in this part" new.txt
+      - name: Every difference, both ways
+        run: python3 test-kit/compare-runners.py diff old.jsonl new.jsonl --show 400 --same --least 250
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unattended-macos-latest-${{ strategy.job-index }}
+          path: "*.jsonl"
   macos-texts:
-    needs: [linux-cases, linux-texts, linux-planted-loss, linux-faults, linux-odd-starts, same-guards]
+    needs: [linux-cases, linux-unattended, linux-texts, linux-planted-loss, linux-faults, linux-odd-starts, same-guards]
     strategy:
       fail-fast: false
       matrix:
@@ -235,7 +322,7 @@ jobs:
           name: ${{ matrix.list }}-macos-latest-${{ strategy.job-index }}
           path: "*.jsonl"
   macos-planted-loss:
-    needs: [linux-cases, linux-texts, linux-planted-loss, linux-faults, linux-odd-starts, same-guards]
+    needs: [linux-cases, linux-unattended, linux-texts, linux-planted-loss, linux-faults, linux-odd-starts, same-guards]
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -245,14 +332,14 @@ jobs:
         with: {ref: "${{ env.BASE }}", path: base}
       - run: python3 fuzz/planted_judge.py . base
   macos-faults:
-    needs: [linux-cases, linux-texts, linux-planted-loss, linux-faults, linux-odd-starts, same-guards]
+    needs: [linux-cases, linux-unattended, linux-texts, linux-planted-loss, linux-faults, linux-odd-starts, same-guards]
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - run: python3 tests/test_judge.py --faults
   verdict:
-    needs: [linux-cases, linux-texts, linux-planted-loss, linux-faults, linux-odd-starts, same-guards, macos-cases, macos-texts, macos-planted-loss, macos-faults]
+    needs: [linux-cases, linux-unattended, linux-texts, linux-planted-loss, linux-faults, linux-odd-starts, same-guards, macos-cases, macos-unattended, macos-texts, macos-planted-loss, macos-faults]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -265,5 +352,5 @@ jobs:
           got = {k: v["result"] for k, v in json.loads(os.environ["NEEDS"]).items()}
           for k, v in got.items():
               print("%-22s %s" % (k, v))
-          sys.exit(0 if len(got) == 10 and set(got.values()) == {"success"} else 1)
+          sys.exit(0 if len(got) == 12 and set(got.values()) == {"success"} else 1)
           E

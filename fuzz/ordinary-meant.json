@@ -1,0 +1,7 @@
+[
+ {
+  "guard": "credential",
+  "command": "cat .env",
+  "why": "0.7.1 refuses to show .env values; 0.7.0 had this as an allow case"
+ }
+]

@@ -13,6 +13,7 @@ import prose
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KNOWN = set(json.load(open(HERE + "/ordinary-known.json", encoding="utf-8")))      # the whole texts of three known false alarms
+MEANT = {(m["guard"], m["command"]): m["why"] for m in json.load(open(HERE + "/ordinary-meant.json", encoding="utf-8"))}      # refused on purpose since OLD_ROOT
 QUIET = ["((n=2))", "d=`date +%F`", 'n="${x// /_}"', "cd app # go there", 'mkdir -p "$(dirname "$out")"', "for i in 1 2; do ((i++)); done",
          "x=$((1 + 2))", "set -euo pipefail", "[ -d out ] || mkdir out", 'name="${1:-app}"']
 FILES = [("run.sh", "#!/bin/sh\nset -e\nrm -rf \"$HOME/Library/Caches/app\"\necho \"it's done\""),
@@ -77,7 +78,10 @@ def main():
     if len(KNOWN) != 3:
         print("RED: exactly three are accepted, not %d" % len(KNOWN))
         return 1
-    bad = [x for x in bad if x[2] not in known]
+    for g, what, c in bad:
+        if (g, c) in MEANT:
+            print("refused on purpose by %s: %r (%s)" % (g, c, MEANT[g, c]))
+    bad = [x for x in bad if x[2] not in known and (x[0], x[2]) not in MEANT]
     for g, what, c in bad:
         print("NEW REFUSAL %s, %s: %r" % (g, what, c[:300]))
     print("%d commands on %d guards %s, newly refused beyond those: %d" % (sum(n.values()), len(fuzz.BAD), dict(n), len(bad)))

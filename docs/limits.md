@@ -40,6 +40,7 @@ Variables, quoting, wrappers, `sh -c` and command substitution are followed by t
 - Brace expansion stops at 4,096 words and a script handed to a shell is read up to 256 KB; when a loop or brace product or a script is too large to read in the work it allows, the command is refused as `[TOO_COMPLEX]`, not allowed, and so is one with a NUL character or a hook payload over 8 MiB.
 - One-liners in other languages (`python -c`, `perl -e`, and the rest) are not read by it, except the perl timeout idiom above, which it reads as the command it runs; they stay with the guards' own reading, described below.
 - If the library or a guard crashes while judging the plain spelling, the command is refused and the log gets a `break` row.
+- The body of a here-document is skipped only when it is certain where it ends ([the rule](../CONTRACT.md#here-documents)). In doubt its lines are judged as commands, so a harmless body can be refused when one of its lines is, word for word, a command a guard refuses.
 - A missing `lib/unmask.py` switches the second look off without a message, as a wrapper deployed without it would behave; an empty or cut-short file is refused instead.
 - Keep the plugin folder among your `control_files` (the default list holds `~/.claude/plugins`), so the agent's own rules and the guards, library included, are not written by it.
 

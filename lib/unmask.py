@@ -24,6 +24,7 @@ import base64
 import binascii
 import json
 import os
+import re
 import sys
 import zlib
 
@@ -154,13 +155,35 @@ def skip_backtick(ctx, s, i):
     raise ParseFail("unterminated `")
 
 
-def find_close_paren(ctx, s, i):
-    """i is just after '('; returns the index of the matching ')'."""
+def find_close_paren(ctx, s, i, sums=False):
+    """i is just after '('; returns the index of the matching ')'. The body of a here-document is passed over: a quote or
+    a ) in it closes nothing. sums: this is arithmetic, where << is a shift."""
     n = len(s)
     depth = 1
     start = i
+    waiting = []
     while i < n:
         c = s[i]
+        if c == "<" and not sums and s.startswith("<<", i):
+            m = HERE_CODE.match(s, i)
+            if m and m.lastgroup == "here":
+                waiting.append((m.group("in") or m.group("bare"), bool(m.group("dash"))))
+            i = m.end() if m else i + 2
+            continue
+        if c == "\n" and waiting:
+            for word, dash in waiting:
+                k = i + 1
+                while k <= n:
+                    e = s.find("\n", k)
+                    e = n if e < 0 else e
+                    if (s[k:e].lstrip("\t") if dash else s[k:e]) == word:
+                        i = e
+                        break
+                    k = e + 1
+            waiting = []
+            if s[i:i + 1] == "\n":
+                i += 1
+            continue
         if c == "\\":
             i += 2
             continue
@@ -189,7 +212,7 @@ def find_close_paren(ctx, s, i):
 
 def find_arith_end(ctx, s, i):
     """i is just after '$(('; returns the index of the second ')' of the closing '))'."""
-    j = find_close_paren(ctx, s, i)
+    j = find_close_paren(ctx, s, i, sums=True)
     if s[j - 1:j + 1] == "))" or (j + 1 < len(s) and s[j + 1] == ")"):
         return j + 1 if s[j + 1:j + 2] == ")" else j
     raise ParseFail("bad $((")
@@ -231,6 +254,17 @@ def scan_word_end(ctx, s, i):
     """End index of the shell word starting at i (stops at an unquoted blank or operator)."""
     n = len(s)
     start = i
+    if "[" in s[i:i + 200]:                 # NAME[1<<2]=value: the subscript is part of the word
+        j = i
+        while j < n and s[j] in NAME_CHARS:
+            j += 1
+        if j > i and s[j:j + 1] == "[":
+            depth, k = 1, j + 1
+            while k < min(n, j + 400) and depth and s[k] != "\n":
+                depth += (s[k] == "[") - (s[k] == "]")
+                k += 1
+            if not depth and "<<" in s[j:k] and (s[k:k + 1] == "=" or s[k:k + 2] == "+="):
+                i = k
     while i < n:
         c = s[i]
         if c in " \t\n;&|)":
@@ -349,13 +383,20 @@ def _join_all(ctx, s):
             else:
                 i += 2
         elif c == "'":
-            inq = True
-            i += 1
+            inq = not (i and s[i - 1] == "$")
+            i = i + 1 if inq else _ansi_end(s, i + 1)
         else:
             i += 1
     out.append(s[last:])
     ctx.tick(n)
     return "".join(out)
+
+
+def _ansi_end(s, i):
+    """The index after the quote that closes a $'...' whose text starts at i: a \\ in it takes the next character along."""
+    while i < len(s) and s[i] != "'":
+        i += 2 if s[i] == "\\" else 1
+    return i + 1
 
 
 def _join_but_comments(ctx, s):
@@ -385,8 +426,8 @@ def _join_but_comments(ctx, s):
             indq = not indq
             i += 1
         elif c == "'" and not indq:
-            inq = True
-            i += 1
+            inq = not (i and s[i - 1] == "$")
+            i = i + 1 if inq else _ansi_end(s, i + 1)
         elif c == "#" and not indq and (i == 0 or s[i - 1] in " \t\n;&|()"):
             end = s.find("\n", i)
             i = n if end < 0 else end
@@ -398,20 +439,20 @@ def _join_but_comments(ctx, s):
 
 
 # A line that ends in a backslash is joined to the next one, unless it is a comment. Whether a # starts a comment depends on
-# what comes before it (`a\ #` and `${x/ #/}` do not), and a wrong guess hides a command either way. So a command is read both
-# ways when it makes a difference, and both plain forms are judged. READING[0]: comments count. DIFFERS[0]: it mattered.
-READING = [False]
+# what comes before it (`a\ #` and `${x/ #/}` do not), and a wrong guess hides a command either way. So a command is read each
+# way that makes a difference, and every plain form is judged. READING[0]: 0 joins outside single quotes, 1 minds comments
+# too, 2 joins everywhere, for when the quotes were followed wrongly. DIFFERS[0]: it mattered.
+READING = [0]
 DIFFERS = [False]
 
 
 def strip_continuations(ctx, s):
     if "\\\n" not in s:
         return s
-    joined = _join_all(ctx, s)
-    other = _join_but_comments(ctx, s)
-    if other != joined:
+    ways = (_join_all(ctx, s), _join_but_comments(ctx, s), s.replace("\\\n", ""))
+    if ways[0] != ways[1] or ways[0] != ways[2]:
         DIFFERS[0] = True
-    return other if READING[0] else joined
+    return ways[READING[0]]
 
 
 # ---------------------------------------------------------------- escapes and decoders
@@ -3880,6 +3921,231 @@ def _w_doas(v):
     return i, []
 
 
+# Here-documents. A guard skips the body of one, because it is text for a program and not commands. Skipping a line the
+# shell runs would hide it, and bash 3.2, bash 5 and zsh do not read every construct alike, so a body is skipped only when
+# it is CERTAIN: every construct before it and around it is in HERE_CODE or HERE_QUOTED, the short list all three read the
+# same way. At the first thing that is not (doubt), nothing more is skipped, and here_more() gives further texts to
+# judge. The same goes for comments. The text itself is never changed. The same block is in every Bash guard.
+HERE_VAR = r"\$(?:[A-Za-z_]\w*|[0-9@*?$!#-](?![\w{\[])|\{[!#]?\w+(?:\[[\w@*]+\])?(?:(?::?[-=+?]|[:%#/^,])[\w./:@*,^%#+=-]*)?\})"
+HERE_SUM = r"\$\(\([\w +*/%<>-]*\)\)"
+HERE_CODE = re.compile(r"""(?P<blank>[ \t]+)|(?P<newline>\n)|(?P<joined>\\\n)|(?P<word>\\[!-~]|'[^']*'|\$'(?:[^'\\]|\\[^'])*'|"""
+                       + HERE_VAR + "|" + HERE_SUM + r"""|[^\s\\'"$`#;|&()<>]+)|(?P<space>\\[ ])|(?P<open>")|(?P<sub>\$\((?!\())"""
+                       r"""|(?P<comment>\#)|(?P<text><<<(?!<))|(?P<here><<(?P<dash>-?)[ \t]*(?:(?P<quote>['"])(?P<in>\w[\w.-]*)(?P=quote)"""
+                       r"""|(?P<bare>\w[\w.-]*))(?=[ \t\n;|&>]))|(?P<operator>[;|&]|(?<![<>])(?<![\s;|&]=)\((?!\()|\)|<(?![<(])|>(?!\())""", re.A)
+HERE_QUOTED = re.compile(r"""(?P<word>[^"\\$`]+|\\(?:.|\n)|""" + HERE_VAR + "|" + HERE_SUM + r"""|\$(?=["\s]))|(?P<close>")|(?P<sub>\$\((?!\())""", re.A)
+HERE_RUNS = re.compile(r"\\|`|\$\(")
+HERE_CLOSERS = re.compile(r"[\\'\"()]")
+HERE_GUESS = re.compile(r"<<-?[ \t]*\\?(['\"]?)([^\s'\";|&<>()]+)")
+HERE_SHELLS = re.compile(r"(?:ba|z|k|da|a|fi|c|tc|mk)?sh")
+HERE_PROGRAMS = re.compile(r"(?:python|pypy|perl|ruby|node|php|awk|osascript|deno|bun)[\w.]*", re.A)
+
+
+def here_close(text, i, stop=None):
+    """The index after the ) that closes a $( whose text starts at i, found by quotes and parentheses alone, as bash 3.2
+    does; None when there is none."""
+    depth, double = 1, False
+    while True:
+        m = HERE_CLOSERS.search(text, i)
+        if not m:
+            return None
+        c, i = m.group(0), m.end()
+        if c == "\\":
+            i += 1
+        elif c == '"':
+            double = not double
+        elif c == "'" and not double:
+            i = text.find("'", i) + 1
+            if not i:
+                return None
+        elif c in "()" and not double:
+            depth += 1 if c == "(" else -1
+            if not depth:
+                return i
+
+
+def here_agree(text, start, end, quoted):
+    """Whether bash 3.2 runs nothing else in text[start:end], the inside of a $( ) that holds a here-document. It may take
+    a ) in the body for the end. Inside "..." the rest is then quoted text, up to a quote."""
+    i = here_close(text, start)
+    if i is None or i == end:
+        return True                         # it finds no end: an error, and nothing runs
+    if i > end or not quoted:
+        return False
+    inside = True
+    for c in text[i:end]:
+        if c == '"':
+            inside = not inside
+        elif c in "\\`$" or (not inside and not (c.isalnum() or c in " .,:-_/")):
+            return False
+    return inside
+
+
+def here_tick(text, i):
+    """(the command in the `...` whose text starts at i, the index after it)."""
+    j = i
+    while j < len(text) and text[j] != "`":
+        j += 2 if text[j] == "\\" else 1
+    return re.sub(r"\\([`$\\])", r"\1", text[i:j]), min(j + 1, len(text))
+
+
+def here_runs(body):
+    """The commands in $(...) and `...` in a body whose end word is not quoted: the shell runs them to fill it in."""
+    found, i = [], 0
+    while True:
+        m = HERE_RUNS.search(body, i)
+        if not m:
+            return found
+        i = m.end()
+        if m.group(0) == "\\":
+            i += 1
+        elif m.group(0) == "`":
+            run, i = here_tick(body, i)
+            found.append(run)
+        elif not body.startswith("(", i):   # $(( 1 + $(cmd) )): go on inside it
+            j = here_close(body, i) or len(body) + 1
+            if re.search(r"\bcase\b|#|<<", body[i:j]):
+                j = len(body) + 1           # its end is not certain: the rest of the body is judged with it
+            found.append(body[i:j - 1])
+            i = j
+
+
+def here_documents(text):
+    """([document, ...], places where a comment starts, where doubt starts or None). A document is (where its << is, where
+    its end word stops, whether that is quoted, body start, body end, start of the line after it, whether it is in a $( ))."""
+    if "<<" not in text and "#" not in text:
+        return [], (), None
+    docs, comments, waiting, i, n, before, brackets = [], set(), [], 0, len(text), "newline", 0
+    stack = []                              # what is open: ('"', start) or ("$(", start of its text, in quotes, documents so far)
+    while i < n:
+        quoted = bool(stack) and stack[-1][0] == '"'
+        m = (HERE_QUOTED if quoted else HERE_CODE).match(text, i)
+        if not m:
+            break
+        kind, at, i = m.lastgroup, i, m.end()
+        if waiting and kind not in ("newline", "joined") and (kind == "sub" or "\n" in m.group(0)):
+            i = at                          # a << and its body with something open between them
+            break
+        if quoted:
+            if kind == "close":
+                stack.pop()
+                before = "word"
+            elif kind == "sub":
+                stack.append(("$(", i, True, len(docs), at))
+                before = "newline"
+            continue
+        if kind == "open":
+            stack.append(('"', at, False, len(docs), at))
+        elif kind == "sub":
+            stack.append(("$(", i, False, len(docs), at))
+            before = "newline"
+            continue
+        elif kind == "comment":
+            if before == "word":
+                continue                    # a#b
+            if before not in ("blank", "newline", "operator") or stack:
+                i = at
+                break
+            comments.add(at)
+            i = text.find("\n", at)
+            i = n if i < 0 else i
+        elif kind == "here":
+            if before not in ("blank", "newline", "operator") or brackets or text[at - 1:at] == "(":
+                i = at
+                break
+            waiting.append((at, i, m.group("in") or m.group("bare"), bool(m.group("in")), bool(m.group("dash"))))
+            kind = "word"
+        elif kind == "newline":
+            brackets = 0
+            done = []
+            for start, stop, word, bare, dash in waiting:
+                body = i
+                while i < n:
+                    e = text.find("\n", i)
+                    e = n if e < 0 else e
+                    line = text[i:e].lstrip("\t") if dash else text[i:e]
+                    if line == word:
+                        done.append((start, stop, bare, body, i, min(e + 1, n), bool(stack)))
+                        i = min(e + 1, n)
+                        break
+                    if (not bare and line.endswith("\\")) or (stack and line.startswith(word) and ")" in line):
+                        break               # a joined line, or EOF): the end is not certain
+                    i = e + 1
+            if len(done) < len(waiting):
+                i = waiting[0][0]           # one of them has no certain end
+                break
+            docs += done
+            waiting = []
+        elif kind == "operator":
+            c = m.group(0)
+            if stack and c == "(" or waiting and c in "()":
+                i = at
+                break
+            if stack and c == ")":
+                _, start, inner, had, _ = stack.pop()
+                if len(docs) > had and not here_agree(text, start, i, inner):
+                    stack.append(("$(", start, inner, had, start))
+                    break
+        elif kind == "word":
+            word = m.group(0)
+            kind = "word" if word[0] != "$" else "other"
+            if stack and re.search(r"\bcase\b", word):
+                i = at
+                break
+            if word[0] not in "\\'$":
+                brackets += word.count("[") - word.count("]")
+        before = kind if kind != "operator" or m.group(0) in ";|&" else "other"
+    if i >= n and not stack and not waiting:
+        return docs, comments, None
+    if stack:                               # what is in a $( ) or a quote that never closed as expected is not certain either
+        docs, i = docs[:stack[0][3]], min(i, stack[0][4])
+    return docs, comments, min([i] + [w[0] for w in waiting])
+
+
+def here_more(text, docs, doubt):
+    """What else to judge, beside the text without the bodies of `docs`: (lists of lines, each line a command of its own;
+    whole programs). A quote in a body can pair with one in a later command and seem to quote it. So every line from where a
+    here-document may start after `doubt` is given closed in itself: read from no quote, and from inside one."""
+    programs = []
+    for at, _, quoted, start, end, _, nested in docs:
+        programs += [] if quoted else here_runs(text[start:end])
+        if nested and any(HERE_SHELLS.fullmatch(os.path.basename(w)) for w in re.split(r"[\s|;&()]+", text[text.rfind("\n", 0, at) + 1:start])):
+            programs.append(text[start:end])
+    first = text.find("<<", doubt) if doubt is not None else -1
+    if first < 0 or "\n" not in text[first:]:
+        return [], programs
+    line = text.rfind("\n", 0, doubt) + 1
+    tail, before, k = text[line:], "", 0
+    for d in docs:
+        before, k = before + text[k:d[3]], d[5]
+    before += text[k:line]
+    plain, inside = [], []
+    rows = [r.rstrip("\r") for r in tail.split("\n")] + [r for r in re.sub(r"\\\n", " ", tail).split("\n") if "\\\n" in tail]
+    for row in dict.fromkeys(rows):
+        for start, out in (("", plain), ("'", inside), ('"', inside)):
+            if start and start not in row:
+                continue
+            quote, k = start, 0
+            while k < len(row):
+                c = row[k]
+                if c == "\\" and quote != "'":
+                    k += 1
+                elif quote:
+                    quote = "" if c == quote else quote
+                elif c in "'\"":
+                    quote = c
+                k += 1
+            out.append(start + row + ("\\" if k > len(row) else "") + quote)
+    for m in list(HERE_GUESS.finditer(text, line))[:20]:
+        header = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
+        name = next((w for w in map(os.path.basename, re.split(r"[\s|;&()]+", header)) if HERE_PROGRAMS.fullmatch(w)), None)
+        start = text.find("\n", m.end()) + 1
+        if name and start:                  # python3 <<'EOF' ... EOF reads like python3 -c '...'
+            e = re.compile(r"^[ \t]*%s[ \t\r]*$" % re.escape(m.group(2)), re.M).search(text, start)
+            flag = "-c" if name.startswith(("python", "pypy")) else "-r" if name.startswith("php") else "-e"
+            programs.append("%s %s %s" % (name, flag, "'" + text[start:e.start() if e else len(text)].replace("'", "'\\''") + "'"))
+    return [(before + "\n".join(x)).replace("<<", "< <").split("\n") for x in (plain, inside) if x], programs
+
+
 # The perl timeout idiom. macOS has no `timeout`, so scripts write perl -e 'alarm 30; exec @ARGV' CMD ARGS...,
 # which runs CMD ARGS. It is read as CMD ARGS only when it is exactly this grammar; anything else is judged
 # as perl, as before (not unwrapping is never a reason to allow):
@@ -4158,23 +4424,44 @@ def plain_result(command):
 def plain_status(command):
     """(plain form, status). status is "plain" (a non-empty plain form), "nothing" (nothing to see through),
     "unsure" (the text cannot be split into words, or part of it was unreadable and nothing else was found:
-    the caller must not read "" as "nothing there") or "gave_up" (a limit was reached). Never raises."""
-    READING[0] = DIFFERS[0] = False
+    the caller must not read "" as "nothing there") or "gave_up" (a limit was reached, or an unexpected error).
+    Never raises."""
+    if not isinstance(command, str) or "<<" not in command or len(command) > MAX_INPUT:
+        return joined_status(command)
+    # Where a here-document is not certain, the lines after it are read once more, each as a command of its own.
+    docs, _, doubt = here_documents(command)
+    text, status = joined_status(command)
+    texts = [text] if text else []
+    for rows in here_more(command, docs, doubt)[0]:
+        if status == "gave_up":
+            break
+        text, status = joined_status("\n".join(rows))
+        texts += [text] if text and text not in texts else []
+    if status == "gave_up" or not texts:
+        return "\n".join(texts), status
+    return "\n".join(texts), "plain"
+
+
+def joined_status(command):
+    """plain_status for a command whose here-documents are settled."""
+    READING[0], DIFFERS[0] = 0, False
     text, status = _plain_status(command)
     if not DIFFERS[0] or status == "gave_up":
         return text, status
-    READING[0] = True
+    texts, seen = [text] if text else [], [status]
     try:
-        other, status2 = _plain_status(command)
+        for READING[0] in (1, 2):
+            text, status = _plain_status(command)
+            if status == "gave_up":
+                return text or "\n".join(texts), status
+            seen.append(status)
+            if text and text not in texts:
+                texts.append(text)
     finally:
-        READING[0] = False
-    if status2 == "gave_up":
-        return other or text, status2
-    if text and other and other != text:
-        return text + "\n" + other, "plain"
-    if text or other:
-        return text or other, "plain"
-    return "", ("unsure" if "unsure" in (status, status2) else "nothing")
+        READING[0] = 0
+    if texts:
+        return "\n".join(texts), "plain"
+    return "", ("unsure" if "unsure" in seen else "nothing")
 
 
 def _plain_status(command):
@@ -4185,7 +4472,7 @@ def _plain_status(command):
     except (Bail, RecursionError, MemoryError):
         return "", "gave_up"
     except Exception:
-        return "", ("gave_up" if state["gave_up"] else "unsure")
+        return "", "gave_up"        # a fault in here: nobody has read the command, so it is never "nothing to see"
     if state["gave_up"]:
         return text, "gave_up"
     if text:
@@ -4240,10 +4527,8 @@ def main(argv):
             pass
         sys.stdout.write(line)
         sys.stdout.flush()
-    except (RecursionError, MemoryError):
-        return 3            # too deep or too big to read: gave up, never "nothing to see"
     except BaseException:
-        pass
+        return 3            # too deep, too big, or a fault in here: gave up, never "nothing to see"
     return 0
 
 

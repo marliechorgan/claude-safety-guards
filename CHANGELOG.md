@@ -2,12 +2,15 @@
 
 ## 0.6.5
 
-In short: two ways a command could go unjudged are closed. Upgrading is recommended for everyone.
+In short: every line the shell runs is judged, whatever the lines before it look like. Upgrading is recommended for everyone.
 
-- **Security fix: every line the shell runs is judged, whatever the line before it looks like.** The seven shell guards skip the body of a here-document, because it is text handed to a program. They found it by its marks, and some ordinary code and quoted text has the same marks without being one, so lines after it could be skipped as well. All releases so far are affected. The guards now read here-documents as the shell does: where one starts, what ends it, and which of several it is.
-  - It works the other way too: some harmless here-documents that were refused are now allowed, such as two on one line.
-  - A body that a shell reads is still judged.
-  - The reader is the same text in all seven guards. `tests/test_heredocs.py` checks that and tests it row by row. 161 new cases: 91 commands that 0.6.4 lets through, and 70 harmless ones.
+- **Security fix: how the guards read here-documents.** The seven shell guards skip the body of a here-document, because it is text handed to a program. They found it by its marks, and some ordinary code and quoted text has the same marks without being one, so lines after it could be skipped as well. All releases so far are affected.
+  - Now a body is skipped only when it is certain: everything around it is on a short list of constructs that bash 3.2, bash 5 and zsh all read the same way. The list covers everyday work, such as a file, a Python script, a commit message or a pull request text. In any doubt nothing is skipped, and each line is judged as a command of its own too.
+  - Commands inside such a body that the shell runs before it hands the body over are judged. Text that only names a command is not.
+  - The reader is the same text in the seven guards and in `lib/unmask.py`. `tests/test_heredocs.py` checks that, and tests it row by row.
+  - What it costs: a harmless body can be refused if it holds a dangerous command as a line of its own and an unusual construct comes before it.
+- **The second look is not put off by what comes before a command** either: an apostrophe in a here-document, an escaped quote in a `$'...'` word or a shift in a subscript no longer stops it from re-spelling the rest. An unexpected error in the library counts as "could not check", so the command is refused. New cases with 116 odd openings.
+- `git-guard`, `icloud-walk-guard` and `egress-guard` find the end of a `$( )` by its quotes, `listen-bind-guard` looks inside one in double quotes, and `config-guard` and `credential-guard` judge a text they cannot read as a whole line by line.
 - **A second look that breaks is a refusal, `[second-look-broke]`.** When the library that re-spells a command, or a guard judging the plain spelling, ended in an error, the first look's allow used to stand and the log got a `break` row. Now the command is refused and the row is still written. Nobody has looked for the disguise at that point. An ordinary command that never needs the second look is not affected. If it happens to every command, the message says how to repair or switch off the plugin.
 - The tests take less time: cases are judged several at once (`tests/run_cases.py -j N`), and on GitHub a newer push replaces the older one's run. No test was dropped.
 

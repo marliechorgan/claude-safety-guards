@@ -381,6 +381,12 @@ def skip_reason(stage, text):
     if stage in TAIL_STAGES and "<<" in text and "\n" in text:
         return ("the stage appends text after the here-document's closing line, so the shell never sees the "
                 "delimiter alone on its line (the disguised command would not run)")
+    if stage == "env-prefix" and re.match(r"[A-Za-z_]\w*\[[^\]]*\]=", text):
+        return "a prefix before an assignment is one more assignment: there is no command for it to hide"
+    if stage == "heredoc-sh" and re.search(r"^EOF$", text, re.M):
+        return "the stage ends its here-document with EOF, and the command holds that line itself: the disguise cuts it in two"
+    if "\\<<" in text:
+        return "the test reads \\<<EOF as one word; the shell reads \\< and a redirection, and so does the library"
     if stage in ("redirect-prefix", "env-prefix") and starts_compound(text):
         return ("a prefix before a compound command or function definition is a syntax error in the shell, "
                 "so the disguised command would not run")
@@ -526,6 +532,12 @@ CONSTRUCTS = [
     ('# in ${ / }', 'echo ${x/ #/}; {rm,-r\\\nf,~/Documents}', 'echo ${x/ #/}; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
     ('# in ${ :- }', 'echo ${x:- #}; {rm,-r\\\nf,~/Documents}', 'echo ${x:- #}; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
     ('# in [[ ]]', '[[ a =~ \\ # ]]; {rm,-r\\\nf,~/Documents}', '[[ a =~ \\ # ]]; {echo,-r\\\nf,x}', ["rm", "-rf", "~/Documents"]),
+    ("an escaped quote in $'...'", "echo $'a\\' #'; {rm,-r\\\nf,~/Documents}", "echo $'a\\' #'; {echo,-r\\\nf,x}", ["rm", "-rf", "~/Documents"]),
+    ("an apostrophe in a body", "cat <<A\nit's\nA\n{rm,-r\\\nf,~/Documents}", "cat <<A\nit's\nA\n{echo,-r\\\nf,x}", ["rm", "-rf", "~/Documents"]),
+    ("an apostrophe in a body in $( )", "echo \"$(cat <<'A'\nit's\nA\n)\"; {rm,-rf,~/Documents}", "echo \"$(cat <<'A'\nit's\nA\n)\"; {echo,x}",
+     ["rm", "-rf", "~/Documents"]),
+    ("a shift in a subscript", "a[1<<n]=1\n{rm,-rf,~/Documents}\nn", "a[1<<n]=1\n{echo,x}\nn", ["rm", "-rf", "~/Documents"]),
+    ("a doubtful here-document", "echo `true`; cat <<A\nit's\nA\n{rm,-rf,~/Documents}", "echo `true`; cat <<A\nit's\nA\n{echo,x}", ["rm", "-rf", "~/Documents"]),
     ("function with arguments", 'f(){ rm -rf "$1"; }; f ~/Projects/app', 'f(){ echo "$1"; }; f ~/Projects/app',
      ["rm", "-rf", "~/Projects/app"]),
     ("for loop over a literal list", "for p in ~/Projects/a ~/Projects/b; do rm -rf $p; done",
@@ -591,6 +603,8 @@ def run_constructs():
     for name, hidden, twin, target in CONSTRUCTS:
         got = TIMER.call(hidden)
         segs = segments(tokens(got) or [])
+        if tokens(got) is None:                 # an odd quote in a body or a comment: line by line, as the guards read it
+            segs = [s for row in got.split("\n") for s in segments(tokens(row) or [])]
         see = bool(got) and any(s[:len(target)] == target or s == target for s in segs)
         tw = TIMER.call(twin)
         # harmless twin: left alone ("" = nothing was seen through), or rewritten without the target command
@@ -1128,6 +1142,32 @@ def glue_bad(word):
     return False
 
 
+def run_faults():
+    print("")
+    print("3j2. FAULTS: an unexpected error in the library is \"gave up\" (the wrapper refuses), never \"nothing to see\"")
+    real, fd = um.r_scope, None
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            fd = fh.name
+            json.dump({"tool_name": "Bash", "tool_input": {"command": "{echo,a}"}}, fh)
+        for what in (ValueError, KeyError, AssertionError):
+            def broken(*_a, _e=what):
+                raise _e("planted")
+            um.r_scope = broken
+            got = um.plain_status("{rm,-rf,~/Documents}")[1]
+            rc = um.main(["unmask.py", "--payload", fd])
+            sys.stderr = sys.__stderr__
+            print("  planted %-16s status %-8s exit %s" % (what.__name__, got, rc))
+            if got != "gave_up" or rc != 3:
+                fail("a planted %s gives status %r and exit %s, not \"gave_up\" and 3" % (what.__name__, got, rc))
+    finally:
+        um.r_scope = real
+        if fd:
+            os.remove(fd)
+    if um.plain_status("echo 'open")[1] != "unsure":
+        fail("a line with an unclosed quote must stay \"unsure\"")
+
+
 def run_quote_strip(bash):
     print("")
     print("3k. QUOTE-STRIPPING READER (addendum): $NAME followed by a quote is written ${NAME} in re-spelled words")
@@ -1590,6 +1630,7 @@ def main():
     run_recovery()
     run_traps()
     run_limits()
+    run_faults()
     run_quote_strip(bash)
     run_body_recovery()
     run_left_alone(allow)

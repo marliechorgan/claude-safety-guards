@@ -17,7 +17,8 @@ Time on the clock is never a reason to refuse: on a busy machine a guard waits f
 What is limited is work, 20 s of processor time for each guard and for the library. One backstop, 570 s, is there for a
 guard that hangs without working; it is just inside the 600 s Claude Code gives a hook with no timeout of its own.
 
-Children are reached through pipes, so no temp folder is needed and a full disk changes nothing. The Python in the
+Children are reached through pipes, so no temp folder is needed and a full disk changes no answer, with one exception:
+a command that is judged in pieces (one with a $( ) or the like) needs an unnamed file and is refused then. The Python in the
 guards is compiled for each call and never kept: a stored copy would be one more file an agent could change.
 CONTRACT.md, "One program for several guards", has the rules.
 """

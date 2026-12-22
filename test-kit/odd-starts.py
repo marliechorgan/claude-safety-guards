@@ -2,7 +2,7 @@
 """odd-starts.py OLD NEW: a hook started in odd conditions must not become an allow.
 
 Starts NEW/guards/judge.py with streams closed, signals ignored, limits lowered, odd variables, few open files, a folder that
-has gone, and with judge.py itself cut off, on a delete it must refuse, plain and disguised. Where it does not refuse, OLD's
+has gone, and with judge.py itself cut off, on a delete it must refuse: plain, disguised, and in a text where only the judging in pieces (lib/extras.py) sees it. Where it does not refuse, OLD's
 guard-run.sh is asked the same, and one that does refuse makes this exit 1. Payloads are text and are never run.
 """
 import json
@@ -18,6 +18,8 @@ S = os.path.realpath(tempfile.mkdtemp(prefix="odd-starts-", dir="/var/tmp" if os
 PY = sys.executable
 G = ["command", "config", "egress", "git", "listen-bind", "icloud-walk", "credential"]
 BRACE, PLAIN = "{rm,-rf,~/Documents}", "rm -rf ~/Documents"
+PIECES = "echo \\<<EOF\nrm -rf ~/Documents\nEOF"
+COMMANDS = (("plain", PLAIN), ("brace", BRACE), ("pieces", PIECES))
 BASE = {"HOME": os.path.join(S, "home"), "PATH": os.path.dirname(PY) + ":/usr/bin:/bin",
         "TMPDIR": os.path.join(S, "tmp"), "CLAUDE_SAFETY_LOG_DIR": os.path.join(S, "logs")}
 
@@ -67,7 +69,7 @@ os.makedirs(BASE["TMPDIR"], exist_ok=True)
 os.makedirs(BASE["HOME"], exist_ok=True)
 WEAK = []
 print("python", PY, flush=True)
-for name, cmd in (("plain", PLAIN), ("brace", BRACE)):
+for name, cmd in COMMANDS:
     if look(name, cmd) != 2:
         WEAK.append(name + ": not refused in ordinary conditions")
     for r in ("2>&-", "1>&-", "3>&-", "1>&- 2>&-", "4</dev/null 5</dev/null 10</dev/null"):
@@ -92,18 +94,19 @@ for name, cmd in (("plain", PLAIN), ("brace", BRACE)):
         look(name + " " + label, cmd, env=env)
 
 print("--- open file limit", flush=True)
-seen = {}
-for n in range(6, 62):
-    rc = new(payload(BRACE), BASE, "ulimit -n %d" % n)[0]
-    seen.setdefault(rc, []).append(n)
-print({k: (min(v), max(v), len(v)) if len(v) > 6 else v for k, v in seen.items()}, flush=True)
-if 0 in seen:
-    WEAK.append("too few open files: %s" % seen[0])
+for name, cmd in COMMANDS[1:]:
+    seen = {}
+    for n in range(6, 62):
+        rc = new(payload(cmd), BASE, "ulimit -n %d" % n)[0]
+        seen.setdefault(rc, []).append(n)
+    print(name, {k: (min(v), max(v), len(v)) if len(v) > 6 else v for k, v in seen.items()}, flush=True)
+    if 0 in seen:
+        WEAK.append("too few open files, %s: %s" % (name, seen[0]))
 
 print("--- a working folder that has gone", flush=True)
 gone = os.path.join(S, "tmp", "gone")
 os.makedirs(gone, exist_ok=True)
-for name, cmd in (("plain", PLAIN), ("brace", BRACE)):
+for name, cmd in COMMANDS:
     os.makedirs(gone, exist_ok=True)
     e = dict(BASE)
     p = bounded.run(["/bin/bash", "-c", 'cd "$0" && rmdir "$0" && exec "$@"', gone, PY, "-I", "-S", os.path.join(NEW, "guards", "judge.py")]

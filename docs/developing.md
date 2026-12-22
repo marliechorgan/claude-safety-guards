@@ -68,7 +68,7 @@ Only exit code 2 counts as a refusal. A guard that ran out of time is asked agai
 
 `test-kit/shadow-hook.sh` has another copy of the plugin judge some of your real calls, and only records. It never decides a call. To keep the cost down it judges one call in ten, and any call the live guards refused; while the machine is busy (a load of 80 or more) it notes the call as skipped.
 
-It needs a folder nobody edits, holding `guards/`, `lib/` and `test-kit/` of the release you are trying. Then add a hook of your own beside the ones that decide:
+It needs a folder nobody edits, a copy of the whole repository at the release you are trying. Then add a hook of your own beside the ones that decide:
 
 ```json
 {"matcher": "Bash|Monitor",
@@ -82,6 +82,6 @@ The first path is the log of the guards that decide, the second the folder for i
 python3 test-kit/shadow.py report ~/.local/state/claude-safety/ledger.jsonl --shadow ~/.local/state/swarm-shadow
 ```
 
-It exits 1 when a call refused live was allowed by the new copy, and says so when fewer than 2,000 calls were compared. Calls that were skipped, killed, or refused live but not judged are counted apart: they are not agreement. Remove the hook afterwards; `setup.sh doctor` reports it until you do.
+It compares only calls that the live guards judged in the copy's own version, and exits 1 when a refusal of theirs was lost. The bar is 2,000 compared calls and none lost. Calls that were skipped, killed, judged by another version, or refused live but not judged are counted apart: they are not agreement. Give the hook the live guards' own settings file (`CLAUDE_SAFETY_CONFIG`), `PATH` and `TMPDIR`, or a difference may be theirs. Remove the hook afterwards; `setup.sh doctor` reports it until you do.
 
 How a guard must behave (exit codes, messages, time budget, logging) is in [CONTRACT.md](../CONTRACT.md).

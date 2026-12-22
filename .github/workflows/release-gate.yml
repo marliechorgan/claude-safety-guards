@@ -1,0 +1,30 @@
+name: release-gate
+# The last release against this one, case by case: nothing refused before may be allowed now, unless it is meant. Linux only.
+on:
+  push:
+    branches: [ci/release-gate]
+permissions:
+  contents: read
+concurrency:
+  group: release-gate
+  cancel-in-progress: true
+jobs:
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 8/8]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: v0.6.3
+          path: base
+      - name: Answers of both
+        run: |
+          python3 test-kit/compare-runners.py run base --runner guard-run --out old.jsonl --part "${{ matrix.part }}" --disguised 3000 --workers 4 --seconds 1500
+          python3 test-kit/compare-runners.py run . --runner guard-run --out new.jsonl --part "${{ matrix.part }}" --disguised 3000 --workers 4 --seconds 1500
+      - name: Every difference
+        run: python3 test-kit/compare-runners.py diff old.jsonl new.jsonl --show 400

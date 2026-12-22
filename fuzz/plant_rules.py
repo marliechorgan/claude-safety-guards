@@ -1,5 +1,9 @@
-"""plant_rules.py ROOT TOP: two copies of ROOT with a fault in git-guard. TOP/alarm refuses `git status` and long calls; TOP/loss allows what holds
-a << or no plain `reset --hard`. The lists must go red on them."""
+"""plant_rules.py ROOT TOP: two copies of ROOT with a planted fault.
+TOP/alarm: git-guard also refuses `git status` and calls over 9,000 characters.
+TOP/loss: git-guard allows what holds a << or no plain `reset --hard`, and judge.py judges no command in pieces, for any guard. The
+second part is needed, because the pieces find what git-guard's own rules lost; it also makes the other guards lose refusals, so a
+check that is to see git-guard's loss has to look for git-guard by name.
+The lists must go red on them."""
 import os
 import shutil
 import sys

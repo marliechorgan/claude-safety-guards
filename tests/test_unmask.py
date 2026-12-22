@@ -947,14 +947,21 @@ def run_endings(bash):
     print("")
     print("3g. TOLERATED ENDINGS: a lone backslash, a trailing && || | or an open here-document")
     print("    do not switch the second look off")
-    pairs = []
+    pairs, unsplit = [], set()
     for c in bash:
         if "\n" in c or "CLAUDE_GUARD_OVERRIDE" in c:
+            continue
+        if tokens(c) is None:               # shlex, not the library, cannot split it: a quote left open, or quotes in a quoted $( )
+            unsplit.add(c)
             continue
         for name, d in kit.variants(c):
             if "\n" in d or name in OUTSIDE_PASS_MARK or skip_reason(name, c) or plain_form(d) == "":
                 continue
+            if tokens(plain_form(d)) is None:
+                fail("%s: the plain form does not split into words, but the command does: %r -> %r" % (name, c[:70], plain_form(d)[:70]))
+                continue
             pairs.append((name, c, d))
+    print("    left out: %d commands that this test's own word splitter cannot split, disguised or not" % len(unsplit))
     in_fixed_order(pairs, 20261207)
     chosen, seen = [], {}
     for name, c, d in pairs:      # several stages: at most 6 commands per stage
@@ -1373,8 +1380,11 @@ def run_left_alone(allow):
         if not explained(c):
             plain_touched.append(c)
         toks = tokens(c)
-        if toks is None:
-            rest_bad.append((c, got, "original does not tokenise"))
+        if toks is None:                    # shlex cannot split it, so its words cannot be looked for: it must have a stated reason
+            if explained(c) and tokens(got) is not None:
+                by_design += 1
+            else:
+                rest_bad.append((c, got, "original does not tokenise"))
             continue
         ok, reason = recovers(segments(toks, c), got)
         if ok:

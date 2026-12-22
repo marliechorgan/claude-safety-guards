@@ -3,16 +3,16 @@ name: everything
 # guards/guard-run.sh (one program for each guard, for hooks wired by hand and the way back). The last job is red unless every other
 # job ended in success: a skipped or cancelled job is not a pass.
 # Five macOS machines are the narrow place, so there judge.py is asked everything and guard-run.sh one eighth of the cases, another eighth
-# each round; on Linux both are asked everything. Each job stands on its own, so one that the machine or the network broke can run again on
+# each round, or all of them when something that only it uses has changed (fuzz/plan.py); on Linux both are asked everything. Each job stands on its own, so one that the machine or the network broke can run again on
 # this commit (gh run rerun --job); the verdict then runs again too.
 on:
   push:
-    branches: [ci/release-round]
+    branches: [ci/release-round, ci/round-2]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: everything
+  group: everything-${{ github.ref }}
   cancel-in-progress: true
 defaults:
   run:
@@ -59,7 +59,7 @@ jobs:
           git worktree add -q "$RUNNER_TEMP/old" "$LAST"
           python3 fuzz/same_code.py . "$RUNNER_TEMP/old"
       - name: What is taken over from the last round, and what is not
-        run: python3 fuzz/test_reuse.py
+        run: python3 fuzz/test_reuse.py && python3 fuzz/test_plan.py
   cases-linux:
     name: 2 nothing the last release refuses is allowed, ubuntu
     strategy:
@@ -102,15 +102,36 @@ jobs:
           name: ${{ matrix.kind }}-ubuntu-latest-${{ strategy.job-index }}
           path: "*.jsonl*"
           overwrite: true
-  runners-macos:
-    name: 2 guard-run.sh refuses what judge.py refuses, macos, one eighth
-    runs-on: macos-latest
-    timeout-minutes: 90
+  plan:
+    name: 2 how much guard-run.sh is asked on macOS
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      parts: ${{ steps.plan.outputs.parts }}
     steps:
       - uses: actions/checkout@v4
-      - name: Answers of both ways, one eighth of the cases, another one each round
+        with: {fetch-depth: 0}
+      - id: plan
         run: |
-          PART="$((GITHUB_RUN_NUMBER % 8 + 1))/8"; echo "part $PART" | tee -a "$GITHUB_STEP_SUMMARY"
+          git worktree add -q "$RUNNER_TEMP/old" "$LAST"
+          PARTS="$(python3 fuzz/plan.py "$RUNNER_TEMP/old" "$GITHUB_RUN_NUMBER")"
+          echo "$PARTS" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "parts=$PARTS" >> "$GITHUB_OUTPUT"
+  runners-macos:
+    name: 2 guard-run.sh refuses what judge.py refuses, macos
+    needs: [plan]
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Answers of both ways, this eighth of the cases
+        run: |
           for side in "judge new-judge" "guard-run new-run"; do
             set -- $side
             python3 test-kit/compare-runners.py run . --runner $1 --out $2.jsonl --part "$PART" --disguised 400 --workers 2 --seconds 5000 | tee $2.txt
@@ -392,7 +413,7 @@ jobs:
           exit $bad
   verdict:
     name: 9 every job finished and is green
-    needs: [checks, same-code, cases-linux, cases-macos, runners-macos, planted-loss, random, rows, damaged, ordinary, controls, longest, installer]
+    needs: [checks, same-code, cases-linux, cases-macos, plan, runners-macos, planted-loss, random, rows, damaged, ordinary, controls, longest, installer]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

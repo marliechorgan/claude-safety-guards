@@ -1687,16 +1687,30 @@ def compute(data):
                 return p
         return None
 
+    def temporary(d):
+        # A folder the system empties by itself
+        tmp = resolve(os.environ.get("TMPDIR") or "/tmp") or "/tmp"
+        if under_eq(d, tmp):
+            return True
+        if under_eq(d, os.path.expanduser("~")) or (session_cwd and under_eq(d, session_cwd)):
+            return False
+        return any(under_eq(d, x) for x in ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"))
+
     def taken_out(srcs, dest):
         # A file or folder that leaves a protected folder is gone from it, as after a delete. A destination that cannot be
         # worked out is left alone, and so is a move from one protected folder to another place in one.
         d = resolve(dest) if dest else None
+        home = os.path.expanduser("~")
+        if d and any(under_eq(d, os.path.join(home, x)) for x in (".Trash", "Downloads")):
+            return None                         # the Trash is the safer delete, and Downloads is where things are sorted from
         if d is None or any(below_guarded(f) or (self_or_ancestor(f, False) or "").rstrip("/").lower() not in HOMES | {""} for f in link_forms(d, dest)):
             return None
         for s in srcs:
             for sp in spellings(s):
                 r = resolve(sp)
                 p = below_guarded(literal_prefix(r) if is_pattern(r) else r, is_pattern(r)) if r and under_guarded(r) else None
+                if p and p.rstrip("/").lower() == os.path.join(home, "Desktop").lower() and not temporary(d):
+                    continue                    # a screenshot from the desktop into a project is ordinary work
                 if p:
                     return ("MOVED_OUT", "`mv` taking %s out of a protected folder (%s)" % (r, p))
         return None

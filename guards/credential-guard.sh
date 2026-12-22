@@ -756,11 +756,15 @@ class Ctx(object):
         self.written = {} if written is None else written   # file written from a heredoc body -> body
         self.links = {} if links is None else links         # a file's second name, given in this command -> its first names
         self.used = used                                    # inside a $(...) whose text is used, not printed
+        self.trace = False                                  # after set -x or set -v: what a sourced file sets is printed
+        self.own = False                                    # the command is a program of the project, ./x or scripts/x
         self.pending_cd = None
 
     def child(self, used=False):
         # a subshell: sees the parent's cwd and variables, and its cd does not leak back
-        return Ctx(self.cwds, self.env, self.written, self.links, self.used or used)
+        c = Ctx(self.cwds, self.env, self.written, self.links, self.used or used)
+        c.trace = self.trace
+        return c
 
 
 
@@ -860,8 +864,11 @@ def judge_word(w, ctx, verb, copying=False):
     for t in brace_expand(text):
         found = [r for r in (classify_linked(p, ctx) for p in places(t, ctx)) if r]
         if not found and not ctx.cwds and var_value(t, ctx.env):
-            found = [classify_read(os.path.normpath(os.path.join(HOME, var_value(t, ctx.env))))]    # .ssh/id_rsa after cd "$X"
+            r = classify_read(os.path.normpath(os.path.join(HOME, var_value(t, ctx.env))))          # .ssh/id_rsa after cd "$X"
+            found = [r] if r else []
         r = found[0] if found else tail_hit(t) if not paths_of(t, ctx) else None
+        if not r and not ctx.cwds and var_value(t, ctx.env):
+            r = tail_hit("$X/" + "/".join([p for p in var_value(t, ctx.env).split("/") if p not in ("", ".", "..")][-2:]))      # sub/.ssh/id_rsa, wherever that is
         if r and not (r[0] == SECRET and (copying or ctx.used)):
             add(r[0], r[1], verb)
 
@@ -903,11 +910,13 @@ def root_paths(words, ctx):
 
 CAT_LIKE = {"cat", "tac", "head", "tail", "less", "more", "most", "bat", "batcat", "nl", "strings", "xxd", "hexdump",
             "od", "base64", "b64encode", "uuencode", "cut", "sort", "uniq", "paste", "column", "fold", "fmt", "rev",
-            "plutil", "diff", "cmp", "vimdiff", "pr", "expand", "unexpand", "tee_", "gzip", "bzip2", "xz", "zstd"}
+            "plutil", "diff", "cmp", "vimdiff", "pr", "expand", "unexpand", "tee_", "gzip", "bzip2", "xz", "zstd",
+            "iconv", "shuf", "gshuf", "comm", "join", "look", "zcat", "gzcat", "zless", "zmore", "bzcat", "xzcat", "zstdcat", "colrm", "col", "tsort", "ptx", "hd"}
 VALOPTS = {"head": {"-n", "-c", "--lines", "--bytes"}, "tail": {"-n", "-c", "--lines", "--bytes"},
            "cut": {"-d", "-f", "-c", "-b"}, "sort": {"-k", "-t", "-o", "-S", "-T"}, "strings": {"-n", "-t", "-e"},
            "xxd": {"-l", "-s", "-c", "-g", "-o"}, "hexdump": {"-n", "-s", "-e", "-f"},
            "od": {"-N", "-j", "-t", "-A", "-w"}, "column": {"-s", "-c", "-o"}, "fold": {"-w"},
+           "iconv": {"-f", "-t", "-o"}, "shuf": {"-n", "-o", "-i"}, "join": {"-1", "-2", "-t", "-o", "-a", "-v", "-e", "-j"},
            "less": {"-p", "-P"}, "nl": {"-b", "-n", "-w", "-s", "-v", "-i", "-d", "-f", "-h", "-l"},
            "pr": {"-l", "-w", "-h", "-o"}, "base64": {"-b", "-o", "-w"}}
 GREPS = {"grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack"}
@@ -917,6 +926,15 @@ GREP_VAL = {"-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file"
 SCRIPTERS = {"sed", "gsed", "awk", "gawk", "mawk", "jq", "yq"}
 FILTERS = CAT_LIKE | GREPS | SCRIPTERS | {"tr", "tee", "dd", "iconv"}      # pass what they read on to stdout
 PRINTERS = {"echo", "printf", "print"}
+# These print an argument they are given, or a part of it.
+ARG_PRINTERS = PRINTERS | {"basename", "dirname", "expr", "seq", "figlet", "banner", "cowsay", "yes", "realpath", "readlink"}
+# Programs that are given a key to use, to look at from outside or to keep, and do not show it. Any other program called by its plain name
+# that gets a key file as an operand is taken to read it.
+KEY_USERS = set("""ssh sftp ssh-add ssh-agent ssh-keygen ssh-keyscan ssh-copy-id autossh mosh sshfs sshpass keychain puttygen chmod chown chgrp chflags xattr getfacl setfacl
+    lsattr chattr ls exa eza lsd tree stat file test [ [[ git jj rm unlink trash srm shred touch mkdir rmdir du df find fd realpath readlink basename dirname echo printf print
+    open code cursor subl zed idea security gpg gpg2 gpgconf openssl age sops md5 md5sum shasum sha1sum sha256sum sha512sum b2sum cksum sum wc cd pushd source . export
+    set unset trap true false alias ln gln link mv gmv kubectl oc helm docker podman gh glab aws gcloud az oci doctl flyctl fly op bw vault pass ansible ansible-playbook ansible-vault
+    terraform tofu packer pulumi vagrant chezmoi stow restic borg duplicity certutil keytool sudo which type command hash wait""".split())
 COPY_READERS = {"cp", "gcp", "install", "ginstall", "rsync", "ditto", "scp"}
 COPY_VAL = {"cp": {"-t", "--target-directory", "-S", "--suffix"}, "scp": {"-i", "-F", "-o", "-P", "-l", "-c", "-J", "-S", "-D"},
             "rsync": {"-e", "--rsh", "--exclude", "--include", "--filter", "-f", "--backup-dir", "--exclude-from",
@@ -941,15 +959,22 @@ def hides_values(verb, args):
     if verb in GREPS:
         quiet, only, pats = grep_parts(verb, args)[:3]
         return quiet or bool(only and pats and all(NAME_PATTERN.match(p) for p in pats))
-    if verb == "cut":
+    if verb in ("head", "ghead", "tail", "gtail"):
+        return bool(re.match(r" (?:-[nc] ?|--(?:lines|bytes)[= ])0 ", line))
+    if verb == "cut":                           # one -d and one -f: with two, the last would count
         return bool(re.search(r" (?:-d ?|--delimiter[= ])= ", line) and re.search(r" (?:-f ?|--fields[= ])1 ", line)
-                    and "--complement" not in ts)
+                    and len(re.findall(r" (?:-d|--d)", line)) == 1 and len(re.findall(r" (?:-f|--f)", line)) == 1
+                    and not re.search(r" (?:--c|-[cb]|--b|--o)", line))
     if verb in ("sed", "gsed"):
+        if sum(t.startswith(("-e", "--e", "-f", "--f")) for t in ts) > 1:
+            return False
         script = next((ts[k + 1] for k, t in enumerate(ts[:-1]) if t in ("-e", "--expression")), None)
         return bool(SED_MASK.match(script or next((t for t in ts if not t.startswith("-")), "")))
     if verb.endswith("awk"):
         prog = next((t for t in ts if "{" in t), "")
         rest = re.sub(r"length\(\$\d+\)|\$\d+\s*[!=]=\s*\"\"", "", prog)
+        if len(re.findall(r" -F| --f| -v| --a| -f", line)) != 1 or re.search(r"\bFS\b|\bsplit\b|\bRS\b", line):
+            return False                        # another separator would count instead
         return bool(re.search(r" -F ?= ", line) and re.fullmatch(r"[^{}]*\{[^{}]*\}\s*", rest)
                     and set(re.findall(r"\$\w*", rest)) == {"$1"} and not re.search(r"\bprint\s*(?:[;}]|\Z)", rest))
     return False
@@ -958,7 +983,16 @@ def hides_values(verb, args):
 def passes_on(verb, args):
     # True when the command writes what it reads to stdout
     if verb == "xargs":
-        return all(a.text.startswith("-") or a.text in PRINTERS for a in args[:1])
+        k = 0
+        while k < len(args) and args[k].text.startswith("-"):
+            t = args[k].text
+            if t in ("-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a", "-R", "-S"):
+                k += 1
+            elif not re.fullmatch(r"-0|-r|-x|--null|--no-run-if-empty|-[InPLsdERS].+", t):
+                return True                     # -t and -p print the command, and one that is not known may
+            k += 1
+        name = os.path.basename(args[k].text) if k < len(args) else "echo"
+        return name in ARG_PRINTERS or name in FILTERS or name in SHELLS or name in ("env", "sudo", "time", "nohup", "test", "xargs") or bool(INTERPRETER.match(name)) or "$" in name
     return verb in FILTERS
 
 
@@ -1006,14 +1040,26 @@ def grep_parts(verb, args):
             continue
         if t.startswith("-") and len(t) > 1 and not args[k].quoted:
             letters = t[1:]
+            cut = next((n for n, c in enumerate(letters) if c in "efmABCdD"), None)      # the rest of the word belongs to this letter
+            if cut is not None and letters[cut] in "ef":
+                explicit = True
+                rest, letters = letters[cut + 1:], letters[:cut]
+                only, quiet = only or "o" in letters, quiet or any(c in short_quiet for c in letters)
+                if rest:
+                    pats.append(rest)
+                    k += 1
+                else:
+                    pats += [args[k + 1].text] if k + 1 < len(args) else []
+                    k += 2
+                continue
+            if cut is not None and cut < len(letters) - 1:
+                letters = letters[:cut + 1]
+                only, quiet = only or "o" in letters, quiet or any(c in short_quiet for c in letters)
+                k += 1
+                continue
             only = only or "o" in letters
             if any(c in short_quiet for c in letters):
                 quiet = True
-            if letters[-1] == "e" and k + 1 < len(args):
-                explicit = True
-                pats.append(args[k + 1].text)
-                k += 2
-                continue
             if len(letters) > 1 and letters[-1] in "mABC" and k + 1 < len(args):
                 k += 2
                 continue
@@ -1163,6 +1209,9 @@ def do_curl(verb, args, ctx):
     DATA = ("-d", "--data", "--data-binary", "--data-ascii", "--json", "--data-urlencode")
     FILEOPT = ("-T", "--upload-file", "--post-file", "--body-file")
     FORM = ("-F", "--form", "--form-string")
+    for a in args:
+        if a.text.lower().startswith("file:"):
+            judge_word(word(re.sub(r"(?i)^file:(//(localhost)?)?", "", a.text)), ctx, verb)
     for k, a in enumerate(args):
         t, val = a.text, None
         if k + 1 < len(args) and t in DATA + FILEOPT + FORM:
@@ -1250,6 +1299,16 @@ def judge_command(verb, args, ctx, stdin_body, depth):
         ctx.pending_cd = [os.path.normpath(v)] if v.startswith("/") else [
             os.path.normpath(os.path.join(c, v)) for c in (ctx.cwds or [SESSION_CWD])]
         return
+    if verb == "set":
+        for k2, a in enumerate(args):
+            m = re.fullmatch(r"([-+])([A-Za-z]*)", a.text)
+            if m and (re.search("[xv]", m.group(2)) or m.group(2).endswith("o") and [x.text for x in args[k2 + 1:k2 + 2]] in (["xtrace"], ["verbose"])):
+                ctx.trace = m.group(1) == "-"
+        return
+    if verb in ("source", "."):
+        for a in args[:1] if ctx.trace else ():
+            judge_word(a, ctx, verb)
+        return
     if verb == "popd":
         ctx.cwds = []
         return
@@ -1262,6 +1321,9 @@ def judge_command(verb, args, ctx, stdin_body, depth):
             if re.match(r"-[A-Za-z]*c[A-Za-z]*\Z", a.text) and k2 + 1 < len(args):
                 c = args[k2 + 1].text
                 break
+        if c is None and any(re.fullmatch(r"-[A-Za-z]*[xv][A-Za-z]*", a.text) for a in args):
+            for w in operands(args, {"-o", "-O"})[:1]:
+                judge_word(w, ctx, verb)        # sh -x .env
         if c is not None:
             scan(c, ctx.child(), depth + 1)
         elif stdin_body is not None:
@@ -1323,12 +1385,30 @@ def judge_command(verb, args, ctx, stdin_body, depth):
     if verb == "find":
         do_find(args, ctx, depth)
         return
+    if verb in KEY_USERS or ctx.own or not re.fullmatch(r"[A-Za-z][\w.+-]*", verb):
+        return
+    for k2, a in enumerate(args):
+        if a.text.startswith("-") or (k2 and args[k2 - 1].text.startswith("-") and args[k2 - 1].text != "--" and "=" not in args[k2 - 1].text):
+            continue                            # an option, or what may be its value: -i ~/.ssh/id_rsa
+        for t in brace_expand(a.text):
+            for p in paths_of(t, ctx):
+                r = classify_linked(p, ctx)
+                if r and r[0] != SECRET and classify_read(os.path.dirname(p)):       # a file in the folder, not the folder
+                    add(r[0], r[1], verb)
 
 
 def head_name(words):
     # the command a statement runs, by a quick look past assignments and wrappers ("" when there is none)
     return next((b for b in (os.path.basename(w.text) for w in words)
                  if b != "env" and b not in WRAPPERS and not re.match(r"[A-Za-z_]\w*\+?=", b)), "")
+
+
+def prints_arguments(head, words):
+    # Whether the text of a $(...) among its words ends up on the screen: echo, a filter's program, or code that prints
+    if head in ARG_PRINTERS or head in SCRIPTERS:
+        return not any(re.match(r"-[a-zA-Z]*i|--in-place", w.text) for w in words[1:]) if head in SCRIPTERS else True
+    return (head in SHELLS or bool(INTERPRETER.match(head)) or head == "php") and any(re.fullmatch(r"-[A-Za-z]*[cerE]|--eval", w.text) for w in words) \
+        and any(w.subs and re.search(r"\b(echo|printf|print|puts|say|console\.log|write)\b", w.text) for w in words)
 
 
 LAST = []      # the last command run_statement judged: [verb, args]
@@ -1338,7 +1418,7 @@ def run_statement(words, redirs, ctx, stdin_body, piped_text, depth):
     head0 = head_name(words)
     for w in words:
         for sub in w.subs:
-            scan(sub, ctx.child(used=head0 not in PRINTERS), depth + 1)
+            scan(sub, ctx.child(used=not prints_arguments(head0, words)), depth + 1)
     for op, fd, tw in redirs:
         for sub in tw.subs:
             scan(sub, ctx.child(used=bool(head0) and head0 not in FILTERS), depth + 1)
@@ -1419,6 +1499,7 @@ def run_statement(words, redirs, ctx, stdin_body, piped_text, depth):
         if hv and not re.search(r"\s", hv):
             head = word(hv)
             rest = [head] + rest[1:]
+    ctx.own = "/" in head.text and not head.text.startswith(("/usr/", "/bin/", "/sbin/", "/opt/"))
     judge_command(os.path.basename(head.text), rest[1:], ctx, stdin_body, depth)
     LAST[:] = [os.path.basename(head.text), rest[1:]]
 
@@ -1450,6 +1531,11 @@ def scan(text, ctx, depth=0):
                 gone = drop_secret(pipe_start, len(FINDINGS))
                 for p in places(into[-1], ctx):
                     ctx.links.setdefault(link_key(p), []).extend(g for g in gone if g.startswith("/"))
+                if LAST and LAST[0] == "tee" and any(re.match(r"/dev/(?!null)", a.text) for a in LAST[1]):
+                    FINDINGS[pipe_start:pipe_start] = [(SECRET, g, "tee") for g in gone]
+                    pipe_start = len(FINDINGS)
+            elif LAST and LAST[0] == "tee" and any(re.match(r"/dev/(?!null)", a.text) for a in LAST[1]):
+                pipe_start = len(FINDINGS)
             elif LAST and hides_values(*LAST):
                 drop_secret(pipe_start, len(FINDINGS))
             elif LAST and feed is not None and not passes_on(*LAST):

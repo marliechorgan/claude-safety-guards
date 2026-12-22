@@ -1082,8 +1082,8 @@ def cases(workers, nth, first):
         cenv = dict(env, **{k: v.replace("$TESTS", HERE) for k, v in c.get("env", {}).items()})
         guards = SHELL if data.get("tool_name") in ("Bash", "Monitor") else [guard]
         p = bounded.run(PY + [os.path.join(ROOT, "guards", "judge.py")] + [g + ".sh" for g in guards],
-                           input=json.dumps(data), text=True, env=cenv, cwd=cwd, timeout=600)
-        return i, guard, c, len(guards), p.returncode, p.stderr
+                           input=json.dumps(data), text=True, env=cenv, cwd=cwd, timeout=600, settle=120)
+        return i, guard, c, len(guards), p.returncode, p.stderr        # settle: a writer that is cut short loses rows, which is no fault of judge.py
 
     fails = late = 0
     try:
@@ -1099,6 +1099,11 @@ def cases(workers, nth, first):
         if len(rows) != want:
             fails += 1
             print("FAIL %d log rows for %d guard verdicts" % (len(rows), want))
+            had = {(r["tool_use_id"], r["guard"][:-3]) for r in rows}
+            for i, guard, c, _, rc, _ in done:
+                gone = [g for g in (SHELL if c["payload"].get("tool_name") in ("Bash", "Monitor") else [guard]) if ("case-%d" % i, g) not in had]
+                if gone:
+                    print("     no row of %s for case %d, %s :: %s, which ended in %s" % (", ".join(gone), i, guard, c["name"], rc))
         by = {}
         for r in rows:
             by.setdefault(r["tool_use_id"], {})[r["guard"][:-3]] = r["outcome"]

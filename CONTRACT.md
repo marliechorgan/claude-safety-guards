@@ -119,7 +119,7 @@ Every call also gets one row in a daily `calls-YYYY-MM-DD.jsonl`, whatever the v
 | Field | Meaning |
 |---|---|
 | `ts`, `guard`, `rc`, `tool`, `cwd`, `unattended` | As in `ledger.jsonl` |
-| `outcome` | `allow`, `block` (a guard's own reason), `refuse-time` (any `[TOO_COMPLEX]` refusal, the guard's or the wrapper's), `refuse-integrity` (guard missing or damaged, no payload, a payload over 10 MB, library incomplete, the call's temporary folder or the settings gone during the call), `ask`, `break`, or `stopped` (the wrapper was ended by `TERM`, `HUP` or `INT`, as a hook stopped at its timeout may be; how Claude Code stops one is not documented, and a `SIGKILL` cannot be recorded) |
+| `outcome` | `allow`, `block` (a guard's own reason), `refuse-time` (a `[TOO_COMPLEX]` refusal, the guard's or the wrapper's, for want of time or for size; one for a text that could not be read is a `block` of that class), `refuse-integrity` (guard missing or damaged, no payload, a payload over 10 MB, library incomplete, the call's temporary folder or the settings gone during the call), `ask`, `break`, or `stopped` (the wrapper was ended by `TERM`, `HUP` or `INT`, as a hook stopped at its timeout may be; how Claude Code stops one is not documented, and a `SIGKILL` cannot be recorded) |
 | `class` | The bracketed class of the reason (`DELETE`, `TOO_COMPLEX`, ...) when the outcome is not `allow` or `stopped` |
 | `session_id`, `tool_use_id`, `event` | From the hook payload, so a row can be joined to the session's transcript and the seven guards' rows for one call grouped |
 | `version`, `copy`, `guard_sha` | The release (`plugin.json`, or the `VERSION` file the managed installer writes), `plugin` or `managed`, and the first 12 hex digits of the SHA-256 of the guard file |

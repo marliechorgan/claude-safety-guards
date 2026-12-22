@@ -257,6 +257,13 @@ def texts():
     for c, want in (("bash -c 'git push \\> --force'", "bash -c 'git push _ --force'"), ("bash -c 'git push \">\" --force'", "bash -c 'git push _ --force'"),
                     ("echo \"$(git push '>' --force)\"", "echo \"$(git push _ --force)\"")):
         check("a word of its own in quotes is made plain: %r" % c, extras.plain_words(c) == want, extras.plain_words(c))
+    judge = extras.Judge(None, b"{}", "git-guard.sh")
+    for judge.added, want in ((True, ""), (False, "ValueError")):
+        try:
+            got = judge.plain("echo a\0b")       # a text whose plain spelling cannot be worked out
+        except ValueError:
+            got = "ValueError"
+        check("no plain spelling, a text %s" % ("this file made up: left out" if judge.added else "of the command: refused"), got == want, got)
     for start in ('/usr/bin/find', '/opt/homebrew/bin/bfs', '\\find', 'LC_ALL=C find', 'env LC_ALL=C find', "env -i A='b c' find",
                   'nice find', 'nice -n 10 find', 'nohup find', 'timeout 60 find', 'timeout -k 5 60s find', 'sudo -n -u me find',
                   'time -p find', 'caffeinate -i find', 'stdbuf -oL find', 'ionice -c3 nice /usr/bin/find', 'command find', '! find',

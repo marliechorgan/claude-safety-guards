@@ -587,6 +587,7 @@ class Judge(object):
 
     def __init__(self, code, raw, name):
         self.code, self.raw, self.name, self.data, self.spelled = code, raw, name, None, None
+        self.added = False                      # whether the text judged now is one that this file made up
         self.piece = False                      # whether the text judged now is a piece, cut from what stood around it
 
     def run(self, raw):
@@ -638,8 +639,10 @@ class Judge(object):
             exec(compile(text_of_it, path, "exec"), lib.__dict__)       # its text, never a compiled copy that lies beside it
             self.spelled = lib
         plain, gave_up = self.spelled.plain_result(text)
-        if gave_up:
+        if gave_up and not self.added:          # a part of an added text need not be a command at all: half a here-document, say
             raise ValueError("its plain spelling could not be worked out")
+        if gave_up:
+            return ""
         return plain if plain and plain != text else ""
 
     def followed(self, text):

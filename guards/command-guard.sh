@@ -621,11 +621,23 @@ def compute(data):
             tail = tail[1:]
         return tail
 
+    class Plain(str):
+        """A word whose only < or > was quoted or escaped: the shell passes it on as an argument, '>' included."""
+
     def tokenize(segment):
         # Honours single and double quotes and backslash escapes. None when unbalanced.
         tokens, current = [], []
         single = double = escaped = started = False
+        quoted_op = bare_op = False
+
+        def word():
+            text = "".join(current)
+            return Plain(text) if quoted_op and not bare_op else text
         for pos, ch in enumerate(segment):
+            if ch in "<>" and (single or double or escaped):
+                quoted_op = True
+            elif ch in "<>":
+                bare_op = True
             if escaped:
                 current.append(ch); escaped = False; started = True; continue
             if ch == "\\" and double and segment[pos + 1:pos + 2] not in ("$", "`", '"', "\\", "\n"):
@@ -638,13 +650,14 @@ def compute(data):
                 double = not double; started = True
             elif ch.isspace() and not single and not double:
                 if started:
-                    tokens.append("".join(current)); current = []; started = False
+                    tokens.append(word()); current = []; started = False
+                quoted_op = bare_op = False
             else:
                 current.append(ch); started = True
         if single or double:
             return None
         if started:
-            tokens.append("".join(current))
+            tokens.append(word())
         return tokens
 
     def split_with_connectors(text):
@@ -926,6 +939,8 @@ def compute(data):
         for a in args:
             if skip:
                 skip = False; continue
+            if isinstance(a, Plain):
+                out.append(a); continue
             if re.fullmatch(r"\d*(>>?|<<?<?|&>>?|>&|<&|>\|)", a):
                 skip = True; continue
             if re.match(r"\d*(>>?|<|&>>?)\S|\d*[<>]&\S", a):

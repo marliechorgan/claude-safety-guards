@@ -70,7 +70,7 @@ jobs:
             grep -q " 0 left in this part" $2.txt
           done
       - name: Every difference
-        run: python3 test-kit/compare-runners.py diff old.jsonl new.jsonl --show 400
+        run: python3 test-kit/compare-runners.py diff old.jsonl new.jsonl --show 400 --least 250
   planted-loss:
     name: 2 the comparison sees a planted loss
     strategy:
@@ -116,14 +116,25 @@ jobs:
           { echo "ROOT=$PWD"; echo "OLD_ROOT=$RUNNER_TEMP/old"; } >> "$GITHUB_ENV"
       - name: Whole guards, a line the shell runs that the last release refuses and this allows
         run: |
+          [ -n "$SHELLS" ] || exit 1
           bad=0
           for s in $SHELLS; do python3 fuzz/fuzz.py guards $s ${{ matrix.whole }} 1${{ matrix.seed }} --show 12 || bad=1; done; exit $bad
-      - name: Each planted break is seen
+      - name: With one guard's refusals dropped that goes red
         if: ${{ !cancelled() }}
-        run: for s in $SHELLS; do python3 fuzz/fuzz.py controls $s || exit 1; done
-      - name: For information, lines the pieces alone do not give (the whole command is judged as well)
+        run: |
+          [ -n "$SHELLS" ] || exit 1
+          for s in $SHELLS; do python3 fuzz/fuzz.py dropped $s 480 2${{ matrix.seed }} || exit 1; done
+      - name: Each planted break in the pieces is seen
         if: ${{ !cancelled() }}
-        run: for s in $SHELLS; do python3 fuzz/fuzz.py run $s ${{ matrix.count }} ${{ matrix.seed }} --show 8 || echo "see above"; done
+        run: |
+          [ -n "$SHELLS" ] || exit 1
+          for s in $SHELLS; do python3 fuzz/fuzz.py controls $s || exit 1; done
+      - name: Gaps, as in 0.6.4 (counted; red only on an error, a slow script or too few markers)
+        if: ${{ !cancelled() }}
+        run: |
+          [ -n "$SHELLS" ] || exit 1
+          bad=0
+          for s in $SHELLS; do python3 fuzz/fuzz.py run $s ${{ matrix.count }} ${{ matrix.seed }} --show 8 || bad=1; done; exit $bad
   rows:
     name: 4 the reviewers' rows
     strategy:

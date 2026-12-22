@@ -10,8 +10,8 @@ hooks do, and writes one line per case: each guard's outcome, class, reason and 
 ROOT may be another checkout, so an older release can be compared. It goes on where FILE stops, and does a case again
 when a guard refused it for time (a busy machine does that; the answer it gives with time to spare is the one to
 compare). --disguised N adds N commands made from the cases by the disguise stages in disguises.py, chosen with a fixed
-seed. `diff` lists every answer that differs, in both directions, and exits 1 when anything blocked in OLD is allowed in
-NEW, or a case is in one file only. Nothing in a case is executed. Standard library only.
+seed. `diff` lists every answer that differs, in both directions. Only exit 2 is a refusal. It exits 1 when
+anything OLD refuses is not refused in NEW, a crash included, when a case or a log row is missing, or when OLD refuses too little. Nothing in a case is executed. Standard library only.
 """
 import argparse
 import collections
@@ -133,12 +133,13 @@ def run(a):
             x = r["guard"][:-3] if r["guard"].endswith(".sh") else r["guard"]
             if x in got and ("outcome" in r or r.get("verdict") == "override" or r.get("action") == "override"):
                 got[x].update({f: str(r[f]).replace(spot, "$BASE") for f in FIELDS if f in r and ("outcome" in r or f == "reason")})
-        for x in guards:
+        for x, code in zip(guards, codes if len(codes) == len(guards) else codes * len(guards)):
+            got[x]["code"] = code                   # what Claude Code sees: 2 refuses, 0 allows, anything else lets the call run
             if count[x + ".sh"] != 1:
                 got[x]["rows"] = count[x + ".sh"]
         shutil.rmtree(spot, ignore_errors=True)
         cmd = (data.get("tool_input") or {}).get("command")
-        return {"id": name, "exit": 2 if any(codes) else 0, "guards": got, "tries": done.get(name, {}).get("tries", 0) + 1,
+        return {"id": name, "exit": 2 if 2 in codes else 0, "guards": got, "tries": done.get(name, {}).get("tries", 0) + 1,
                 "command": str(cmd)[:160].replace(spot, "$BASE")}
 
     fresh = 0
@@ -165,6 +166,10 @@ def diff(a):
         with open(path, encoding="utf-8") as fh:
             sides.append({d["id"]: d for d in map(json.loads, fh)})
     old, new = sides
+    crashes = {side: [(i, g, r["code"]) for i, d in data.items() for g, r in d["guards"].items() if r.get("code") not in (0, 2)]
+               for side, data in (("before", old), ("now", new))}
+    silent = {side: [(i, g) for i, d in data.items() for g, r in d["guards"].items() if r.get("outcome") == "no row"]
+              for side, data in (("before", old), ("now", new))}
     kinds = collections.OrderedDict((k, []) for k in ("BLOCKED BEFORE, ALLOWED NOW", "ALLOWED BEFORE, BLOCKED NOW",
                                                       "A REFUSAL FOR TIME ON ONE SIDE", "SAME ANSWER, ANOTHER ROW"))
     verdicts = stops = 0
@@ -172,12 +177,12 @@ def diff(a):
         for g in sorted(set(old[i]["guards"]) | set(new[i]["guards"])):
             x, y = old[i]["guards"].get(g, {"outcome": "no row"}), new[i]["guards"].get(g, {"outcome": "no row"})
             verdicts += 1
-            stops += x["outcome"] in STOPS
+            stops += x.get("code") == 2
             if x == y:
                 continue
-            was, now = x["outcome"] in STOPS, y["outcome"] in STOPS
+            was, now = x.get("code") == 2, y.get("code") == 2       # only exit 2 is a refusal: a crash lets the call run
             fields = {f: (x.get(f), y.get(f)) for f in sorted(set(x) | set(y)) if x.get(f) != y.get(f)}
-            if "refuse-time" in (x["outcome"], y["outcome"]) and x["outcome"] != y["outcome"]:
+            if "refuse-time" in (x["outcome"], y["outcome"]) and x["outcome"] != y["outcome"] and not (was and not now):
                 kind = "A REFUSAL FOR TIME ON ONE SIDE"
             elif was and not now:
                 kind = "BLOCKED BEFORE, ALLOWED NOW"
@@ -196,7 +201,13 @@ def diff(a):
         print("%s: %d" % (kind, len(found)))
         for i, g, fields, cmd in found[:a.show]:
             print("  %s %s %s | %s" % (i, g, json.dumps(fields)[:400], cmd))
-    return 1 if kinds["BLOCKED BEFORE, ALLOWED NOW"] or any(only) or not verdicts else 0
+    for side in ("before", "now"):
+        print("ended in neither 0 nor 2, %s: %d %s" % (side, len(crashes[side]), crashes[side][:10]))
+        print("no row in the log, %s: %d %s" % (side, len(silent[side]), silent[side][:10]))
+    red = [why for why, bad in (("a refusal was lost", kinds["BLOCKED BEFORE, ALLOWED NOW"]), ("a case is in one file only", any(only)),
+                                ("fewer than %d refusals before" % a.least, stops < a.least), ("a row is missing", silent["before"] or silent["now"])) if bad]
+    print("RED: " + "; ".join(red) if red else "green")
+    return 1 if red else 0
 
 
 def main(argv):
@@ -216,6 +227,7 @@ def main(argv):
     d.add_argument("old")
     d.add_argument("new")
     d.add_argument("--show", type=int, default=40)
+    d.add_argument("--least", type=int, default=1, help="how many refusals the old side must hold for this to show anything")
     a = ap.parse_args(argv)
     return run(a) if a.what == "run" else diff(a)
 

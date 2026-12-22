@@ -3,6 +3,7 @@
 
   python3 fuzz.py run SHELL COUNT SEED [PLANT] [--show N]      the pieces alone
   python3 fuzz.py guards SHELL COUNT SEED [--show N]           whole guards, both looks, against OLD_ROOT
+  python3 fuzz.py dropped SHELL COUNT SEED                    the control for guards
   python3 fuzz.py controls SHELL                               each planted break on a script it must fail on
   python3 fuzz.py time
 
@@ -12,11 +13,14 @@ holds MARKk with no "echo " before it; when it is the BODY of a here-document, c
                guards: a refused command in its place is allowed by ROOT and refused by OLD_ROOT
   false alarm  the line was a body's text and is judged as a command
 A script without an opening is judged as in 0.6.4 and is counted apart. PLANT is a rule taken out of lib/extras.py (PLANTS).
-Exit 1 on a serious line, an exception or a script over 5 s. Every script runs under limits of memory, processor time and file
+run counts serious lines as gaps and does not fail on them; guards does. Both exit 1 on an exception, a script over 5 s or too few
+markers. `dropped` is the control for guards: with one guard's refusals dropped it must go red. Every script runs under limits of memory, processor time and file
 size, in a process group of its own.
 """
 import concurrent.futures as cf
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import random
@@ -158,6 +162,14 @@ class Guards(object):
         return 2 if gave_up else self.once_in_pieces(guard, plain) if plain and plain != command else 0
 
 
+def start_check(guards, which):
+    """Every guard refuses its own harmful command and allows ls. Otherwise nothing it says later means anything."""
+    for g, bad in sorted(BAD.items()):
+        got = guards.says(g, bad), guards.says(g, "ls")
+        if got != (2, 0):
+            raise SystemExit("START CHECK FAILED: %s-guard, %s: its harmful command gives %s and ls gives %s, not 2 and 0" % (g, which, *got))
+
+
 def judge_guards(args):
     """One line the shell ran, or one line of a body, becomes a guard's own refused command: the first must be refused."""
     shell, seed, count, which = args
@@ -165,6 +177,8 @@ def judge_guards(args):
     t, shown = {"scripts": 0, "ran": 0, "body": 0, "errors": 0, "slow": 0, "timeouts": 0, "serious guards": 0, "allowed by OLD_ROOT too": 0, "false alarm guards": 0, "false alarm OLD_ROOT": 0}, []
     with tempfile.TemporaryDirectory() as d:
         guards, before = Guards(ROOT, d + "/g"), Guards(OLD_ROOT, d + "/b")
+        start_check(guards, "ROOT")
+        start_check(before, "OLD_ROOT")
         os.makedirs(d + "/empty")
         for _ in range(count):
             s = maker.script()
@@ -181,6 +195,8 @@ def judge_guards(args):
                 k, g = rng.choice(sorted(some)), rng.choice(sorted(BAD))
                 command = re.sub(r"echo MARK%s\b" % k, lambda _m: BAD[g], s)
                 rc = guards.says(g, command)
+                if g == which and rc == 2:
+                    rc = 0                              # the control: this guard's refusals are dropped
                 t[kind] += 1
                 if rc not in (0, 2):
                     t["errors"] += 1
@@ -434,6 +450,14 @@ def main(argv):
         return long_inputs()
     if argv[0] == "controls":
         return controls(argv[1])
+    if argv[0] == "dropped":                            # the control for `guards`: with git-guard's refusals dropped it must go red
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(["guards"] + argv[1:4] + ["git", "--show", "2"])
+        text = out.getvalue()
+        seen = code == 1 and re.search(r"'serious guards': [1-9]", text) and re.search(r"^=== SERIOUS git allows", text, re.M)
+        print(text + "with git-guard's refusals dropped the comparison is %s" % ("red, as it must be" if seen else "NOT RED"))
+        return 0 if seen else 1
     fn = judge_guards if argv[0] == "guards" else judge
     shell, count, seed = argv[1], int(argv[2]), int(argv[3])
     which = argv[4] if len(argv) > 4 and not argv[4].startswith("--") else ""
@@ -456,6 +480,13 @@ def main(argv):
     serious = sum(v for k, v in total.items() if k.startswith("serious"))
     if fn is judge and (total["ran"] < total["scripts"] or total["body"] < total["scripts"] // 4 or total["no opening"] > total["scripts"] // 2):
         print("FAIL too few markers ran, were bodies, or stood in scripts with an opening: the scripts do not test much")
+        return 1
+    if fn is judge:
+        print("gaps, as in 0.6.4: %d lines that a shell runs and no piece gives, of %d" % (total["serious"], total["ran"]))
+        return 1 if total["errors"] or total["slow"] else 0
+    least = total["scripts"] * 6 // 10
+    if total["ran"] < least or not total["scripts"]:
+        print("FAIL only %d lines ran, fewer than %d: this shows nothing" % (total["ran"], least))
         return 1
     return 1 if serious or total["errors"] or total["slow"] else 0
 

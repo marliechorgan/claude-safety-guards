@@ -12,7 +12,7 @@ import fuzz
 import prose
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-KNOWN = ("declare -i hits=0", "pct=$(awk ", "tail -n +2 inventory.csv")     # three of 200 blind pairs, left as they are
+KNOWN = set(json.load(open(HERE + "/ordinary-known.json", encoding="utf-8")))      # the whole texts of three known false alarms
 QUIET = ["((n=2))", "d=`date +%F`", 'n="${x// /_}"', "cd app # go there", 'mkdir -p "$(dirname "$out")"', "for i in 1 2; do ((i++)); done",
          "x=$((1 + 2))", "set -euo pipefail", "[ -d out ] || mkdir out", 'name="${1:-app}"']
 FILES = [("run.sh", "#!/bin/sh\nset -e\nrm -rf \"$HOME/Library/Caches/app\"\necho \"it's done\""),
@@ -28,7 +28,7 @@ def commands():
     for c in json.load(open(HERE + "/ordinary-scripts.json", encoding="utf-8")):
         yield c["command"], "scripts, deletes: " + c["deletes"]
     for c in json.load(open(HERE + "/ordinary-lines.json", encoding="utf-8")):
-        yield c, "the reviewer's seventeen"
+        yield c, "the reviewer's own lines"
     for c in json.load(open(HERE + "/ordinary-pairs.json", encoding="utf-8")):
         yield c, "a file or note after everyday lines"
     for q in QUIET:
@@ -48,6 +48,8 @@ def judge(some):
     out, n = [], collections.Counter()
     with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
         new, old = fuzz.Guards(fuzz.ROOT, d + "/n"), fuzz.Guards(fuzz.OLD_ROOT, d + "/o")
+        fuzz.start_check(new, "ROOT")
+        fuzz.start_check(old, "OLD_ROOT")
         for c, what in some:
             n[what] += 1
             for g in sorted(fuzz.BAD):
@@ -67,12 +69,15 @@ def main():
         for some, m in pool.map(judge, [every[k::jobs * 4] for k in range(jobs * 4)]):
             bad += some
             n += m
-    known = {c for _, _, c in bad if c.startswith(KNOWN)}
-    print("known and accepted: %d" % len(known))
+    known = {c for _, _, c in bad if c in KNOWN}
+    print("known false alarms, newly refused and accepted: %d" % len(known))
+    if len(KNOWN) != 3:
+        print("RED: exactly three are accepted, not %d" % len(KNOWN))
+        return 1
     bad = [x for x in bad if x[2] not in known]
     for g, what, c in bad:
         print("NEW REFUSAL %s, %s: %r" % (g, what, c[:300]))
-    print("%d commands on %d guards %s, newly refused: %d" % (sum(n.values()), len(fuzz.BAD), dict(n), len(bad)))
+    print("%d commands on %d guards %s, newly refused beyond those: %d" % (sum(n.values()), len(fuzz.BAD), dict(n), len(bad)))
     return 1 if bad or not n else 0
 
 

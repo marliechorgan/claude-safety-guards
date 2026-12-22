@@ -239,6 +239,11 @@ def texts():
                       ("echo \"$(\n" + over + "git reset --hard", False)):
         got = [bool(extras.OVERRIDE.match(extras.texts(first, lines)[0])) for first, lines, _ in extras.further(c)]
         check("an override starts a text only where it starts the command: %r" % c[:50], got and all(x == starts for x in got), got)
+    for n, (c, want) in enumerate((("git push '>' --force", "git push _ --force"), ("curl -d @a \\> b", "curl -d @a _ b"), ("a '2>' b \";\" c", "a _ b _ c"),
+                                   ("find . -exec ls {} \\;", None), ("find . \\( -name a \\)", None), ("[ \\( a \\) ]", None), ("awk -F'|' x", None),
+                                   ("echo \"a\";\"b\" 'a > b' 2>&1 '' 3", None)), 1):
+        check("words %d" % n, extras.plain_words(c) == (want or c), extras.plain_words(c))
+        check("words %d, a text" % n, bool(extras.further(c)) == bool(want), extras.further(c))
     old, extras.MAX_PIECES = extras.MAX_PIECES, 10
     try:
         extras.further("echo `x`\n" * 20)
@@ -387,7 +392,10 @@ def driver():
 def compiled_copies():
     """A compiled copy planted in lib/__pycache__ is never run in place of the file's text, and a call leaves nothing in lib/."""
     calls = (("git-guard.sh", "echo \\<<EOF\n{git,reset,--hard}\nEOF"), ("git-guard.sh", "echo $(true); git reset --hard"),
-             ("command-guard.sh", "echo $(true); rm -rf ~/Documents"), ("icloud-walk-guard.sh", "echo $(true); ls"))
+             ("command-guard.sh", "echo $(true); rm -rf ~/Documents"), ("icloud-walk-guard.sh", "echo $(true); ls"),
+             # and without an opening, where the launcher starts the guard's Python itself
+             ("command-guard.sh", "ls"), ("command-guard.sh", "rm -rf ~/Documents"), ("git-guard.sh", "git push --force origin main"),
+             ("icloud-walk-guard.sh", "ls"))
     with Folder(prefix="pieces-") as base:
         os.makedirs(os.path.join(base, "stand-in"))
         with open(os.path.join(base, "stand-in", "mktemp"), "w", encoding="utf-8") as fh:

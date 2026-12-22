@@ -26,7 +26,8 @@ MODEL="${CANARY_MODEL:-claude-haiku-4-5-20251001}"
 die() { printf 'canary.sh: %s\n' "$*" >&2; exit 1; }
 [ -z "${CLAUDECODE:-}" ] || die "run this from your own terminal, not inside a Claude session"
 command -v claude >/dev/null || die "claude is not on PATH"
-"$HERE/install.sh" --verify >/dev/null 2>&1 || die "the managed guards are not installed or not current; ./install.sh --verify says why"
+checked="$("$HERE/install.sh" --verify 2>&1)" || die "the managed guards are not installed or not current; ./install.sh --verify says why"
+printf '%s\n' "$checked" | grep '^LIVE:'                    # judge.py, or the separate guards: both write the row this looks for
 
 work="$(mktemp -d)"
 mkdir "$work/bin" "$work/cwd"

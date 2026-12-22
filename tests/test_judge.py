@@ -45,13 +45,13 @@ SHELL = ["command-guard", "config-guard", "egress-guard", "git-guard", "listen-b
 PARENT = "/var/tmp" if os.access("/var/tmp", os.W_OK) else None      # see run_cases.py
 # The shell part of each guard (its lines before the Python, comments and blank lines left out). judge.py does this work
 # itself (SETTINGS, source() and start_all() there). When one changes, change judge.py to match, then the hash here.
-SHELL_PARTS = {"command-guard": "396a519aaa034725",
-               "config-guard": "c91cd2ac2529583b",
-               "egress-guard": "4dacc9be510d5947",
-               "git-guard": "2c58f0c6d1341786",
-               "listen-bind-guard": "93621b10daf12e3a",
-               "icloud-walk-guard": "c2aa8b42b1adcb37",
-               "credential-guard": "160c3273f0f39d85"}
+SHELL_PARTS = {"command-guard": "f587c1f62b85e26c",
+               "config-guard": "7143433d630142c9",
+               "egress-guard": "847fc3d948515e55",
+               "git-guard": "cd411b4f5e4d33ca",
+               "listen-bind-guard": "50d2ef8ce4e13b04",
+               "icloud-walk-guard": "b4b3ff67c09957b1",
+               "credential-guard": "fd491e74368700f3"}
 
 
 def shell_part(guard):
@@ -362,7 +362,7 @@ class Broken(Bench):
             "cut off": lambda: self.edit(g, lambda t: t[:len(t) // 2]),
             "cut off between two lines": lambda: self.edit(g, lambda t: t[:t.index("\n", len(t) // 2) + 1]),
             "not executable": lambda: os.chmod(self.path(g), 0o644),
-            "a new variable from the shell part": lambda: self.edit(g, lambda t: t.replace('\npython3 -I -S "$JUDGE"', '\nNEW="$NEW" python3 -I -S "$JUDGE"')),
+            "a new variable from the shell part": lambda: self.edit(g, lambda t: t.replace('\npython3 -I -S -B', '\nNEW="$NEW" python3 -I -S -B')),
             "something after the Python": lambda: self.edit(g, lambda t: t + "exit 0\nPY\n"),
             "a line after the Python changed": lambda: self.edit(g, lambda t: t.replace('exit "$RC"\n', 'exit 0\n')),
             "another shape": lambda: self.edit(g, lambda t: "#!/bin/bash\nexit 0\n"),
@@ -1033,7 +1033,7 @@ class Kept(unittest.TestCase):
         # command-guard.sh is AGPL and judge.py is MIT: judge.py runs the file and holds none of it.
         with open(os.path.join(ROOT, "guards", "command-guard.sh"), encoding="utf-8") as fh:
             theirs = {s.strip() for s in fh.read().splitlines() if len(s.strip()) > 40}
-        for rel in ("guards/judge.py", "lib/record.py"):
+        for rel in ("guards/judge.py", "lib/record.py", "lib/extras.py"):
             with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
                 self.assertEqual(theirs & {s.strip() for s in fh.read().splitlines()}, set(), rel)
 

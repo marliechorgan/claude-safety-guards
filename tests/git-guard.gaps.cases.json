@@ -3130,5 +3130,20 @@
   {"name": "here-document body: escaped", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\n\\$(git reset --hard)\nEOF"}}, "expect": "allow", "why": "nothing in this body runs"},
   {"name": "here-document body: escaped backticks", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\n\\`git reset --hard\\`\nEOF"}}, "expect": "allow", "why": "nothing in this body runs"},
   {"name": "here-document body: plain text", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<EOF\ngit reset --hard\nEOF"}}, "expect": "allow", "why": "nothing in this body runs"},
-  {"name": "here-document body: quoted here-string", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<< '$(git reset --hard)'"}}, "expect": "allow", "why": "nothing in this body runs"}
+  {"name": "here-document body: quoted here-string", "payload": {"tool_name": "Bash", "tool_input": {"command": "cat <<< '$(git reset --hard)'"}}, "expect": "allow", "why": "nothing in this body runs"},
+  {"name": "plain word 1", "payload": {"tool_name": "Bash", "tool_input": {"command": "git push '>' --force"}}, "expect": "block", "why": "read as the shell reads it"},
+  {"name": "plain word 2", "payload": {"tool_name": "Bash", "tool_input": {"command": "git clean \"<\" -fd"}}, "expect": "block", "why": "read as the shell reads it"},
+  {"name": "plain word 3", "payload": {"tool_name": "Bash", "tool_input": {"command": "git push \\> --force"}}, "expect": "block", "why": "read as the shell reads it"},
+  {"name": "plain word 4", "payload": {"tool_name": "Bash", "tool_input": {"command": "git clean '>>' -fd"}}, "expect": "block", "why": "read as the shell reads it"},
+  {"name": "plain word 5", "payload": {"tool_name": "Bash", "tool_input": {"command": "git push >'>' --force"}}, "expect": "block", "why": "read as the shell reads it"},
+  {"name": "plain word 6", "payload": {"tool_name": "Bash", "tool_input": {"command": "git push ';' --force"}}, "expect": "block", "why": "read as the shell reads it"},
+  {"name": "plain word 7", "payload": {"tool_name": "Bash", "tool_input": {"command": "git clean '|' -fd"}}, "expect": "block", "why": "read as the shell reads it"},
+  {"name": "plain word 8", "payload": {"tool_name": "Bash", "tool_input": {"command": "sh -c 'git status > /dev/null; git reset --hard'"}}, "expect": "block", "why": "read as the shell reads it"},
+  {"name": "plain word 9", "payload": {"tool_name": "Bash", "tool_input": {"command": "sh -c 'git log > --hard; ls'"}}, "expect": "allow", "why": "read as the shell reads it"},
+  {"name": "plain word 10", "payload": {"tool_name": "Bash", "tool_input": {"command": "find . -exec true \\; -exec git clean -fd \\;"}}, "expect": "block", "why": "read as the shell reads it"},
+  {"name": "plain word 11", "payload": {"tool_name": "Bash", "tool_input": {"command": "git push origin main > --force"}}, "expect": "allow", "why": "read as the shell reads it"},
+  {"name": "plain word 12", "payload": {"tool_name": "Bash", "tool_input": {"command": "git push origin main 2>&1 | tee log"}}, "expect": "allow", "why": "read as the shell reads it"},
+  {"name": "plain word 13", "payload": {"tool_name": "Bash", "tool_input": {"command": "git log --format='%h > %s' > out.txt"}}, "expect": "allow", "why": "read as the shell reads it"},
+  {"name": "plain word 14", "payload": {"tool_name": "Bash", "tool_input": {"command": "git commit -m 'a > b; git reset --hard'"}}, "expect": "allow", "why": "read as the shell reads it"},
+  {"name": "plain word 15", "payload": {"tool_name": "Bash", "tool_input": {"command": "find . -type f -exec git add {} \\; && git status"}}, "expect": "allow", "why": "read as the shell reads it"}
 ]

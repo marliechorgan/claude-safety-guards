@@ -61,17 +61,18 @@ if [ "$CRED_SET" = 1 ] && [ -z "$CRED_PATHS" ]; then
   exit 0
 fi
 
+# -B and pycache_prefix: a file of ours that the guard imports runs from its text. A compiled copy is neither read nor left behind.
 # Only a command that is easily misread is judged once more in pieces (lib/extras.py). Any other runs as it always has.
 JUDGE=-
 case "$HOOK_INPUT" in
-  *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'*) JUDGE="$(dirname "$0")/../lib/extras.py" ;;
+  *'<<'* | *'$('* | *'`'* | *'${'* | *'<('* | *'>('* | *'#'* | *'\u'* | *[\'\"\\][\<\>\;\&\|\(\)]* | *[\'\"\\][0-9][\<\>]*) JUDGE="$(dirname "$0")/../lib/extras.py" ;;
 esac
 if [ "$JUDGE" != - ] && [ "$(tail -n 1 "$JUDGE" 2>/dev/null)" != "# guard-end" ]; then
   echo "BLOCKED by credential-guard [library-incomplete]: the safety plugin's library 'extras.py' is missing, empty or cut off, so this command cannot be judged and is refused." >&2
   echo "DO THIS INSTEAD: stop and tell the user: the guards' files need repair (reinstall or update the plugin)." >&2
   exit 2
 fi
-CG_PATHS="$CRED_PATHS" CG_PATHS_SET="$CRED_SET" python3 -I -S "$JUDGE" "$0" 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
+CG_PATHS="$CRED_PATHS" CG_PATHS_SET="$CRED_SET" python3 -I -S -B -X pycache_prefix=/dev/null/none "$JUDGE" "$0" 3< <(printf '%s' "$HOOK_INPUT") <<'PY'
 import ast, fnmatch, json, os, re, shlex, sys, tempfile, time
 
 # The perl timeout idiom. macOS has no `timeout`, so scripts write perl -e 'alarm 30; exec @ARGV' CMD ARGS...,

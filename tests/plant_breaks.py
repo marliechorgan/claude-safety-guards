@@ -45,7 +45,7 @@ BREAKS = [
      'if not end:',
      ['Broken.test_a_guard_file_that_is_not_whole', 'Broken.test_a_guard_cut_at_any_line_after_its_python']),
     ('the pieces are ignored', J,
-     '        if not any(m in payload for m in MARKS):\n',
+     '        if not MARKS.search(payload):\n',
      '        if True:\n',
      ['Broken.test_judging_in_pieces']),
     ('a 0 from extras.py is an allow', J,

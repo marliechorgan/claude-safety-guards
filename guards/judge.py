@@ -97,11 +97,11 @@ SETTINGS = {
     "egress-guard": {"EGRESS_ALLOWED": ("egress_allowed_hosts", False)},
 }
 WORKED = {"credential-guard": "CG_PATHS_SET"}       # set to 1 when the setting could be read, 0 when not
-LAUNCH = re.compile(r"""^((?:[A-Z_]+="\$[A-Z_]+" )*)python3 -I -S "\$JUDGE" "\$0" 3< <\(printf '%s' "\$HOOK_INPUT"\) <<'PY'\n""", re.M)
+LAUNCH = re.compile(r"""^((?:[A-Z_]+="\$[A-Z_]+" )*)python3 -I -S -B -X pycache_prefix=/dev/null/none "\$JUDGE" "\$0" 3< <\(printf '%s' "\$HOOK_INPUT"\) <<'PY'\n""", re.M)
 # The lines after a guard's Python, which read its exit code, are the same in every guard but for its name: their SHA-256.
 AFTER = "cd6aebf47fc2e3eb304839a104320dee6706511c94a51cd988690a239522d105"
 # With one of these in the payload the launcher hands the guard's Python to lib/extras.py, which judges the command in pieces too.
-MARKS = (b"<<", b"$(", b"`", b"${", b"<(", b">(", b"#", b"\\u")
+MARKS = re.compile(rb"""<<|[$<>]\(|`|\$\{|\#|\\u|['"\\][<>;&|()]|['"\\][0-9][<>]""")
 PIECES_ALLOW = 10                                   # how extras.py ends when it allows. A 0 is not its answer
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 INSTEAD = "DO THIS INSTEAD: "
@@ -608,7 +608,7 @@ class Call:
 
     def pieces_code(self, payload):
         """lib/extras.py compiled, None when this payload does not need it, False when it is needed and is not whole."""
-        if not any(m in payload for m in MARKS):
+        if not MARKS.search(payload):
             return None
         if self.extras is None:
             self.extras = False

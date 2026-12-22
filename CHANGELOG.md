@@ -1,20 +1,36 @@
 # Changelog
 
-## Unreleased
-- One program judges each call. A shell command used to start seven hooks, each a bash and three or more Pythons. `guards/judge.py` now reads the call once, runs the plain-spelling library once and runs each guard's own Python, unchanged and taken from its `.sh` file, in a child process of its own. The same guards give the same answers and write the same log rows, one per guard. On one busy Mac (load 46 to 57, 40 ordinary commands, old and new in turn) the wait fell from 1.21 s to 0.36 s (medians) and the processor time from 2.77 s to 0.41 s a command.
-  - `test-kit/compare-runners.py` runs every test case, and commands disguised from them, through two copies and lists each answer that differs. It exits 1 when anything blocked before is allowed now.
-  - A busy machine is no longer a reason to refuse. The hooks before a call set no timeout, so Claude Code's 600 seconds apply, and no guard is stopped by the clock. Each guard and the second look may use 20 seconds of processor time, ten times the slowest honest command measured; past that the command is refused by name. One backstop, at 570 seconds, refuses a guard that hangs without working.
-  - What this gives up: a command built to be slow can now hold its own call for minutes, up to that processor limit, where it was refused after 5 to 30 seconds. It is still refused in the end.
-  - Each call writes a line to `started-YYYY-MM-DD.jsonl` before it is judged, so a call that was killed shows up as a start with no answer.
-  - A guard that crashes, hangs or is missing refuses the call by name and says how to repair the install, on any Claude Code version; the other guards' blocks are still shown. `judge.py` exits 0 or 2 and nothing else.
-  - A missing `lib/unmask.py` is refused for the commands that need it (`guard-run.sh` goes on without the second look).
-  - A tool call is read up to 10 MB; a longer one, or input that does not end, is refused.
-  - No temp files while judging, so a full disk or a missing temp folder changes no answer. One exception: a command that is judged in pieces needs an unnamed one, and is refused where none can be made.
-  - `guard-run.sh` still runs one guard, for `ingress-guard` and for hooks wired by hand. Its log writer moved to `lib/record.py`, which both programs use.
-  - `test-kit/shadow-hook.sh` tries another copy on a sample of real calls, and on every call the live guards refuse, and lists where the answers differ. It never decides a call, keeps no text of a command, no shipped hook runs it, and `setup.sh doctor` reports a hook that does.
-  - An existing managed copy keeps working beside the updated plugin; `managed/install.sh`, run again, installs `judge.py` there too. No copy stands down for another: both judge every call.
-- Commands a skill runs while it loads are judged. They never passed the hooks for tool calls. Claude Code 2.1.332 added the `PreSkillShellCommand` event for them, and the seven shell guards are wired to it. An older Claude Code ignores the entry in a plugin; in a settings file it also shows a warning at the start of a session, so `managed/install.sh` leaves it out unless it finds 2.1.332 or later, and says so.
-- `setup.sh selftest` sends each sample the way the hooks do and fails when a harmful sample is refused for another reason than the guard's own rule.
+## 0.7.0
+
+In short: the guards are about four times lighter on your machine, and three ways a command could be judged wrongly are closed. Upgrading is recommended for everyone.
+
+**Faster**
+
+- **One program judges each call.** A shell command used to start seven hooks, each with several small programs of its own. Now one program, `guards/judge.py`, reads the call once and runs all the guards. Their rules are the same files as before. On one Mac, seven guards on `ls` took 0.19 s of processor time instead of 1.03 s, and a commit with a long message 0.52 s instead of 2.33 s. The wait fell from 0.32 s to 0.18 s and from 0.43 s to 0.24 s.
+- **A busy machine is no longer a reason to refuse.** Guards that run before a call wait for their turn for as long as it takes. What is limited is work: 20 seconds of processor time for each guard. A command that needs more is still refused as `[TOO_COMPLEX]`, but one built to be slow can now hold its own call for minutes first.
+
+**Safer**
+
+- **Security fix: some quoted characters could hide the rest of a command** from `git-guard` and `egress-guard`. Such a command is now judged a second time with those characters made plain. Whatever 0.6.5 refuses is still refused.
+- **A call is refused, `[settings-changed]`, when the safety settings change or go away while it is judged,** as an update in the middle of a call can cause. Three guards used to go on with the built-in settings, without the folders you had added. Running the command again is enough.
+- The guards run their settings reader from its text on every call. A compiled copy that something else had put beside it could have run in its place.
+- **Commands a skill runs while it loads are judged,** with Claude Code 2.1.332 or later. They do not pass the hooks for tool calls, so nothing judged them before. `managed/install.sh` leaves this out when it finds an older Claude Code, and says so.
+- A guard that crashes, hangs or is missing refuses the call by name and says how to repair the install. The other guards' refusals are still shown.
+
+**What you may notice**
+
+- A call over 10 MB, such as writing a very large file in one go, is refused. Write it in parts.
+- With no room to write a temporary file, a command with a `$( )` or the like is refused.
+- After an update, sessions that are already open may keep the old hooks until you restart them. Those still work with a new managed copy. If you go back from 0.7.0 to an older managed copy, restart your sessions: until then theirs ask for a program the old copy does not have, and their calls are refused.
+- Each call also writes one line to `started-YYYY-MM-DD.jsonl` before it is judged, so a check that was killed can be seen in the log.
+
+**For people who wire hooks by hand or work on the guards**
+
+- `guards/guard-run.sh` still runs one guard and works as before; the hook after a web call uses it. Its log writer is now `lib/record.py`, which both programs use.
+- A missing `lib/unmask.py` makes `judge.py` refuse the commands that need it; `guard-run.sh` goes on without the second look.
+- `setup.sh selftest` sends each sample the way the hooks do, and fails when a harmful sample is refused for another reason than the guard's own rule.
+- `test-kit/compare-runners.py` compares two releases on every test case. `test-kit/shadow-hook.sh` tries a release beside the guards that decide, on a part of your real calls, and only records.
+- The licence is said plainly: with `command-guard.sh` in it, the plugin as a whole is under the AGPL; every other file on its own is MIT. See [LICENSE](LICENSE).
 
 ## 0.6.5
 

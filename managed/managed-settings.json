@@ -52,6 +52,13 @@
             "args": ["credential-guard.sh", "--hook-timeout", "600"],
             "timeout": 600,
           "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
+            "args": ["remote-data-guard.sh", "--hook-timeout", "600"],
+            "timeout": 600,
+          "onFailure": "block"
           }
         ]
       },

@@ -25,7 +25,7 @@ ROOT = os.path.dirname(HERE)
 WRAPPER = os.path.join(ROOT, "guards", "guard-run.sh")
 LIB = os.path.join(ROOT, "lib", "unmask.py")
 GUARDS = ["command-guard", "config-guard", "egress-guard", "git-guard", "listen-bind-guard",
-          "icloud-walk-guard", "credential-guard"]
+          "icloud-walk-guard", "credential-guard", "remote-data-guard"]
 START = "# The perl timeout idiom."
 
 # (command, the words it runs, or None when it is not the idiom)

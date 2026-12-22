@@ -79,7 +79,7 @@ def test_doctor(base):
     home, managed, project = tree(base, "clean")
     rc, out = doctor(home, managed, project)
     check("doctor: plugin only is clean", rc == 0 and "RESULT: clean" in out and "TWICE" not in out
-          and "Guards wired: 11 hook entries, 8 of this plugin's 8 guards" in out, out)
+          and "Guards wired: 12 hook entries, 9 of this plugin's 9 guards" in out, out)
 
     # Planted fault: the same guard also wired in the user's settings file.
     home, managed, project = tree(base, "twice")
@@ -199,18 +199,18 @@ def selftest(root):
 
 def test_selftest(base):
     rc, out = selftest(ROOT)
-    check("selftest: the real guards pass", rc == 0 and "SELF-TEST PASSED: 9 of 9" in out
-          and out.count("  ok  ") == 9, out)
+    check("selftest: the real guards pass", rc == 0 and "SELF-TEST PASSED: 10 of 10" in out
+          and out.count("  ok  ") == 10, out)
     # Planted fault, once per guard: the guard is replaced by one that allows everything.
     guards = sorted(g for g in os.listdir(os.path.join(ROOT, "guards")) if g.endswith("-guard.sh"))
-    check("selftest: has a sample for every guard in guards/", len(guards) == 8, str(guards))
+    check("selftest: has a sample for every guard in guards/", len(guards) == 9, str(guards))
     for g in guards:
         broken = copy_plugin(os.path.join(base, "broken-" + g))
         write(os.path.join(broken, "guards", g), "#!/bin/bash\ncat >/dev/null\nexit 0\n")
         rc, out = selftest(broken)
         n = 2 if g == "command-guard.sh" else 1   # command-guard has a plain and a re-spelled sample
         check("selftest: fails when %s allows its must-block sample" % g,
-              rc == 1 and "FAIL  %s" % g in out and "SELF-TEST FAILED: %d of 9" % n in out, out)
+              rc == 1 and "FAIL  %s" % g in out and "SELF-TEST FAILED: %d of 10" % n in out, out)
     missing = copy_plugin(os.path.join(base, "missing-guard"))
     os.rename(os.path.join(missing, "guards", "git-guard.sh"), os.path.join(missing, "guards", "git.bak"))
     rc, out = selftest(missing)
@@ -221,7 +221,7 @@ def test_selftest(base):
     os.remove(os.path.join(nolib, "lib", "unmask.py"))
     rc, out = selftest(nolib)
     check("selftest: fails when lib/unmask.py is missing",
-          rc == 1 and "FAIL  command-guard.sh (re-spelled)" in out and "SELF-TEST FAILED: 1 of 9" in out, out)
+          rc == 1 and "FAIL  command-guard.sh (re-spelled)" in out and "SELF-TEST FAILED: 1 of 10" in out, out)
 
 
 def test_first_run(base):

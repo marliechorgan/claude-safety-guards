@@ -1,5 +1,5 @@
 {
-  "description": "Safety guards for Claude Code: stop destructive commands, writes to the agent's own rules and secrets, data leaving the machine, destructive git, network-exposed servers, and hidden instructions in fetched content.",
+  "description": "Safety guards for Claude Code: stop destructive commands, writes to the agent's own rules and secrets, data leaving the machine, destructive git, destroyed cloud resources and wiped databases, network-exposed servers, and hidden instructions in fetched content.",
   "hooks": {
     "PreToolUse": [
       {
@@ -44,6 +44,12 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/credential-guard.sh\" --hook-timeout 600",
+            "timeout": 600,
+          "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guards/guard-run.sh\" \"${CLAUDE_PLUGIN_ROOT}/guards/remote-data-guard.sh\" --hook-timeout 600",
             "timeout": 600,
           "onFailure": "block"
           }

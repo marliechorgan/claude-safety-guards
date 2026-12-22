@@ -24,6 +24,7 @@ REFUSED = {
     "git-guard": "git reset --hard",
     "icloud-walk-guard": "find ~ -name notes.txt",
     "listen-bind-guard": "npm run dev -- --host 0.0.0.0",
+    "remote-data-guard": "terraform destroy -auto-approve",
 }
 
 
@@ -54,7 +55,8 @@ def main():
 
     deep = "[" * 3000 + "]" * 3000
     # A disguised command is caught by the second look only. An extra field that breaks its reader must not switch it off.
-    disguised = [("command-guard", "{rm,-rf,~/Documents}"), ("git-guard", "{git,reset,--hard}")]
+    disguised = [("command-guard", "{rm,-rf,~/Documents}"), ("git-guard", "{git,reset,--hard}"),
+                 ("remote-data-guard", "{terraform,destroy}")]
     depths = [900, 20000, 60000, 100000, 200000]
     try:
         for path in paths:

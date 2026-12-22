@@ -101,5 +101,7 @@
     "!.env*.sample",
     "!.env*.template",
     "!.env*.dist"
-  ]
+  ],
+  "remote_delete_guard": true,
+  "remote_delete_allowed": []
 }

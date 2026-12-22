@@ -74,6 +74,7 @@ Copy `config.example.json` to `~/.config/claude-safety/config.json` and edit it.
 - the hosts data may be sent to
 - the folders iCloud syncs
 - the credential files an agent must not read (`credential_paths`; `[]` switches `credential-guard` off)
+- the cloud resources and databases an agent may destroy (`remote_delete_allowed`; `"remote_delete_guard": false` switches `remote-data-guard` off)
 
 The example allows no upload hosts. Add one only when the agent genuinely needs to send data there, because a code-hosting or package API also accepts uploads: allowing `api.github.com` lets an agent post any file to a public gist. Every key and its default is in [CONTRACT.md](../CONTRACT.md).
 

@@ -11,15 +11,15 @@ An agent that can write and run code can in principle do anything your user acco
 - **Override it.** Claude can re-run many blocked commands with the prefix `CLAUDE_GUARD_OVERRIDE='why' `, and the reason is logged. It writes the commands, so this is a logged speed bump, not a lock. It is never accepted for protected folders, disks, backups or the agent's own rules, nor for anything when `CLAUDE_SAFETY_UNATTENDED=1` is set. See [Settings](install.md#settings).
 - **Switch the plugin off,** if it is determined to: a plugin's hooks live in your settings. The macOS [managed install](../managed/) closes that. See [layer 5](layers.md).
 
-## Cloud, database and deploy commands
+## Processes and deploys
 
-`aws`, `kubectl`, `terraform`, `psql`, `redis-cli`, `vercel` and the like are not read for what they would destroy. Nor are commands that kill processes.
+Commands that kill processes or deploy something are not judged. Cloud and database deletes are: [what is not seen there](#cloud-and-database-deletes).
 
 ## Speed
 
-- Claude Code runs the guards side by side, so a shell command waits roughly 0.15 to 0.2 seconds (129 to 224 ms for five guards on an M-series Mac, measured before two more guards were added).
+- Claude Code runs the guards side by side, so a shell command waits roughly 0.15 to 0.2 seconds (129 to 224 ms for five guards on an M-series Mac, measured before three more guards were added).
 - A Read or Grep call waits for one guard, `credential-guard`: 0.4 to 0.8 seconds (fastest and median of 20) on a heavily loaded M-series Mac, where it used about 0.38 seconds of processor time. It has not been measured on an idle one.
-- A benchmark that runs the seven hooks one after another measured about 0.7 seconds a command.
+- A benchmark that runs the hooks one after another measured about 0.7 seconds a command for the seven there were then.
 - On a very busy machine the wait is longer, because each guard starts several small processes that queue for the processor. The hooks wait up to ten minutes, Claude Code's own default, so waiting for a turn is not a reason to refuse. Each guard still gives itself 5 seconds by the clock to judge a command, so on a badly overloaded machine a harmless one can still be refused as `[TOO_COMPLEX]`. Run it again.
 - Remove a guard from `hooks/hooks.json` if you don't need it.
 - A guard that runs out of time refuses the command, as `[TOO_COMPLEX]`, whether or not the command is harmful. On an idle machine that takes a command built to be slow to read; on a badly overloaded one an ordinary command can hit it.
@@ -158,6 +158,34 @@ Not stopped, for keys and cloud credentials:
 - wallet folders and other token stores (`~/.netrc`, `~/.docker/config.json`, `~/.kube/config`): add them to `credential_paths`
 
 The Read and Grep tools have no override prefix: to let one read through, the user pastes the part needed or changes the setting.
+
+## Cloud and database deletes
+
+`remote-data-guard` reads the command line. It does not see:
+
+- what is inside a file: a shell script, a `.sql` file (`psql -f`, `mysql < file`), a Makefile, an npm script, a Terraform plan made in an earlier command
+- a delete made by a program's own library (`boto3`, `psycopg`), or by an MCP server that runs SQL or manages a cloud account. The guard is wired to the shell only, so set permission rules for those tools
+- a tool it has no rules for, and a `DELETE` sent to an API that is not a known cloud provider's
+
+These are allowed on purpose, because they are ordinary work or can be put right:
+
+- one named object, row, message, pod, job, service or configmap, and an old access key
+- `aws s3 sync --delete` and `gsutil rsync -d`, `terraform state rm`, `pg_restore --clean`, `mongorestore --drop`
+- `ALTER TABLE ... DROP COLUMN`, `UPDATE` with no `WHERE`, `DROP INDEX`, `DROP VIEW` and `prisma db push --accept-data-loss`, though a dropped column is gone too
+- a drop between `BEGIN` and `ROLLBACK`
+- removing a secret or a setting, stopping or scaling down a service, and deploys
+
+It can be wrong about where a command points:
+
+- **`localhost` can be a tunnel.** One opened in the same command (`ssh -L`, `kubectl port-forward`, `cloud-sql-proxy`) is taken into account; one opened earlier, or in another window, is not. A Docker or Kubernetes setting that points your local tools at another machine is not seen either.
+- **A framework's development database can be a shared one,** if its settings say so.
+- **A throwaway name is taken at its word** when no server is named: `dropdb shop_test` is allowed.
+
+It refuses some harmless work:
+
+- `docker compose down -v` in a project whose database you meant to reset. Leave out `-v`, or give a test project a name that says so (`-p shop-test`).
+- `kubectl delete deployment web`, `kubectl delete -f` and `helm uninstall` with no cluster named, even when the current one is on your machine. Add `--context kind-NAME`.
+- A local address set in front of the command (`DATABASE_URL=postgres://localhost/shop npx prisma migrate reset`): the second look drops a variable set that way, so the address is lost. Write `export DATABASE_URL=...;` first, or use the tool's own option. `AWS_PROFILE=sandbox aws ...` loses an allowed profile in the same way: use `--profile sandbox`.
 
 ## Publishing tools
 

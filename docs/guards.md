@@ -54,6 +54,20 @@ Reading or copying private key files and cloud credential files: `~/.ssh` keys, 
 
 Showing the values in a `.env` file (`cat .env`, `grep KEY .env`, or the Read tool), in any folder. Loading it (`source .env`, `--env-file`, `KEY=$(grep …)`), copying it, listing its names (`cut -d= -f1 .env`) and reading a template (`.env.example`) stay allowed. What is not seen: [Reading credentials](limits.md#reading-credentials)
 
+## remote-data-guard
+
+**Runs on:** Bash, Monitor
+
+Destroying something that this machine cannot bring back: a cloud resource, or a whole database, table, bucket, cluster, queue, volume, project or DNS zone. It reads the verb and the object in each tool's own grammar:
+
+- cloud: `aws`, `gcloud`, `gsutil`, `bq`, `az`, `kubectl`, `helm`, `doctl`, `flyctl`, `vercel`, `heroku`, `railway`, `supabase`, `wrangler`, `netlify`, `firebase`, `gh repo delete`, `rclone purge` and others
+- infrastructure as code: `terraform destroy` and `apply -destroy`, `tofu`, `terragrunt`, `pulumi`, `cdk`, `serverless`, `sam`, `sst`
+- databases: `DROP`, `TRUNCATE` and `DELETE` with no `WHERE` given to `psql`, `mysql`, `sqlite3` and others by an option, a pipe or a here-document; `dropdb`, `redis-cli FLUSHALL`, `mongosh` `dropDatabase()`, and resets by Prisma, Rails, Django, Laravel and other frameworks
+- Docker volumes: `volume rm`, `volume prune`, `compose down -v`, `system prune --volumes`
+- a `DELETE`, or a GraphQL delete, sent to a cloud provider's own API with `curl`, `wget`, `http` or `gh api`
+
+Commands run on another machine (`ssh`, `kubectl exec`, `heroku run`, `fly ssh console`) or behind a launcher (`npx`, `bundle exec`, `aws-vault exec`) are read too. Lists, plans, dry runs, one named object, one pod and rows picked by a `WHERE` stay allowed. More in [More on remote-data-guard](#more-on-remote-data-guard)
+
 ## ingress-guard
 
 **Runs on:** Web fetches, web search, MCP tools (add `Bash` to its matcher in `hooks/hooks.json` to also scan `curl` output)
@@ -98,3 +112,38 @@ What it does not do:
 - It does not follow links met during the walk, and a recursive tool pointed at a single file inside a synced folder is refused like any other walk (`rg token ~/Documents/a.txt`).
 - Inside a synced folder only a depth limit counts. Skipping package types (such as `*.app`) is not recognised.
 - Case-sensitive volumes are treated as case-insensitive, which can over-block.
+
+## More on remote-data-guard
+
+**Where the command points decides a database's verdict.**
+
+| The command shows | Verdict | Example |
+|---|---|---|
+| A server on this machine: a loopback address, a unix socket, a server inside a local container, a kind or minikube context, a local emulator's endpoint | allowed | `psql -h localhost shop -c 'DROP TABLE orders'` |
+| A server elsewhere | blocked | `psql -h db.example.net shop_test -c 'DROP TABLE orders'` |
+| No server, or one in a variable the command does not set | blocked, unless the database has a throwaway name (`shop_test`, `shop_dev`) | `psql "$DATABASE_URL" -c 'DROP TABLE orders'` |
+
+The last row is a choice. `psql` and `redis-cli` with no address usually mean this machine, but an environment variable or a config file can point them anywhere, and the guard cannot see either. So it refuses and says how to name a local server, which costs the agent one more word and makes the command mean what it says.
+
+A framework with named environments that starts in development (Rails, Laravel, Ecto, Sequelize) is allowed until the command names another one or switches the framework's own check off. One that acts on whatever address its settings hold (Prisma, Django, Flyway) is refused until the command shows a local address or a test environment.
+
+```text
+$ redis-cli FLUSHALL
+
+BLOCKED by remote-data-guard [DATABASE-WIPE]: `FLUSHALL`, which empties the store, through `redis-cli` on a server the command does not name. That cannot be undone from here.
+DO THIS INSTEAD: if this is a database on this machine, say so in the command: `-h 127.0.0.1`. If it is not, show the person what it holds, and ask them to run this command themselves. If they explicitly agree to this one command, rerun it as: CLAUDE_GUARD_OVERRIDE='<reason>' <the same command>. If this target is one agents may delete, they can add it to remote_delete_allowed in their settings.
+```
+
+**Why it blocks and does not ask.** A hook can also put the question to the person. In a session with permission prompts, Claude Code already asks before a command like these unless one of your allow rules covers it. In a session without them (auto mode, bypassed permissions) a question stops the work until somebody comes back, where a refusal lets the agent go on with the rest and say what it needs. `guard-run` also records a guard's question as an allowed call, so it would be missing from the log. A person who agrees can have the command run with the `CLAUDE_GUARD_OVERRIDE` prefix, which is logged and is refused in unattended runs. Claude writes that prefix, so it is a speed bump here too, not a lock.
+
+**Letting an agent clear up after itself.** Add targets to `remote_delete_allowed` in your settings:
+
+```json
+{
+  "remote_delete_allowed": ["s3://acme-scratch-*", "profile=sandbox", "context=preview", "host=ci-db.example.net", "~/Projects/app/infra/sandbox"]
+}
+```
+
+`*` matches anything. An entry is a target as the command writes it, the folder of a Terraform configuration, or the account or place the command names (the full list is in [CONTRACT.md](../CONTRACT.md#configuration)). `"remote_delete_guard": false` switches the guard off.
+
+**Credit.** The list of commands worth stopping was drawn up with the help of [shellfirm](https://github.com/kaplanelad/shellfirm) (Apache-2.0) and [cc-safety-net's rulebooks](https://github.com/cc-safety-net/rulebooks) (MIT). None of their code or patterns is copied: the commands were re-expressed as parsers, narrowed to deletes that cannot be undone, and judged by where they point.

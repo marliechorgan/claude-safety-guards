@@ -41,6 +41,8 @@ DEFAULTS = {
                          "~/.config/gcloud/legacy_credentials",
                          "~/.oci/*", "!~/.oci/config.d", "!~/.oci/*.pub",
                          ".env", ".env.*", "!.env*.example", "!.env*.sample", "!.env*.template", "!.env*.dist"],
+    "remote_delete_guard": True,
+    "remote_delete_allowed": [],
 }
 
 

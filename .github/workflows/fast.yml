@@ -92,9 +92,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {path: out}
       - run: |
-          mkdir files && cp out/*/swarm-judge-* rust/THIRD-PARTY.txt files/
+          mkdir files && cp out/*/swarm-judge-* rust/THIRD-PARTY.txt guards/LICENSE-AGPL-3.0.txt files/
           (cd files && sha256sum swarm-judge-* > SHA256SUMS && cat SHA256SUMS)
       - uses: actions/attest-build-provenance@v2
         with: {subject-path: 'files/swarm-judge-*'}
-      - run: gh release upload "$GITHUB_REF_NAME" files/* --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Upload; a release that is not there yet is made as a draft
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$GITHUB_REF_NAME" --notes ""
+          gh release upload "$GITHUB_REF_NAME" files/* --clobber --repo "$GITHUB_REPOSITORY"
         env: {GH_TOKEN: '${{ github.token }}'}

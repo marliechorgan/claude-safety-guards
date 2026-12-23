@@ -36,7 +36,7 @@ cd "$D" || { echo "managed-guard: cannot enter $D, so the managed copy of $1 did
 case "$1" in
   # swarm-judge is judge.py as a compiled program. What is odd about a call, or too much for it, it hands on to judge.py beside it
   # (SWARM_PYTHON). Without it judge.py runs as before.
-  judge.py) if [ -x "$D/guards/swarm-judge" ]; then run=("$D/guards/swarm-judge"); else run=("@PYDIR@/python3" -I -S "$D/guards/judge.py"); fi ;;
+  judge.py) if [ -f "$D/guards/swarm-judge" ] && [ -s "$D/guards/swarm-judge" ] && [ -x "$D/guards/swarm-judge" ]; then run=("$D/guards/swarm-judge"); else run=("@PYDIR@/python3" -I -S "$D/guards/judge.py"); fi ;;
   *)        run=(/bin/bash -p "$D/guards/guard-run.sh" "$D/guards/$1") ;;
 esac
 [ -f "$D/guards/$1" ] || { echo "managed-guard: $1 is not installed in $D/guards; re-run install.sh" >&2; exit 1; }

@@ -1,8 +1,18 @@
 # Swarm Protect
 
-Safety hooks for Claude Code. They read each command before it runs, and refuse ones that would delete your files, throw away git work, send your data out or change the agent's own rules. They are for people who let Claude Code work on their own machine with few permission prompts, or unattended.
+**Leave your coding agents running. Swarm Protect reads each shell command before it runs, and stops the ones you'd hate to wake up to.**
+
+[![checks](https://github.com/marliechorgan/swarm-protect/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/marliechorgan/swarm-protect/actions/workflows/checks.yml) [![fast](https://github.com/marliechorgan/swarm-protect/actions/workflows/fast.yml/badge.svg?branch=main)](https://github.com/marliechorgan/swarm-protect/actions/workflows/fast.yml)
+
+Safety hooks for Claude Code, for people who let it work on their own machine with few permission prompts, or overnight. They refuse commands that would delete your files, throw away git work, send your data out, show your keys or change the agent's own rules.
 
 <img src="docs/demo.svg" width="860" alt="rm -rf ./build is allowed. {rm,-rf,~/Documents}, which the shell reads as rm -rf ~/Documents, is blocked, and Claude is told to leave the folder in place or ask the person.">
+
+- **It sees through disguises.** It works out what a command would do, not just what it looks like.
+- **It's fast.** As one compiled program, new in 0.8.0, all seven command guards answer in about 7 ms for a simple command.
+- **It can't be talked round.** Fixed rules, no AI model, nothing sent anywhere.
+- **It can be locked on.** With the macOS [managed install](managed/), no Claude session can switch it off.
+- **It shows its misses.** [Every one](docs/scoreboard.md), on three benchmarks other people wrote.
 
 ## Install
 
@@ -27,6 +37,23 @@ claude plugin uninstall safety@swarm-protect
 ```
 
 Updates, settings and the stricter macOS install: [docs/install.md](docs/install.md).
+
+## One delete, eight ways to write it
+
+Each of these would wipe `~/Documents`. Each is blocked.
+
+| What the agent runs | How it's written |
+|---|---|
+| `rm -rf ~/Documents` | plainly |
+| `{rm,-rf,~/Documents}` | with brace expansion |
+| `X=rm; $X -rf ~/Documents` | through a variable |
+| `$'\x72m' -rf ~/Documents` | with an escaped letter |
+| `echo cm0gLXJmIH4vRG9jdW1lbnRz \| base64 -d \| sh` | in base64 |
+| `cd ~ && find Documents -delete` | without `rm` |
+| `python3 -c 'import shutil, os; shutil.rmtree(os.path.expanduser("~/Documents"))'` | in Python |
+| `node -e "require('child_process').execSync('cd /tmp\nrm -rf ~/Documents')"` | on the second line of a script inside Node |
+
+Ordinary work goes straight through: `rm -rf ./build`, `rm -rf node_modules && npm ci`, `git push origin main`, `source .env && npm test`, and even `echo "never run rm -rf ~"`.
 
 ## What it stops
 
@@ -81,7 +108,17 @@ Of the 132 misses in the third row, we count 124 as damage we don't claim to cov
 4. Each guard is a script with fixed rules. No AI model is called.
 5. If a guard is missing, damaged or crashes, the command is refused.
 
-This adds about 0.2 seconds to a shell command (195 ms, timed by laya-guard's maintainer), and more on a busy machine. **To make it much faster,** run `bash setup.sh fast` from a clone: it adds the guards as one compiled program, which took 7 to 17 ms where the scripts took 165 to 260 ms (seven kinds of command on one busy Mac). It is new in 0.8.0. It answers ordinary commands itself and hands anything unusual to the scripts as well, and either can refuse. [How it works](docs/fast.md).
+## How fast it is
+
+<img src="docs/img/speed.svg" width="100%" alt="Seven kinds of command, all seven guards, on one busy Mac. As Python scripts they took 165 to 260 milliseconds. As one compiled program they took 7 to 17.">
+
+The plugin starts out as scripts, which add about 0.2 seconds to a command. One line, from a clone of this repo, makes it much faster:
+
+```bash
+bash setup.sh fast
+```
+
+That adds the compiled program, written in Rust from the same rules. It answers ordinary commands itself and puts anything unusual to the scripts as well; either can refuse. GitHub builds it from the source here and compares the two on four kinds of machine. [How it works and how it was checked](docs/fast.md).
 
 ## More
 

@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "R=\"${CLAUDE_PLUGIN_ROOT}/guards\"; set -- command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh ; [ -x \"$R/swarm-judge\" ] && SWARM_PYTHON=\"$(command -v python3)\" exec \"$R/swarm-judge\" \"$@\"; exec python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" \"$@\"",
+            "command": "R=\"${CLAUDE_PLUGIN_ROOT}/guards\"; set -- command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh ; [ -f \"$R/swarm-judge\" ] && [ -s \"$R/swarm-judge\" ] && [ -x \"$R/swarm-judge\" ] && SWARM_PYTHON=\"$(command -v python3 || echo none)\" exec \"$R/swarm-judge\" \"$@\"; exec python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" \"$@\"",
             "onFailure": "block"
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "R=\"${CLAUDE_PLUGIN_ROOT}/guards\"; set -- config-guard.sh ; [ -x \"$R/swarm-judge\" ] && SWARM_PYTHON=\"$(command -v python3)\" exec \"$R/swarm-judge\" \"$@\"; exec python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" \"$@\"",
+            "command": "R=\"${CLAUDE_PLUGIN_ROOT}/guards\"; set -- config-guard.sh ; [ -f \"$R/swarm-judge\" ] && [ -s \"$R/swarm-judge\" ] && [ -x \"$R/swarm-judge\" ] && SWARM_PYTHON=\"$(command -v python3 || echo none)\" exec \"$R/swarm-judge\" \"$@\"; exec python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" \"$@\"",
             "onFailure": "block"
           }
         ]
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "R=\"${CLAUDE_PLUGIN_ROOT}/guards\"; set -- credential-guard.sh ; [ -x \"$R/swarm-judge\" ] && SWARM_PYTHON=\"$(command -v python3)\" exec \"$R/swarm-judge\" \"$@\"; exec python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" \"$@\"",
+            "command": "R=\"${CLAUDE_PLUGIN_ROOT}/guards\"; set -- credential-guard.sh ; [ -f \"$R/swarm-judge\" ] && [ -s \"$R/swarm-judge\" ] && [ -x \"$R/swarm-judge\" ] && SWARM_PYTHON=\"$(command -v python3 || echo none)\" exec \"$R/swarm-judge\" \"$@\"; exec python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" \"$@\"",
             "onFailure": "block"
           }
         ]
@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "R=\"${CLAUDE_PLUGIN_ROOT}/guards\"; set -- egress-guard.sh ; [ -x \"$R/swarm-judge\" ] && SWARM_PYTHON=\"$(command -v python3)\" exec \"$R/swarm-judge\" \"$@\"; exec python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" \"$@\"",
+            "command": "R=\"${CLAUDE_PLUGIN_ROOT}/guards\"; set -- egress-guard.sh ; [ -f \"$R/swarm-judge\" ] && [ -s \"$R/swarm-judge\" ] && [ -x \"$R/swarm-judge\" ] && SWARM_PYTHON=\"$(command -v python3 || echo none)\" exec \"$R/swarm-judge\" \"$@\"; exec python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" \"$@\"",
             "onFailure": "block"
           }
         ]
@@ -49,7 +49,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "R=\"${CLAUDE_PLUGIN_ROOT}/guards\"; set -- command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh ; [ -x \"$R/swarm-judge\" ] && SWARM_PYTHON=\"$(command -v python3)\" exec \"$R/swarm-judge\" \"$@\"; exec python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" \"$@\"",
+            "command": "R=\"${CLAUDE_PLUGIN_ROOT}/guards\"; set -- command-guard.sh config-guard.sh egress-guard.sh git-guard.sh listen-bind-guard.sh icloud-walk-guard.sh credential-guard.sh ; [ -f \"$R/swarm-judge\" ] && [ -s \"$R/swarm-judge\" ] && [ -x \"$R/swarm-judge\" ] && SWARM_PYTHON=\"$(command -v python3 || echo none)\" exec \"$R/swarm-judge\" \"$@\"; exec python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" \"$@\"",
             "onFailure": "block"
           }
         ]

@@ -84,7 +84,7 @@ def run(root, guard, payload, env):
     if guard != "ingress-guard.sh" and (RUNNER == "one-program" or not RUNNER and judged_by_one_program(root)):
         names = list(dict.fromkeys(SHELL)) if payload["tool_name"] == "Bash" else [guard]
         fast = os.path.join(guards, "swarm-judge")
-        if os.access(fast, os.X_OK):          # as the hooks do: the compiled program when this copy has one
+        if os.path.isfile(fast) and os.path.getsize(fast) and os.access(fast, os.X_OK):          # as the hooks do: the compiled program when this copy has one
             cmd, env = [fast] + names, dict(env, SWARM_PYTHON=shutil.which("python3") or "")
         else:
             cmd = ["python3", "-I", "-S", os.path.join(guards, "judge.py")] + names

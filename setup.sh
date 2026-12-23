@@ -62,6 +62,7 @@ fast() {
   root="$(installed_root)"
   [ -n "$root" ] && [ -d "$root/guards" ] || die "the plugin is not installed (run: bash setup.sh install)"
   to="$root/guards/swarm-judge"
+  [ ! -d "$to" ] || die "$to is a folder; remove it first"
   if [ "${1:-}" = --off ]; then
     rm -f "$to" || die "could not remove $to"
     say "The compiled program is gone; the guards run as Python scripts, with the same answers."; return 0
@@ -69,6 +70,7 @@ fast() {
   grep -q 'swarm-judge' "$root/hooks/hooks.json" || die "the installed plugin is older than 0.8.0 (run: bash setup.sh update)"
   ver="$(py -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$root/.claude-plugin/plugin.json")" || die "cannot read the installed version"
   tmp="$(mktemp -d)" || die "no temporary folder"
+  FAST_TMP="$tmp"; trap 'rm -rf "$FAST_TMP"' EXIT
   if [ "${1:-}" = --build ]; then
     command -v cargo >/dev/null 2>&1 || die "--build needs Rust (https://rustup.rs)"
     # started in rust/, so that rustup takes the version named there
@@ -88,7 +90,6 @@ fast() {
       = "$(awk -v n="$name" '$2 == n { print $1 }' "$tmp/sums")" ] || die "the download does not match its checksum; nothing changed"
   fi
   chmod 755 "$tmp/swarm-judge" && cp "$tmp/swarm-judge" "$to.new" && mv -f "$to.new" "$to" || die "could not write $to"
-  rm -rf "$tmp"
   rc=0; py "$HERE/setup/selftest.py" --root "$root" || rc=1
   if [ "$rc" != 0 ]; then
     rm -f "$to"; die "the compiled program did not pass the self-test, so it was taken out again; the Python guards go on as before"

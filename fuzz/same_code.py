@@ -4,7 +4,7 @@ named as changed has not: then the list is an old one. MEANT is brought up to da
 import sys
 
 GUARDS = "command config credential egress git icloud-walk listen-bind".split()
-MEANT = {"egress", "git"}      # 0.8.0: a letter whose small form is two characters
+MEANT = {"command", "egress", "git"}      # 0.8.0: a letter whose small form is two characters
 UNMASK = True                  # 0.8.0: programs in other languages, base64 with text after its padding
 
 def read(path):

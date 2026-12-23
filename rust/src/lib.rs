@@ -560,14 +560,14 @@ pub fn look(raw: &[u8], settings: &Settings, facts: &dyn Facts) -> Look {
         judged: None,
         first_ms: begun.elapsed().as_millis() as u64,
     };
+    if raw.len() > MAX_PAYLOAD {
+        return only(call_too_long(settings.guard));
+    }
     if raw.iter().all(|b| b" \t\n\r\x0b\x0c".contains(b)) {
         return only(block(
             "no-payload",
             "BLOCKED by judge [no-payload]: the guards received no tool call to judge, so this call is refused rather than waved through unchecked.\nDO THIS INSTEAD: ask the user to restart Claude Code.\n".into(),
         ));
-    }
-    if raw.len() > MAX_PAYLOAD {
-        return only(call_too_long(settings.guard));
     }
     let unreadable = || {
         block(

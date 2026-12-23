@@ -13,7 +13,6 @@ import json
 import os
 import shlex
 import shutil
-import subprocess
 import sys
 import tempfile
 
@@ -403,7 +402,7 @@ def test_fast(base):
         with open(os.path.join(root, "hooks", "hooks.json")) as fh:
             line = next(h["command"] for g in json.load(fh)["hooks"]["PreToolUse"] for h in g["hooks"] if g["matcher"] == "Bash|Monitor")
         call = json.dumps({"tool_name": "Bash", "cwd": d, "tool_input": {"command": command}})
-        p = subprocess.run(["/bin/sh", "-c", line], input=call, text=True, capture_output=True, env=dict(env, CLAUDE_PLUGIN_ROOT=root, CLAUDE_SAFETY_LOG_DIR="/dev/null/none", **more))
+        p = bounded.run(["/bin/sh", "-c", line], input=call, text=True, env=dict(env, CLAUDE_PLUGIN_ROOT=root, CLAUDE_SAFETY_LOG_DIR="/dev/null/none", **more))
         return p.returncode, "MARK" in p.stderr
     good = '#!/bin/bash\necho MARK >&2\nexec "$SWARM_PYTHON" -I -S "$(dirname "$0")/judge.py" "$@"\n'
     check("hook line: without the program judge.py answers", (hook("ls"), hook("git reset --hard")) == ((0, False), (2, False)))

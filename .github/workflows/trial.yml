@@ -1,0 +1,14 @@
+name: trial
+on:
+  push:
+    branches: [ci/memory-check]
+permissions: {contents: read}
+jobs:
+  limit:
+    strategy: {fail-fast: false, matrix: {os: [macos-latest, ubuntu-latest]}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 cpulimit.py 300 6
+      - run: python3 cpulimit.py 100 1

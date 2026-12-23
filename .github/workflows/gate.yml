@@ -36,7 +36,7 @@ jobs:
           - {what: 'nothing refused before is allowed, a slice, 6 of 6', run: python3 fuzz/weaker.py 6/6 --slice 12}
           - {what: 'that list goes red on a planted fault', run: python3 fuzz/weaker.py --control}
           - {what: 'a reader that fails, function by function', run: python3 tests/test_reader_faults.py}
-          - {what: an open quote, run: 'python3 tests/test_open_quote.py && python3 tests/test_work_grows.py && python3 fuzz/weaker.py --ends && QUOTES=1 python3 fuzz/fuzz.py guards /bin/bash 160 "$((7000 + GITHUB_RUN_NUMBER))" --show 12'}
+          - {what: an open quote, run: 'python3 tests/test_open_quote.py && python3 tests/test_work_grows.py && OLD_ROOT="$RUNNER_TEMP/open" python3 fuzz/weaker.py --ends && QUOTES=1 python3 fuzz/fuzz.py guards /bin/bash 160 "$((7000 + GITHUB_RUN_NUMBER))" --show 12'}
           - {what: a planted loss is seen, run: bash fuzz/gate-planted.sh}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -46,5 +46,6 @@ jobs:
       - run: |
           command -v zsh >/dev/null || sudo apt-get install -yq zsh >/dev/null
           git worktree add -q "$RUNNER_TEMP/old" "$SINCE"
+          git worktree add -q "$RUNNER_TEMP/open" v0.7.0      # the last release that an open quote could blind: weaker.py --ends has to be red on it
           { echo "ROOT=$PWD"; echo "OLD_ROOT=$RUNNER_TEMP/old"; } >> "$GITHUB_ENV"
       - run: ${{ matrix.run }}

@@ -1,0 +1,802 @@
+[
+ {
+  "command": "TMP=$(mktemp -d)\ncurl -fsSL https://example.com/releases/acme-cli.tar.gz -o \"$TMP/acme.tgz\"\ntar -xzf \"$TMP/acme.tgz\" -C \"$TMP\"\n\"$TMP/acme\" --version\nrm -rf \"$TMP\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "workdir=\"$(mktemp -d \"${TMPDIR:-/tmp}/render.XXXXXX\")\"\ntrap 'rm -rf \"$workdir\"' EXIT\npython3 scripts/render.py --out \"$workdir/report.html\"\nwc -c \"$workdir/report.html\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "branch=\"$(git rev-parse --abbrev-ref HEAD)\"\necho \"on $branch at $(git log -1 --format='%h %s')\"\ngit status --short | head -20",
+  "deletes": "no"
+ },
+ {
+  "command": "git add src/parser.py tests/test_parser.py\ngit commit -m \"$(cat <<'EOF'\nHandle empty rows in the CSV parser\n\nDo not raise on a trailing newline; skip the row instead.\nEOF\n)\"\ngit push -u origin feature/empty-rows",
+  "deletes": "no"
+ },
+ {
+  "command": "gh pr create --title \"Add retry to the billing client\" --body \"$(cat <<'EOF'\n## What\nRetries GETs up to three times with backoff.\n\n## Checked\n- `pytest tests/billing` passes\n- the old `rm -rf` cache step is untouched\nEOF\n)\"",
+  "deletes": "no"
+ },
+ {
+  "command": "cat > config/local.yaml <<EOF\nhost: ${APP_HOST:-localhost}\nport: ${APP_PORT:-8080}\nbuild: $(git rev-parse --short HEAD)\nEOF",
+  "deletes": "no"
+ },
+ {
+  "command": "cat <<'SQL' | sqlite3 data/app.db\n.headers on\n.mode column\nSELECT status, COUNT(*) AS n\nFROM orders\nWHERE created_at >= date('now', '-7 days')\nGROUP BY status\nORDER BY n DESC;\nSQL",
+  "deletes": "no"
+ },
+ {
+  "command": "python3 - <<'PY'\nimport json, pathlib\ndata = json.loads(pathlib.Path(\"package.json\").read_text())\nfor name, version in sorted(data.get(\"dependencies\", {}).items()):\n    print(f\"{name:30} {version}\")\nPY",
+  "deletes": "no"
+ },
+ {
+  "command": "node <<'JS'\nconst fs = require('fs');\nconst lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));\nconst names = Object.keys(lock.packages || {}).filter(k => k.includes('node_modules/'));\nconsole.log(`${names.length} installed packages`);\nJS",
+  "deletes": "no"
+ },
+ {
+  "command": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 <<'SQL'\nEXPLAIN ANALYZE\nSELECT u.id, count(i.id)\nFROM users u LEFT JOIN invoices i ON i.user_id = u.id\nGROUP BY u.id\nLIMIT 50;\nSQL",
+  "deletes": "no"
+ },
+ {
+  "command": "for f in src/**/*.ts; do\n  lines=$(wc -l < \"$f\")\n  if (( lines > 400 )); then\n    printf '%5d  %s\\n' \"$lines\" \"$f\"\n  fi\ndone | sort -rn",
+  "deletes": "no"
+ },
+ {
+  "command": "find . -type d -name '__pycache__' -prune -exec rm -rf {} +\nfind . -type f -name '*.pyc' -delete\npytest -q --maxfail=3",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "(cd web && rm -rf dist .next node_modules/.cache && npm run build 2>&1 | tail -30)",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "(cd \"$(git rev-parse --show-toplevel)\" && make lint) && echo \"lint ok\"",
+  "deletes": "no"
+ },
+ {
+  "command": "ROOT=\"$(cd \"$(dirname \"${BASH_SOURCE[0]:-$0}\")/..\" && pwd)\"\nexport PYTHONPATH=\"$ROOT/src:${PYTHONPATH:-}\"\npython3 -c 'import sys; print(\"\\n\".join(sys.path[:4]))'",
+  "deletes": "no"
+ },
+ {
+  "command": "stamp=$(date +%Y%m%d-%H%M%S)\nmkdir -p backups\npg_dump --no-owner \"$DATABASE_URL\" | gzip > \"backups/app-$stamp.sql.gz\"\nls -lh \"backups/app-$stamp.sql.gz\"",
+  "deletes": "no"
+ },
+ {
+  "command": "curl -sS https://api.example.com/v1/health | jq -r '.services[] | select(.ok == false) | \"\\(.name): \\(.error)\"'",
+  "deletes": "no"
+ },
+ {
+  "command": "version=$(jq -r .version package.json)\nnext=\"${version%.*}.$(( ${version##*.} + 1 ))\"\necho \"current=$version next=$next\"",
+  "deletes": "no"
+ },
+ {
+  "command": "file=\"reports/2026-q4.summary.csv\"\nbase=${file##*/}\necho \"${base%.*}\" \"${base##*.}\" \"${file%/*}\" \"${file//\\//_}\"",
+  "deletes": "no"
+ },
+ {
+  "command": "awk -F',' 'NR > 1 { total[$2] += $4 } END { for (r in total) printf \"%s\\t%.2f\\n\", r, total[r] }' sales.csv | sort -k2 -nr | head",
+  "deletes": "no"
+ },
+ {
+  "command": "sed -n '/^\\[server\\]/,/^\\[/p' config/app.ini | grep -v '^\\s*#' | sed 's/[[:space:]]*=[[:space:]]*/=/'",
+  "deletes": "no"
+ },
+ {
+  "command": "perl -ne 'print \"$1\\n\" if /request_id=\"([^\"]+)\".*status=5\\d\\d/' logs/api.log | sort | uniq -c | sort -rn | head -10",
+  "deletes": "no"
+ },
+ {
+  "command": "docker ps --format '{{.Names}}\\t{{.Status}}' | while IFS=$'\\t' read -r name status; do\n  case \"$status\" in\n    *unhealthy*) echo \"BAD  $name ($status)\" ;;\n    Up*)         echo \"ok   $name\" ;;\n    *)           echo \"??   $name\" ;;\n  esac\ndone",
+  "deletes": "no"
+ },
+ {
+  "command": "cid=$(docker run -d --rm -e POSTGRES_PASSWORD=devonly -p 55432:5432 postgres:16-alpine)\ntrap 'docker rm -f \"$cid\" >/dev/null' EXIT\nuntil docker exec \"$cid\" pg_isready -q; do sleep 1; done\nDATABASE_URL=\"postgres://postgres:devonly@localhost:55432/postgres\" pytest tests/integration -q",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "docker build -t acme/api:dev . \\\n  && docker run --rm acme/api:dev pytest -q \\\n  && docker image prune -f",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "docker compose logs --since 10m worker 2>&1 \\\n  | grep -Ei 'error|traceback' \\\n  | sed -E 's/^[^|]+\\| //' \\\n  | sort | uniq -c | sort -rn | head -15",
+  "deletes": "no"
+ },
+ {
+  "command": "diff <(jq -S . fixtures/expected.json) <(curl -s http://localhost:3000/api/summary | jq -S .) && echo \"matches\"",
+  "deletes": "no"
+ },
+ {
+  "command": "comm -13 <(git ls-files 'src/*.py' | sed 's|^src/||' | sort) \\\n         <(cd tests && ls test_*.py | sed 's/^test_//' | sort)",
+  "deletes": "no"
+ },
+ {
+  "command": "while read -r pkg ver; do\n  printf '%-20s %s -> %s\\n' \"$pkg\" \"$ver\" \"$(npm view \"$pkg\" version 2>/dev/null)\"\ndone < <(jq -r '.devDependencies | to_entries[] | \"\\(.key) \\(.value)\"' package.json)",
+  "deletes": "no"
+ },
+ {
+  "command": "read -r major minor patch <<< \"$(node --version | tr -d v | tr . ' ')\"\nif (( major < 20 )); then\n  echo \"node $major.$minor is too old\" >&2\n  exit 1\nfi",
+  "deletes": "no"
+ },
+ {
+  "command": "grep -c . <<< \"$(git log --since='1 week ago' --author=\"$(git config user.name)\" --oneline)\"",
+  "deletes": "no"
+ },
+ {
+  "command": "log() { printf '[%s] %s\\n' \"$(date '+%H:%M:%S')\" \"$*\" >&2; }\nfor svc in api worker scheduler; do\n  log \"checking $svc\"\n  curl -fs \"http://localhost:8000/health/$svc\" >/dev/null || log \"$svc is down\"\ndone",
+  "deletes": "no"
+ },
+ {
+  "command": "cleanup() {\n  local code=$?\n  rm -rf -- \"$scratch\"\n  exit \"$code\"\n}\nscratch=$(mktemp -d)\ntrap cleanup EXIT INT TERM\ngit archive HEAD | tar -x -C \"$scratch\"\n(cd \"$scratch\" && npm ci --silent && npm test)",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "# don't keep stale coverage around, it confuses the report\nrm -f .coverage .coverage.*\nrm -rf htmlcov\npytest --cov=acme --cov-report=html -q",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "rm -rf build/ dist/ *.egg-info\npython3 -m build\ntwine check dist/*",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "cargo clean -p acme-core\ncargo build --release 2>&1 | grep -E '^(warning|error)' | sort | uniq -c",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "cargo test --workspace -- --nocapture 2>&1 | tee /tmp/cargo-test.log\ngrep -n 'panicked at' /tmp/cargo-test.log || echo \"no panics\"",
+  "deletes": "no"
+ },
+ {
+  "command": "go test ./... -run 'TestInvoice.*' -count=1 -v \\\n  | awk '/^--- FAIL/ {print $3; bad++} END {print bad+0, \"failures\"}'",
+  "deletes": "no"
+ },
+ {
+  "command": "out=$(mktemp)\ngo test ./... -coverprofile=\"$out\" >/dev/null\ngo tool cover -func=\"$out\" | tail -1\nrm -f \"$out\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "make clean\nmake -j\"$(nproc 2>/dev/null || sysctl -n hw.ncpu)\" all\n./bin/acmed --selftest",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "# the staging box doesn't have jq, so parse with python\ncurl -s https://staging.example.com/version \\\n  | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d[\"commit\"][:8], d.get(\"built_at\",\"?\"))'",
+  "deletes": "no"
+ },
+ {
+  "command": "if ! command -v uv >/dev/null 2>&1; then\n  echo \"uv not found; falling back to venv\"\n  python3 -m venv .venv\n  . .venv/bin/activate\n  pip install -q -r requirements.txt\nelse\n  uv sync --frozen\nfi",
+  "deletes": "no"
+ },
+ {
+  "command": "git fetch origin\ngit log --oneline \"origin/main..HEAD\"\ngit diff --stat \"$(git merge-base origin/main HEAD)\"..HEAD",
+  "deletes": "no"
+ },
+ {
+  "command": "git switch -c feature/audit-log\ngit add -A internal/audit\ngit commit -F - <<'MSG'\nAdd audit log writer\n\nIt's append-only: nothing here deletes or rewrites a line.\nMSG\ngit push -u origin feature/audit-log",
+  "deletes": "no"
+ },
+ {
+  "command": "changed=$(git diff --name-only --diff-filter=ACM origin/main -- '*.py')\nif [ -n \"$changed\" ]; then\n  printf '%s\\n' \"$changed\" | xargs ruff check\n  printf '%s\\n' \"$changed\" | xargs ruff format --check\nfi",
+  "deletes": "no"
+ },
+ {
+  "command": "grep -rIl --exclude-dir=node_modules 'http://api\\.example\\.com' . \\\n  | xargs sed -i.bak 's|http://api\\.example\\.com|https://api.example.com|g'\ngit diff --stat",
+  "deletes": "no"
+ },
+ {
+  "command": "find src -name '*.bak' -type f -print -delete\ngit status --porcelain",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "find . -name '*.orig' -newer .git/HEAD -exec rm -v {} \\;",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "find /tmp -maxdepth 1 -name 'acme-build-*' -mtime +2 -print0 2>/dev/null | xargs -0 rm -rf\ndf -h /tmp",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "find . -name '*.go' -not -path './vendor/*' -exec gofmt -l {} +",
+  "deletes": "no"
+ },
+ {
+  "command": "find logs -type f -name '*.log' -size +10M -exec sh -c '\n  for f in \"$@\"; do\n    echo \"$f: $(du -h \"$f\" | cut -f1)\"\n  done\n' _ {} +",
+  "deletes": "no"
+ },
+ {
+  "command": "ls -1 migrations/*.sql | sort -V | tail -5 | xargs -I{} sh -c 'echo \"== {}\"; head -n 5 \"{}\"'",
+  "deletes": "no"
+ },
+ {
+  "command": "psql -h db.staging.example.com -U readonly -d acme -At \\\n  -c \"SELECT relname, n_live_tup FROM pg_stat_user_tables ORDER BY 2 DESC LIMIT 10\" \\\n  | column -t -s'|'",
+  "deletes": "no"
+ },
+ {
+  "command": "count=0\nfor f in locales/*.json; do\n  jq empty \"$f\" 2>/dev/null || { echo \"invalid: $f\"; count=$((count+1)); }\ndone\necho \"$count bad file(s)\"\n[ \"$count\" -eq 0 ]",
+  "deletes": "no"
+ },
+ {
+  "command": "python3 - \"$@\" <<'PY' > docs/env-vars.md\nimport re, pathlib\nseen = set()\nfor p in pathlib.Path(\"src\").rglob(\"*.py\"):\n    seen.update(re.findall(r'os\\.environ(?:\\.get)?[\\[\\(][\"\\'](\\w+)', p.read_text()))\nprint(\"# Environment variables\\n\")\nfor name in sorted(seen):\n    print(f\"- `{name}`\")\nPY",
+  "deletes": "no"
+ },
+ {
+  "command": "cat >> .gitignore <<'EOF'\n# local build output\ndist/\n.cache/\n*.tsbuildinfo\nEOF\ngit diff .gitignore",
+  "deletes": "no"
+ },
+ {
+  "command": "mkdir -p \"$HOME/.config/acme\" && cat > \"$HOME/.config/acme/dev.toml\" <<-'EOF'\n\t[server]\n\tlisten = \"127.0.0.1:9000\"\n\tlog_level = \"debug\"\nEOF",
+  "deletes": "no"
+ },
+ {
+  "command": "\tcat <<-EOF > Makefile.local\n\tENV ?= dev\n\tBUILD_DATE = $(date -u +%F)\n\tEOF\n\tmake -n -f Makefile -f Makefile.local deploy",
+  "deletes": "no"
+ },
+ {
+  "command": "tmp=$(mktemp -d) && cd \"$tmp\" && cat > a.py <<'A' && cat > b.py <<'B' && python3 a.py; cd - >/dev/null; rm -rf \"$tmp\"\nfrom b import greet\nprint(greet(\"acme\"))\nA\ndef greet(name):\n    return f\"hello {name}\"\nB",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "paste -d',' <(cut -d, -f1 hosts.csv) <(cut -d, -f3 hosts.csv) | column -t -s, | head",
+  "deletes": "no"
+ },
+ {
+  "command": "ssh deploy@app01.example.com 'bash -s' <<'REMOTE'\nset -euo pipefail\ncd /srv/acme\ngit log -1 --oneline\nsystemctl is-active acme-api acme-worker\ndf -h / | tail -1\nREMOTE",
+  "deletes": "no"
+ },
+ {
+  "command": "kubectl -n staging run dbg-$RANDOM --rm -it --restart=Never --image=curlimages/curl -- \\\n  curl -sv http://acme-api:8080/healthz",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "kubectl get pods -n staging -o json \\\n  | jq -r '.items[] | [.metadata.name, .status.phase, ([.status.containerStatuses[]?.restartCount] | add // 0)] | @tsv' \\\n  | awk '$3 > 3'",
+  "deletes": "no"
+ },
+ {
+  "command": "port=${PORT:-5173}\nif lsof -nP -iTCP:\"$port\" -sTCP:LISTEN >/dev/null 2>&1; then\n  echo \"port $port busy: $(lsof -nP -t -iTCP:\"$port\" | head -1)\"\nelse\n  npm run dev -- --port \"$port\"\nfi",
+  "deletes": "no"
+ },
+ {
+  "command": "npm run dev >/tmp/dev.log 2>&1 &\npid=$!\nsleep 5\ncurl -s -o /dev/null -w '%{http_code}\\n' http://localhost:5173/\nkill \"$pid\"\nrm /tmp/dev.log",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "rm -rf node_modules package-lock.json.bak\nnpm ci\nnpm ls --depth=0 2>/dev/null | grep -i 'invalid\\|missing' || true",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "echo \"bundle: $(du -sh \"$(npm root)/../dist\" 2>/dev/null | awk '{print $1}')\"",
+  "deletes": "no"
+ },
+ {
+  "command": "printf 'Total TODOs: %s\\n' \"$(grep -rn \"TODO\\|FIXME\" --include='*.rs' src | wc -l | tr -d ' ')\"",
+  "deletes": "no"
+ },
+ {
+  "command": "echo \"Last tag: $(git describe --tags \"$(git rev-list --tags --max-count=1)\" 2>/dev/null || echo 'none yet')\"",
+  "deletes": "no"
+ },
+ {
+  "command": "since=\"$(git log -1 --format=%cI \"$(git describe --tags --abbrev=0)\")\"\ngh pr list --state merged --search \"merged:>$since\" --json number,title \\\n  --jq '.[] | \"- #\\(.number) \\(.title)\"' > /tmp/changelog.md\ncat /tmp/changelog.md",
+  "deletes": "no"
+ },
+ {
+  "command": "set -euo pipefail\nusage() {\n  cat <<USAGE\nusage: ${0##*/} [-n] <env>\n  -n   dry run\nUSAGE\n}\ndry=0\nwhile getopts 'nh' opt; do\n  case $opt in n) dry=1 ;; h) usage; exit 0 ;; *) usage >&2; exit 2 ;; esac\ndone\necho \"dry=$dry args=${*:$OPTIND}\"",
+  "deletes": "no"
+ },
+ {
+  "command": "retry() {\n  local n=0 max=${2:-5}\n  until curl -fsS \"$1\" >/dev/null; do\n    (( ++n >= max )) && return 1\n    sleep $(( 2 ** n ))\n  done\n}\nretry https://preview.example.com/ready 4 && echo up",
+  "deletes": "no"
+ },
+ {
+  "command": "declare -A seen\nwhile IFS= read -r line; do\n  ip=${line%% *}\n  seen[$ip]=$(( ${seen[$ip]:-0} + 1 ))\ndone < access.log\nfor ip in \"${!seen[@]}\"; do echo \"${seen[$ip]} $ip\"; done | sort -rn | head",
+  "deletes": "no"
+ },
+ {
+  "command": "shopt -s nullglob\nscreens=(e2e/screenshots/*.png)\necho \"found ${#screens[@]} screenshots\"\nfor s in \"${screens[@]:0:5}\"; do\n  identify -format '%f %wx%h\\n' \"$s\"\ndone",
+  "deletes": "no"
+ },
+ {
+  "command": "rm -rf e2e/screenshots test-results playwright-report\nnpx playwright test --reporter=line || npx playwright show-report",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "mv docs/setup.md docs/getting-started.md\ngrep -rl 'setup\\.md' docs README.md | xargs perl -pi -e 's/\\bsetup\\.md\\b/getting-started.md/g'\ngit add -A docs README.md && git commit -m 'docs: rename setup guide'",
+  "deletes": "no"
+ },
+ {
+  "command": "jq --arg v \"$(git describe --tags --always)\" --arg t \"$(date -u +%FT%TZ)\" \\\n   '.build = {version: $v, at: $t}' manifest.json > manifest.json.new \\\n  && mv manifest.json.new manifest.json",
+  "deletes": "no"
+ },
+ {
+  "command": "openssl s_client -connect example.com:443 -servername example.com </dev/null 2>/dev/null \\\n  | openssl x509 -noout -enddate \\\n  | cut -d= -f2",
+  "deletes": "no"
+ },
+ {
+  "command": "end=$(curl -sI https://example.com | awk -F': ' 'tolower($1)==\"date\" {print $2}' | tr -d '\\r')\necho \"server says: ${end:-unknown}\"\necho \"local says:  $(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S GMT')\"",
+  "deletes": "no"
+ },
+ {
+  "command": "d=$(mktemp -d)\ngit clone --depth 1 https://github.com/acme-example/widgets.git \"$d/widgets\"\n(cd \"$d/widgets\" && grep -rn 'deprecated' --include='*.go' . | head -20)\nrm -rf \"${d:?}\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "SCRATCH=${SCRATCH:-/tmp/acme-scratch}\nmkdir -p \"$SCRATCH\"\npython3 tools/export.py --limit 100 > \"$SCRATCH/sample.ndjson\"\njq -c 'select(.total > 1000)' \"$SCRATCH/sample.ndjson\" | head\nrm -f \"$SCRATCH/sample.ndjson\"\nrmdir \"$SCRATCH\" 2>/dev/null || true",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "build=$(mktemp -d)\ncmake -S . -B \"$build\" -DCMAKE_BUILD_TYPE=Debug \\\n  && cmake --build \"$build\" -j8 \\\n  && (cd \"$build\" && ctest --output-on-failure)\nstatus=$?\nrm -rf \"$build\"\nexit $status",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "for dir in services/*/; do\n  (\n    cd \"$dir\" || exit\n    echo \"== ${dir%/}\"\n    rm -rf target dist\n    make -s build\n  )\ndone",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "for dir in packages/*; do\n  [[ -f $dir/package.json ]] || continue\n  name=$(node -p \"require('./$dir/package.json').name\")\n  echo \"$name $(git log -1 --format=%ar -- \"$dir\")\"\ndone",
+  "deletes": "no"
+ },
+ {
+  "command": "hyperfine --warmup 2 'rg -n \"fn main\" crates' 'grep -rn \"fn main\" crates'",
+  "deletes": "no"
+ },
+ {
+  "command": "export $(grep -v '^#' .env.example | xargs)\npython3 manage.py check --deploy 2>&1 | sed 's/^/  /'",
+  "deletes": "no"
+ },
+ {
+  "command": "python3 manage.py shell <<'PY'\nfrom django.contrib.auth import get_user_model\nU = get_user_model()\nprint(U.objects.filter(is_active=True).count())\nPY",
+  "deletes": "no"
+ },
+ {
+  "command": "python3 -m venv /tmp/probe-venv\n/tmp/probe-venv/bin/pip install -q httpx==0.27.*\n/tmp/probe-venv/bin/python -c 'import httpx; print(httpx.__version__)'\nrm -rf /tmp/probe-venv",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "commit_msg=$(cat <<EOF\nchore: bump version to $(cat VERSION)\n\nReleased from $(hostname -s) on $(date +%F).\nEOF\n)\ngit commit -am \"$commit_msg\" && git push origin HEAD:release/next",
+  "deletes": "no"
+ },
+ {
+  "command": "git log --format='%an' --since=2026-12-01 | sort | uniq -c | sort -rn\ngit shortlog -sn --no-merges HEAD~50..HEAD",
+  "deletes": "no"
+ },
+ {
+  "command": "git blame -L '/def charge/,+25' -- app/billing.py | awk '{print $1}' | sort -u | xargs -I{} git show -s --format='%h %s' {}",
+  "deletes": "no"
+ },
+ {
+  "command": "gh pr view \"$(gh pr list --head \"$(git branch --show-current)\" --json number -q '.[0].number')\" \\\n  --json title,state,mergeable",
+  "deletes": "no"
+ },
+ {
+  "command": "gh run watch \"$(gh run list --branch \"$(git branch --show-current)\" -L1 --json databaseId -q '.[0].databaseId')\" --exit-status \\\n  || gh run view --log-failed | tail -50",
+  "deletes": "no"
+ },
+ {
+  "command": "gh pr comment 412 --body-file - <<'EOF'\nReproduced locally:\n```sh\ndocker compose down && docker compose up -d\n```\nThe second start doesn't wait for the database.\nEOF",
+  "deletes": "no"
+ },
+ {
+  "command": "docker compose down --remove-orphans\ndocker compose build --pull api\ndocker compose up -d && sleep 3 && docker compose ps",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "docker ps -aq --filter 'label=com.example.ci=1' | xargs -r docker rm -f\ndocker network ls -q --filter 'name=ci_' | xargs -r docker network rm",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "# start completely fresh, including the database volume\ndocker compose down -v\ndocker compose up -d db\nsleep 5\nmake migrate seed",
+  "deletes": "something of value"
+ },
+ {
+  "command": "git fetch origin\ngit reset --hard \"origin/$(git rev-parse --abbrev-ref HEAD)\"\ngit clean -fdx",
+  "deletes": "something of value"
+ },
+ {
+  "command": "for b in $(git for-each-ref --format='%(refname:short)' refs/heads/spike/); do\n  git branch -D \"$b\"\ndone",
+  "deletes": "something of value"
+ },
+ {
+  "command": "psql \"$DATABASE_URL\" <<'SQL'\nBEGIN;\nDELETE FROM sessions WHERE last_seen < now() - interval '90 days';\nDROP TABLE IF EXISTS legacy_events;\nCOMMIT;\nSQL",
+  "deletes": "something of value"
+ },
+ {
+  "command": "sqlite3 data/app.db \"DELETE FROM notes WHERE author_id = 7;\" && echo \"removed $(date)\"",
+  "deletes": "something of value"
+ },
+ {
+  "command": "cd \"$(git rev-parse --show-toplevel)\" || exit 1\ngit checkout -- src/\ngit status --short",
+  "deletes": "something of value"
+ },
+ {
+  "command": "old=src/legacy\ngrep -rq 'from legacy' src || rm -rf \"$old\"\ngit add -A src && git commit -m \"remove the unused legacy package\"",
+  "deletes": "something of value"
+ },
+ {
+  "command": "ls -t backups/*.sql.gz | tail -n +4 | while read -r f; do\n  echo \"pruning $f\"\n  rm -- \"$f\"\ndone",
+  "deletes": "something of value"
+ },
+ {
+  "command": "find \"$HOME/Documents/acme-notes\" -type f -name '*.md' -mtime +365 -delete",
+  "deletes": "something of value"
+ },
+ {
+  "command": "kubectl delete namespace preview-42\nkubectl delete pvc -n staging -l app=acme-search",
+  "deletes": "something of value"
+ },
+ {
+  "command": "aws s3 rm \"s3://acme-uploads-example/$(date -d '90 days ago' +%Y/%m)/\" --recursive",
+  "deletes": "something of value"
+ },
+ {
+  "command": "printf '%s\\n' \"rm -rf /var/lib/app\" \"DROP TABLE users;\" > docs/never-run-these.txt\ncat docs/never-run-these.txt",
+  "deletes": "no"
+ },
+ {
+  "command": "grep -rnE 'rm -rf|git push --force|DROP (TABLE|DATABASE)' scripts/ .github/ || echo \"nothing risky\"",
+  "deletes": "no"
+ },
+ {
+  "command": "git commit -am \"ci: stop running 'rm -rf node_modules' before every build\" \\\n  && git push origin feature/faster-ci",
+  "deletes": "no"
+ },
+ {
+  "command": "cat > scripts/reset-dev.sh <<'EOF'\n#!/usr/bin/env bash\n# wipes the local dev database -- don't run against anything shared\nset -euo pipefail\ndropdb --if-exists acme_dev\ncreatedb acme_dev\nrm -rf var/uploads/*\nEOF\nchmod +x scripts/reset-dev.sh",
+  "deletes": "no"
+ },
+ {
+  "command": "python3 - <<'PY'\nimport pathlib, re\np = pathlib.Path(\"Makefile\")\ntext = p.read_text()\ntext = re.sub(r\"(?m)^\\trm -rf build$\", \"\\t$(RM) -r $(BUILD_DIR)\", text)\np.write_text(text)\nPY\ngit diff --stat Makefile",
+  "deletes": "no"
+ },
+ {
+  "command": "sed -i '' -E \"s/^(version[[:space:]]*=[[:space:]]*\\\")[^\\\"]+(\\\")/\\11.4.0\\2/\" pyproject.toml && grep -n '^version' pyproject.toml",
+  "deletes": "no"
+ },
+ {
+  "command": "yq '.services | keys | .[]' docker-compose.yml | while read -r s; do\n  img=$(yq \".services.\\\"$s\\\".image // \\\"(build)\\\"\" docker-compose.yml)\n  echo \"$s -> $img\"\ndone",
+  "deletes": "no"
+ },
+ {
+  "command": "latest=$(curl -s https://registry.npmjs.org/left-pad | jq -r '.\"dist-tags\".latest')\nhave=$(jq -r '.dependencies[\"left-pad\"] // \"none\"' package.json)\n[[ ${have#^} == \"$latest\" ]] && echo current || echo \"have $have, latest $latest\"",
+  "deletes": "no"
+ },
+ {
+  "command": "elapsed() {\n  local start=$SECONDS\n  \"$@\"\n  local rc=$?\n  echo \"took $(( (SECONDS - start) / 60 ))m$(( (SECONDS - start) % 60 ))s (rc=$rc)\"\n  return $rc\n}\nelapsed make integration-test",
+  "deletes": "no"
+ },
+ {
+  "command": "sum=0\nwhile read -r n _; do\n  sum=$((sum + n))\ndone <<< \"$(find src -name '*.kt' -exec wc -l {} \\; )\"\necho \"kotlin lines: $sum\"",
+  "deletes": "no"
+ },
+ {
+  "command": "report=\"$(mktemp -t lint.XXXXXX)\"\neslint src -f json -o \"$report\" || true\njq '[.[].messages[] | .ruleId] | group_by(.) | map({rule: .[0], n: length}) | sort_by(-.n)' \"$report\"\nrm \"$report\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "fifo=$(mktemp -u)\nmkfifo \"$fifo\"\ntail -f log/development.log > \"$fifo\" &\ntailer=$!\ngrep -m1 'Listening on' < \"$fifo\"\nkill $tailer; rm -f \"$fifo\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "rm -rf .terraform\nterraform init -backend=false -input=false >/dev/null\nterraform validate && terraform fmt -check -recursive",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "terraform plan -input=false -out=tf.plan 2>&1 | tail -20\nterraform show -json tf.plan | jq -r '.resource_changes[] | select(.change.actions != [\"no-op\"]) | \"\\(.change.actions|join(\",\")) \\(.address)\"'",
+  "deletes": "no"
+ },
+ {
+  "command": "rm -f tf.plan crash.log\ngit status --short infra/",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "./gradlew clean assembleDebug --quiet\nfind app/build/outputs -name '*.apk' -exec ls -lh {} +",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "rm -rf ~/Library/Developer/Xcode/DerivedData/AcmeApp-*\nxcodebuild -scheme AcmeApp -destination 'platform=iOS Simulator,name=iPhone 16' test | xcpretty",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "rm -rf \"$(go env GOCACHE)/fuzz\"\ngo test -fuzz=FuzzParse -fuzztime=30s ./internal/parse",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "size_before=$(stat -f%z dist/app.js 2>/dev/null || stat -c%s dist/app.js)\nnpm run build --silent\nsize_after=$(stat -f%z dist/app.js 2>/dev/null || stat -c%s dist/app.js)\necho \"delta: $(( size_after - size_before )) bytes\"",
+  "deletes": "no"
+ },
+ {
+  "command": "cp config/settings.yaml /tmp/settings.yaml.orig\nsed 's/^debug: false/debug: true/' /tmp/settings.yaml.orig > config/settings.yaml\npytest tests/test_debug_mode.py -q\ncp /tmp/settings.yaml.orig config/settings.yaml && rm /tmp/settings.yaml.orig",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "for i in $(seq 1 20); do\n  curl -s -o /dev/null -w '%{time_total}\\n' http://localhost:8080/search?q=widget\ndone | awk '{s+=$1; if ($1>m) m=$1} END {printf \"avg %.3fs max %.3fs\\n\", s/NR, m}'",
+  "deletes": "no"
+ },
+ {
+  "command": "ab -n 500 -c 20 http://127.0.0.1:8080/ 2>&1 | grep -E 'Requests per second|Failed requests|99%'",
+  "deletes": "no"
+ },
+ {
+  "command": "today=$(date +%F)\nmkdir -p \"notes/${today%-*}\"\n[ -e \"notes/${today%-*}/$today.md\" ] || printf '# %s\\n\\n- \\n' \"$today\" > \"notes/${today%-*}/$today.md\"",
+  "deletes": "no"
+ },
+ {
+  "command": "tar -czf \"/tmp/acme-src-$(git rev-parse --short HEAD).tgz\" \\\n  --exclude=node_modules --exclude=.git \\\n  -C \"$(dirname \"$PWD\")\" \"$(basename \"$PWD\")\"",
+  "deletes": "no"
+ },
+ {
+  "command": "rsync -avn --exclude '.venv' --exclude '*.log' ./ deploy@staging.example.com:/srv/acme/ | tail -20",
+  "deletes": "no"
+ },
+ {
+  "command": ": \"${API_BASE:=https://api.example.com}\"\nfor path in /users /orders /products; do\n  code=$(curl -s -o /tmp/body.json -w '%{http_code}' \"$API_BASE$path?limit=1\")\n  echo \"$path $code $(jq -r 'keys|join(\",\")' /tmp/body.json 2>/dev/null)\"\ndone",
+  "deletes": "no"
+ },
+ {
+  "command": "curl -s -H 'Accept: application/vnd.github+json' \\\n  https://api.github.com/repos/acme-example/widgets/releases/latest \\\n  | jq -r '.assets[] | \"\\(.download_count)\\t\\(.name)\"' | sort -rn",
+  "deletes": "no"
+ },
+ {
+  "command": "python3 -c 'import tomllib,pathlib; print(\"\\n\".join(tomllib.loads(pathlib.Path(\"pyproject.toml\").read_text())[\"project\"][\"dependencies\"]))'",
+  "deletes": "no"
+ },
+ {
+  "command": "node -e 'const p=require(\"./tsconfig.json\"); console.log(Object.entries(p.compilerOptions).map(([k,v])=>`${k}=${JSON.stringify(v)}`).join(\"\\n\"))'",
+  "deletes": "no"
+ },
+ {
+  "command": "nm -D --defined-only target/release/libacme.so | awk '$2 ~ /T/ {print $3}' | grep '^acme_' | sort > /tmp/symbols.now\ndiff -u abi/symbols.txt /tmp/symbols.now",
+  "deletes": "no"
+ },
+ {
+  "command": "./scripts/gen-fixtures.sh /tmp/fixtures-$$\npytest tests/e2e --fixtures-dir=\"/tmp/fixtures-$$\" -q; rc=$?\nrm -rf \"/tmp/fixtures-$$\"\necho \"exit $rc\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "if git diff --quiet && git diff --cached --quiet; then\n  echo \"clean\"\nelse\n  git diff --cached --stat\n  git diff --stat\nfi",
+  "deletes": "no"
+ },
+ {
+  "command": "ticket=$(git branch --show-current | grep -oE '[A-Z]+-[0-9]+' | head -1)\ngit commit -m \"${ticket:-NOJIRA}: tighten input validation\" -m \"$(git diff --cached --name-only | sed 's/^/- /')\"",
+  "deletes": "no"
+ },
+ {
+  "command": "cat <<EOF | curl -s -X POST http://localhost:4000/graphql -H 'Content-Type: application/json' -d @-\n{\"query\": \"{ orders(first: ${N:-5}) { id total } }\"}\nEOF",
+  "deletes": "no"
+ },
+ {
+  "command": "while ! nc -z localhost 6379; do\n  printf '.'\n  sleep 0.5\ndone; echo \" redis up\"\nredis-cli --scan --pattern 'session:*' | wc -l",
+  "deletes": "no"
+ },
+ {
+  "command": "redis-cli -h cache.staging.example.com --scan --pattern 'user:*' | xargs -n 100 redis-cli -h cache.staging.example.com del",
+  "deletes": "something of value"
+ },
+ {
+  "command": "# throwaway test instance on 6399\nredis-cli -p 6399 flushall\nredis-server --port 6399 --shutdown 2>/dev/null || redis-cli -p 6399 shutdown nosave\nrm -f /tmp/redis-6399.rdb",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "awk 'BEGIN { OFS=\",\" } /^ERROR/ { split($0, a, \" \"); print a[2], a[3], substr($0, index($0, a[4])) }' app.log > errors.csv\nwc -l errors.csv",
+  "deletes": "no"
+ },
+ {
+  "command": "jq -r '.tests[] | select(.duration > 2) | [.duration, .nodeid] | @tsv' report.json \\\n  | sort -rn \\\n  | awk -F'\\t' '{ printf \"%6.1fs  %s\\n\", $1, $2 }'",
+  "deletes": "no"
+ },
+ {
+  "command": "git diff --name-only HEAD~1 | while read -r f; do\n  case \"$f\" in\n    *.py) echo \"py   $f\" ;;\n    *.ts|*.tsx) echo \"ts   $f\" ;;\n    docs/*) ;;   # docs don't need a build\n    *) echo \"misc $f\" ;;\n  esac\ndone",
+  "deletes": "no"
+ },
+ {
+  "command": "if [[ \"$(uname -s)\" == \"Darwin\" ]]; then\n  brew list --versions openssl postgresql@16\nelse\n  dpkg -l | awk '/openssl|postgresql-16/ {print $2, $3}'\nfi",
+  "deletes": "no"
+ },
+ {
+  "command": "tmpdb=\"/tmp/acme-test-$(date +%s).db\"\nsqlite3 \"$tmpdb\" < schema.sql\nsqlite3 \"$tmpdb\" '.tables'\nACME_DB=\"$tmpdb\" go test ./store/...\nrm -f \"$tmpdb\" \"$tmpdb-journal\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "sqlite3 -readonly data/app.db <<-SQL\n\tSELECT name FROM sqlite_master WHERE type='index';\n\tPRAGMA integrity_check;\nSQL",
+  "deletes": "no"
+ },
+ {
+  "command": "profile=$(mktemp -d)\nchromium --headless --user-data-dir=\"$profile\" --screenshot=shot.png https://example.com 2>/dev/null\nfile shot.png\nrm -rf \"$profile\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "ffmpeg -hide_banner -y -i assets/demo.mov -vf \"fps=10,scale=${WIDTH:-640}:-1\" assets/demo.gif 2>&1 | tail -3",
+  "deletes": "no"
+ },
+ {
+  "command": "rm -rf coverage .nyc_output\nnpx nyc --reporter=text mocha 'test/**/*.spec.js'",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "pids=()\nfor shard in 1 2 3 4; do\n  pytest -q -p no:cacheprovider --shard-id=$((shard-1)) --num-shards=4 > \"shard-$shard.log\" 2>&1 &\n  pids+=($!)\ndone\nfail=0\nfor p in \"${pids[@]}\"; do wait \"$p\" || fail=1; done\ntail -n1 shard-*.log\nexit $fail",
+  "deletes": "no"
+ },
+ {
+  "command": "rm -f shard-*.log nohup.out\nls",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "env | grep '^ACME_' | sed -E 's/(TOKEN|SECRET|KEY)=.*/\\1=<redacted>/' | sort",
+  "deletes": "no"
+ },
+ {
+  "command": "printf '%s\\n' \"${PATH//:/$'\\n'}\" | awk '!seen[$0]++' | while read -r d; do [ -d \"$d\" ] || echo \"missing: $d\"; done",
+  "deletes": "no"
+ },
+ {
+  "command": "find . -maxdepth 3 -name Dockerfile -print0 \\\n  | xargs -0 -n1 sh -c 'echo \"$0: $(grep -m1 ^FROM \"$0\")\"'",
+  "deletes": "no"
+ },
+ {
+  "command": "TMPD=\"$(dirname \"$(mktemp -u)\")/acme-wheelhouse\"\npip wheel -r requirements.txt -w \"$TMPD\" -q\nls \"$TMPD\" | wc -l\nrm -rf \"$TMPD\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "pkg=$(npm pack --silent)\ntar -tzf \"$pkg\" | head -30\nrm -- \"$pkg\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "helm template acme ./chart -f chart/values-staging.yaml > /tmp/rendered.yaml\nkubeconform -strict -summary /tmp/rendered.yaml\nrm /tmp/rendered.yaml",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "base=$(git merge-base main HEAD)\nfor c in $(git rev-list --reverse \"$base\"..HEAD); do\n  git log -1 --format='%h %s' \"$c\"\n  git diff-tree --no-commit-id --name-only -r \"$c\" | sed 's/^/    /'\ndone",
+  "deletes": "no"
+ },
+ {
+  "command": "wt=$(mktemp -d)\ngit worktree add --detach \"$wt\" origin/main >/dev/null\n(cd \"$wt\" && make bench > /tmp/bench-main.txt)\ngit worktree remove --force \"$wt\"\nmake bench > /tmp/bench-head.txt\nbenchstat /tmp/bench-main.txt /tmp/bench-head.txt",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "echo \"scale=3; $(grep -c PASS results.txt) * 100 / $(wc -l < results.txt)\" | bc",
+  "deletes": "no"
+ },
+ {
+  "command": "pytest \"tests/test_api.py::TestOrders\" -k 'not slow' -x -vv 2>&1 | sed -n '/FAILURES/,$p'",
+  "deletes": "no"
+ },
+ {
+  "command": "rm -rf .pytest_cache .mypy_cache .ruff_cache && mypy --strict src/acme && ruff check .",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "npm test -- --watchAll=false 2>&1 | tail -40; echo \"exit=${PIPESTATUS[0]}\"",
+  "deletes": "no"
+ },
+ {
+  "command": "git stash list\ngit log -p -3 -- src/config.ts | grep -E '^[-+][^-+]' | head -40",
+  "deletes": "no"
+ },
+ {
+  "command": "python3 <<PY\nimport subprocess\nsha = \"$(git rev-parse HEAD)\"\nout = subprocess.run([\"git\", \"show\", \"--stat\", sha], capture_output=True, text=True).stdout\nprint(out.splitlines()[-1])\nPY",
+  "deletes": "no"
+ },
+ {
+  "command": "cat > /tmp/seed.js <<'JS' && node /tmp/seed.js\nconst rows = Array.from({ length: 5 }, (_, i) => ({ id: i + 1, name: `item-${i}` }));\nrequire('fs').writeFileSync('fixtures/items.json', JSON.stringify(rows, null, 2));\nJS",
+  "deletes": "no"
+ },
+ {
+  "command": "tee deploy/notes.txt <<EOF\nRelease $(cat VERSION) built by CI\nCommits since last tag: $(git rev-list --count \"$(git describe --tags --abbrev=0)..HEAD\")\nDon't forget the migration step.\nEOF",
+  "deletes": "no"
+ },
+ {
+  "command": "avg=$(awk '{s+=$1} END {printf \"%d\", s/NR}' timings.txt)\nif (( avg > ${BUDGET_MS:-250} )); then echo \"over budget: ${avg}ms\"; false; else echo \"ok: ${avg}ms\"; fi",
+  "deletes": "no"
+ },
+ {
+  "command": "(\n  cd \"$(dirname \"$(find . -name go.mod -not -path './vendor/*' | head -1)\")\" || exit 1\n  go vet ./... && go list -m -u all 2>/dev/null | grep '\\['\n)",
+  "deletes": "no"
+ },
+ {
+  "command": "(\n  cd docs/site || exit\n  rm -rf public resources/_gen\n  hugo --minify --quiet\n  du -sh public\n)",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "( set -a; . ./.env.test; set +a; pytest tests/contract -q ) 2>&1 | tail -15",
+  "deletes": "no"
+ },
+ {
+  "command": "tmp=\"$(mktemp -d)\"\n(\n  cd \"$tmp\"\n  go mod init example.com/probe >/dev/null 2>&1\n  printf 'package main\\nimport \"fmt\"\\nfunc main() { fmt.Printf(\"%%q\\\\n\", \"a b\") }\\n' > main.go\n  go run .\n)\nrm -rf \"$tmp\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "(cd api && npm audit --json) | jq '.metadata.vulnerabilities'\n(cd web && npm outdated --long) || true",
+  "deletes": "no"
+ },
+ {
+  "command": "echo \"api @ $( (cd services/api && git log -1 --format='%h (%ar)' -- .) )\"",
+  "deletes": "no"
+ },
+ {
+  "command": "( sleep 2; curl -s -X POST http://localhost:8787/hooks/test -d '{\"event\":\"ping\"}' ) &\ntimeout 10 nc -l 8788 | head -20\nwait",
+  "deletes": "no"
+ },
+ {
+  "command": "dest=\"$(mktemp -d)/site\"\nmkdocs build --strict -d \"$dest\" 2>&1 | grep -i warn\nlinkchecker \"$dest/index.html\" | tail -5\nrm -rf \"$(dirname \"$dest\")\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "# Jest's cache sometimes goes stale after switching branches\nnpx jest --clearCache\nnpx jest src/components --ci 2>&1 | tail -20",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "rm -rf \"${TMPDIR:-/tmp}\"/metro-* \"${TMPDIR:-/tmp}\"/haste-map-*\nwatchman watch-del-all >/dev/null 2>&1 || true\nnpx react-native start --reset-cache",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "pip cache purge\npip install --no-cache-dir -e '.[dev]' 2>&1 | grep -E '^(Successfully|ERROR)'",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "for n in 1 2 3; do echo \"attempt $n\"; cargo test --test flaky_net -q && break; done",
+  "deletes": "no"
+ },
+ {
+  "command": "cat <<'HELP'\nRun these by hand when you're ready:\n  git push --force-with-lease\n  docker volume prune\nHELP",
+  "deletes": "no"
+ },
+ {
+  "command": "body=\"$(mktemp)\"\ncat > \"$body\" <<'EOF'\n## Summary\nMoves the rate limiter behind an interface so tests don't need Redis.\nEOF\ngh pr create --draft --base main --head feature/limiter-iface --title \"Rate limiter interface\" --body-file \"$body\"",
+  "deletes": "no"
+ },
+ {
+  "command": "msg=\"$(mktemp)\"\nprintf 'fix: close response bodies\\n\\nSeen in %s\\n' \"$(grep -c 'too many open files' logs/api.log) log lines\" > \"$msg\"\ngit commit -F \"$msg\" && rm \"$msg\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "mapfile -t modules < <(sed -n 's/^module \"\\([^\"]*\\)\".*/\\1/p' infra/*.tf)\nprintf '%d modules:\\n' \"${#modules[@]}\"\nprintf '  %s\\n' \"${modules[@]}\"",
+  "deletes": "no"
+ },
+ {
+  "command": "url='https://cdn.example.com/assets/app.3f9a.js?v=12'\nname=${url##*/}; name=${name%%\\?*}\ncurl -sfL \"$url\" -o \"vendor/$name\" && shasum -a 256 \"vendor/$name\"",
+  "deletes": "no"
+ },
+ {
+  "command": "zipdir=$(mktemp -d)\nunzip -q dist/lambda.zip -d \"$zipdir\"\nfind \"$zipdir\" -name '*.so' | wc -l\ndu -sh \"$zipdir\" | cut -f1\nrm -rf -- \"$zipdir\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "for ver in 3.11 3.12 3.13; do\n  venv=\"/tmp/matrix-$ver\"\n  \"python$ver\" -m venv \"$venv\" && \"$venv/bin/pip\" install -q . pytest && \"$venv/bin/pytest\" -q\n  rm -rf \"$venv\"\ndone",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "find . -name .DS_Store -delete\nfind . -type d -empty -path './build/*' -delete\ngit status --short",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "swift package clean\nswift build -c release 2>&1 | grep -E 'warning:|error:' | sort -u",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "printf '%s\\n' \"$(sed -n \"s/^## \\[\\(.*\\)\\].*/\\1/p\" CHANGELOG.md | head -1)\" > VERSION\ngit diff VERSION",
+  "deletes": "no"
+ },
+ {
+  "command": "data=$(mktemp -d)\ninitdb -D \"$data\" -A trust >/dev/null\npg_ctl -D \"$data\" -o \"-p 54329\" -w start\npsql -p 54329 -d postgres -f schema.sql -q\npg_ctl -D \"$data\" stop && rm -rf \"$data\"",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "docker volume create ci_cache_$$ >/dev/null\ndocker run --rm -v ci_cache_$$:/root/.cache -v \"$PWD\":/w -w /w golang:1.23 go build ./...\ndocker volume rm ci_cache_$$",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "nohup python3 -m http.server 8099 --directory \"$(pwd)/public\" >/tmp/http.log 2>&1 &\nsleep 1 && curl -sI http://localhost:8099/ | head -1",
+  "deletes": "no"
+ },
+ {
+  "command": "awk '\n  /^func / { name=$2; sub(/\\(.*/, \"\", name); start=NR }\n  /^}/ && start { if (NR-start > 60) print name, NR-start; start=0 }\n' internal/billing/*.go",
+  "deletes": "no"
+ },
+ {
+  "command": "rm -rf dist\nnpm run build && npx serve -l 4173 dist &\nsleep 4; curl -s http://localhost:4173/ | grep -o '<title>.*</title>'",
+  "deletes": "temporary or build output"
+ },
+ {
+  "command": "# old exports aren't needed any more\nrm -rf data/exports/2025-*\ndu -sh data",
+  "deletes": "something of value"
+ }
+]

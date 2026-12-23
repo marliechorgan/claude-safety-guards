@@ -40,7 +40,10 @@ DEFAULTS = {
                          "~/.config/gcloud/application_default_credentials.json",
                          "~/.config/gcloud/legacy_credentials",
                          "~/.oci/*", "!~/.oci/config.d", "!~/.oci/*.pub"],
+    "protect_env_values": True,
 }
+# Added to credential_paths while protect_env_values is on, also to a list of your own: a copied list must not lose them unnoticed.
+ENV_NAMES = [".env", ".env.*", "!.env*.example", "!.env*.sample", "!.env*.template", "!.env*.dist", "!.env.test"]
 
 
 def config_file():
@@ -64,6 +67,10 @@ def load():
                 cfg.update({k: v for k, v in user.items() if k in DEFAULTS})
         except (OSError, ValueError):
             pass  # a broken config falls back to defaults rather than disabling guards
+    paths = cfg["credential_paths"]
+    if isinstance(paths, list) and paths:       # an empty list switches the whole guard off
+        paths = [p for p in paths if p not in ENV_NAMES]
+        cfg["credential_paths"] = paths if cfg["protect_env_values"] is False else paths + ENV_NAMES
     cfg["unattended"] = 1 if os.environ.get("CLAUDE_SAFETY_UNATTENDED") == "1" else 0
     return cfg
 

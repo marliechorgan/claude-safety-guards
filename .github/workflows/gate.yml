@@ -1,0 +1,50 @@
+name: gate
+# Five minutes on Linux before a round: what a round would only find after half an hour. everything.yml starts nothing before this is green.
+# judge.py's start-up cost is paid once (fuzz/warm.py); that no answer comes from an earlier call is checked in every job.
+on:
+  push:
+    branches: [ci/gate]
+  workflow_call:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  SINCE: v0.7.0
+  JUDGE: warm
+jobs:
+  gate:
+    name: gate, ${{ matrix.what }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {what: cases of the guards that changed, run: 'python3 fuzz/gate.py cases "$OLD_ROOT"'}
+          - {what: warm answers are judged answers, run: python3 fuzz/test_warm.py . 200}
+          - {what: the reviewers' rows, run: 'python3 fuzz/accept.py /bin/bash "$(command -v zsh)"'}
+          - {what: ordinary commands, run: 'python3 fuzz/ordinary.py "$((GITHUB_RUN_NUMBER % 9 + 1))/9"'}
+          - {what: 'random scripts, bash 1', run: 'python3 fuzz/fuzz.py guards "$(command -v bash)" 250 "$((9000 + GITHUB_RUN_NUMBER))" --show 12'}
+          - {what: 'random scripts, bash 2', run: 'python3 fuzz/fuzz.py guards "$(command -v bash)" 250 "$((10000 + GITHUB_RUN_NUMBER))" --show 12'}
+          - {what: 'random scripts, zsh 1', run: 'python3 fuzz/fuzz.py guards "$(command -v zsh)" 250 "$((11000 + GITHUB_RUN_NUMBER))" --show 12'}
+          - {what: 'random scripts, zsh 2', run: 'python3 fuzz/fuzz.py guards "$(command -v zsh)" 250 "$((12000 + GITHUB_RUN_NUMBER))" --show 12'}
+          - {what: 'nothing refused before is allowed, a slice, 1 of 6', run: python3 fuzz/weaker.py 1/6 --slice 12}
+          - {what: 'nothing refused before is allowed, a slice, 2 of 6', run: python3 fuzz/weaker.py 2/6 --slice 12}
+          - {what: 'nothing refused before is allowed, a slice, 3 of 6', run: python3 fuzz/weaker.py 3/6 --slice 12}
+          - {what: 'nothing refused before is allowed, a slice, 4 of 6', run: python3 fuzz/weaker.py 4/6 --slice 12}
+          - {what: 'nothing refused before is allowed, a slice, 5 of 6', run: python3 fuzz/weaker.py 5/6 --slice 12}
+          - {what: 'nothing refused before is allowed, a slice, 6 of 6', run: python3 fuzz/weaker.py 6/6 --slice 12}
+          - {what: 'that list goes red on a planted fault', run: python3 fuzz/weaker.py --control}
+          - {what: 'a reader that fails, function by function', run: python3 tests/test_reader_faults.py}
+          - {what: an open quote, run: 'python3 tests/test_open_quote.py && python3 tests/test_work_grows.py && python3 fuzz/weaker.py --ends && QUOTES=1 python3 fuzz/fuzz.py guards /bin/bash 160 "$((7000 + GITHUB_RUN_NUMBER))" --show 12'}
+          - {what: a planted loss is seen, run: bash fuzz/gate-planted.sh}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          command -v zsh >/dev/null || sudo apt-get install -yq zsh >/dev/null
+          git worktree add -q "$RUNNER_TEMP/old" "$SINCE"
+          { echo "ROOT=$PWD"; echo "OLD_ROOT=$RUNNER_TEMP/old"; } >> "$GITHUB_ENV"
+      - run: ${{ matrix.run }}

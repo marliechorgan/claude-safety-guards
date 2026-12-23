@@ -23,6 +23,16 @@
         ]
       },
       {
+        "matcher": "Read|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/guards/judge.py\" credential-guard.sh",
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
         "matcher": "WebFetch",
         "hooks": [
           {

@@ -66,9 +66,21 @@ def parse(text):
 
 
 def append(logdir, name, line):
-    """One write to a file opened for appending, so two calls at once cannot mix their rows."""
-    with open(os.path.join(logdir, name), "ab", buffering=0) as fh:
-        fh.write((line + "\n").encode("utf-8", "replace"))
+    """One write to a file opened for appending, so two calls at once cannot mix their rows. A crowded machine can refuse the file for
+    a moment (too many open files): three more tries, 0.35 s together. Nobody waits for them: judge.py's writer is on its own, and
+    guard-run.sh starts this in the background."""
+    for wait in (0.05, 0.1, 0.2, None):
+        try:
+            fd = os.open(os.path.join(logdir, name), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666)
+            break
+        except OSError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+    try:
+        os.write(fd, (line + "\n").encode("utf-8", "replace"))
+    finally:
+        os.close(fd)
 
 
 def call_row(r, verdict, reason, data):
@@ -82,7 +94,7 @@ def call_row(r, verdict, reason, data):
                 if m[3]:
                     ms["second"] = (m[3] - m[2]) // 1000000
         ms["total"] = ((m[4] or time.time_ns()) - m[0]) // 1000000
-    if verdict == "block" and "[TOO_COMPLEX]" in reason:
+    if verdict == "block" and "[TOO_COMPLEX]" in reason and "in pieces (ValueError" not in reason:      # that one is a text it could not read
         outcome = "refuse-time"
     elif verdict == "absent" or (verdict == "block" and "[library-incomplete]" in reason):
         outcome = "refuse-integrity"

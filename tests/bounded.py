@@ -86,10 +86,10 @@ def started(cmd, stdin=subprocess.PIPE, out=subprocess.PIPE, env=None, cwd=None,
             raise TooMuchMemory("%s held %d MB, over the %d allowed" % (cmd[0], over[0], mb))
 
 
-def run(cmd, input=None, stdin=None, env=None, cwd=None, timeout=300, mb=3000, text=False, preexec_fn=None):
+def run(cmd, input=None, stdin=None, env=None, cwd=None, timeout=300, mb=3000, text=False, preexec_fn=None, settle=5):
     if isinstance(input, str):
         input = input.encode()
-    with started(cmd, subprocess.PIPE if input is not None else stdin, env=env, cwd=cwd, mb=mb, settle=5,
+    with started(cmd, subprocess.PIPE if input is not None else stdin, env=env, cwd=cwd, mb=mb, settle=settle,
                  preexec_fn=preexec_fn) as p:
         out, err = p.communicate(input, timeout=timeout)
     if text:

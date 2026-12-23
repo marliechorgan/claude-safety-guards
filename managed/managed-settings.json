@@ -24,6 +24,17 @@
         ]
       },
       {
+        "matcher": "Read|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Library/Application Support/ClaudeCode/claude-safety/managed-guard",
+            "args": ["judge.py", "credential-guard.sh"],
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
         "matcher": "WebFetch",
         "hooks": [
           {

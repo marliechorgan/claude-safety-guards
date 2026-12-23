@@ -83,7 +83,11 @@ def run(root, guard, payload, env):
     guards = os.path.join(root, "guards")
     if guard != "ingress-guard.sh" and (RUNNER == "one-program" or not RUNNER and judged_by_one_program(root)):
         names = list(dict.fromkeys(SHELL)) if payload["tool_name"] == "Bash" else [guard]
-        cmd = ["python3", "-I", "-S", os.path.join(guards, "judge.py")] + names
+        fast = os.path.join(guards, "swarm-judge")
+        if os.access(fast, os.X_OK):          # as the hooks do: the compiled program when this copy has one
+            cmd, env = [fast] + names, dict(env, SWARM_PYTHON=shutil.which("python3") or "")
+        else:
+            cmd = ["python3", "-I", "-S", os.path.join(guards, "judge.py")] + names
     else:
         cmd = ["bash", os.path.join(guards, "guard-run.sh"), os.path.join(guards, guard)]
     try:

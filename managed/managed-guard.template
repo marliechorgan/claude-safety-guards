@@ -34,7 +34,9 @@ done
 # the session's folder from the payload's cwd.
 cd "$D" || { echo "managed-guard: cannot enter $D, so the managed copy of $1 did not run." >&2; exit 1; }
 case "$1" in
-  judge.py) run=("@PYDIR@/python3" -I -S "$D/guards/judge.py") ;;
+  # swarm-judge is judge.py as a compiled program. What is odd about a call, or too much for it, it hands on to judge.py beside it
+  # (SWARM_PYTHON). Without it judge.py runs as before.
+  judge.py) if [ -x "$D/guards/swarm-judge" ]; then run=("$D/guards/swarm-judge"); else run=("@PYDIR@/python3" -I -S "$D/guards/judge.py"); fi ;;
   *)        run=(/bin/bash -p "$D/guards/guard-run.sh" "$D/guards/$1") ;;
 esac
 [ -f "$D/guards/$1" ] || { echo "managed-guard: $1 is not installed in $D/guards; re-run install.sh" >&2; exit 1; }
@@ -44,5 +46,5 @@ exec /usr/bin/env -i ${keep[@]+"${keep[@]}"} PYTHONNOUSERSITE=1 PYTHONDONTWRITEB
   GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \
   HOME="@HOME@" PATH="@PYDIR@:/usr/bin:/bin:/usr/sbin:/sbin" \
   TMPDIR="$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)" \
-  CLAUDE_SAFETY_CONFIG="$D/config.json" CLAUDE_SAFETY_LOG_DIR="@LOGDIR@" \
+  SWARM_PYTHON="@PYDIR@/python3" CLAUDE_SAFETY_CONFIG="$D/config.json" CLAUDE_SAFETY_LOG_DIR="@LOGDIR@" \
   "${run[@]}" "${@:2}"

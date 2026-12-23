@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.0
+
+**In short: the guards also come as one compiled program, many times faster, and shell commands inside python, node, ruby, perl and php programs are judged line by line.**
+
+**New**
+
+- **`bash setup.sh fast` puts the compiled program in the installed plugin** (macOS and Linux, Arm and Intel; `--build` builds it on your machine with Rust, `--off` takes it out). Without it nothing changes: the hooks run `judge.py` as before. On one busy Mac, seven kinds of command waited 7 to 17 ms instead of 165 to 260 ms. The program answers ordinary commands itself; an unusual one (about 1 in 100 on that Mac), one that meets a limit, or a crash is put to `judge.py` too, and either can refuse. How it is checked: [docs/fast.md](docs/fast.md).
+- The macOS managed install takes the program over when the plugin has it.
+
+**Newly refused**
+
+- **A shell command of several lines inside a python, node, ruby, perl or php program is judged line by line**, by all seven guards, as the text of `bash -c` is. That holds for a program given with `-c`, `-e` or `-r`, in a here-document or through a pipe, and for one such program inside another. The command may be written with `\n`, in a triple-quoted string, a template or a here-document of the language, joined or formatted from known strings, put in a variable first, or given as an argument list or as `input=`. Text that a program only prints or saves is not a command and stays allowed. Over three days of one Mac's agent calls (64,586 distinct commands, 25,059 of them naming one of these languages) it newly refuses none. A program with such a command takes longer to judge, by up to about 0.5 s of processor time; other commands take what they took. What is not followed is in [docs/limits.md](docs/limits.md#one-liners-in-other-languages).
+- **Base64 with more text after its padding** is refused when a command decodes it: decoders read that in different ways.
+- A capital I with a dot (and any letter whose small form is two characters) before a library call no longer hides that call.
+
 ## 0.7.1
 
 In short: a private key or cloud login can no longer be read through a link, an archive or Claude's own file tools, and the values in `.env` files are not shown any more. Taking a file out of a protected folder is refused.

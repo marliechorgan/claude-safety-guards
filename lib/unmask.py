@@ -17,8 +17,9 @@ heredocs), parsed into a small tree (lists, and-or, pipelines, simple commands, 
 functions), and rendered from the tree while a tiny partial evaluator tracks variables assigned a
 literal earlier in the same command. Commands that run text (eval, sh -c, trap, ...) and decoders
 with literal input (printf, echo -e, base64 -d, xxd -r -p, rev, tr, gunzip) are replaced by the
-commands they really run, to a depth of 6. Every loop is paid for from one work budget, and no
-regular expression is used on shell text.
+commands they really run, to a depth of 6. After a program for python, perl, ruby, node or php come the
+commands it hands to a shell. Every loop is paid for from one work budget (reading such programs has one of
+its own), and no regular expression is used on shell text.
 """
 import base64
 import binascii
@@ -75,6 +76,11 @@ class Ctx(object):
         self.gave_up = False    # a size or nesting limit left some text unread
         self.unread = False     # a statement the parser could not read was kept as written
         self.exit_traps = [[]]  # bodies of EXIT traps per shell, rendered after that shell's last statement
+        self.programs = {}      # the commands that a program in another language starts, by its text
+        self.reader = None      # counts the work of reading those programs
+        self.code = False       # there are such commands
+        self.show_code = ""     # how they are shown: "" not at all, "beside" the program, or "instead" of it (_plain)
+        self.shown = []         # what was shown, wherever it stands
         self.big_stream = False  # a literal stream over MAX_DECODED was left undecoded (gave up only if a shell, a
                                  # command word or an eval reads it)
 
@@ -699,6 +705,9 @@ def decode_filter(ctx, name, args, data):
             return None
         try:
             clean = b"".join(data.split())
+            if clean.rstrip(b"=").find(b"=") >= 0:
+                ctx.gave_up = True      # text after the padding: each decoder reads that in its own way
+                return None
             return base64.b64decode(clean + b"=" * (-len(clean) % 4)) if clean else b""
         except (binascii.Error, ValueError):
             return None
@@ -3153,7 +3162,21 @@ def run_argv(ctx, env, argv, info):
     if spawned and not kept:
         words = iso(words)      # env, sudo, nohup ... start a new process: its cd stays inside it
     text = " ".join(kept + [words])
-    return text + info.rt.emit(ctx, False)
+    extra = run_code(ctx, name, argv, info2) if argv and known(argv[0]) and name.startswith(CODE_LANGS) else ""
+    if not extra or ctx.pending:        # after a here-document whose body is still to come nothing can be put in: _plain() adds it
+        return text + info.rt.emit(ctx, False)
+    if ctx.show_code == "instead":
+        program = "".join([p + "\n" for lang, p in ctx.programs])
+        words = " ".join([spell(w) if len(vtext(w)) < 20 or vtext(w) not in program else "''" for w in argv])
+        text = " ".join(kept + [iso(words) if spawned and not kept else words])
+        return text + info.rt.emit(ctx, info2.used_stdin == "redir") + "\n" + extra
+    text += info.rt.emit(ctx, False)
+    if not all([h is None or h.closed for _, h, _, _ in info.rt.items]):
+        return extra + "\n" + text     # a here-document with no end takes in all that follows it
+    if ctx.pending:
+        text += "\n" + "".join(ctx.pending)[:-1]
+        ctx.pending = []
+    return text + "\n" + extra
 
 
 def dispatch(ctx, env, name, vals, argv, info):
@@ -3651,6 +3674,922 @@ def _bare(t):
     return quote_min(t)
 
 
+# ---------------------------------------------------------------- programs in other languages
+# A program for python, perl, ruby, node or php (-c, -e, -r, or on standard input) can hand a command to a shell. That
+# command is read here as the shell gets it, with its line breaks and escapes worked out, and is judged like the text of
+# `bash -c`. The program is read, never run: only what it spells out is followed (string literals, joined, formatted or put
+# in a variable). What it works out in another way stays unknown, written {_} or {name}, which means nothing to a shell.
+CODE_LANGS = ("python", "perl", "ruby", "node", "php")
+CODE_FLAGS = {"python": ("c", "mWX"), "perl": ("eE", "MmIiFxdD"), "ruby": ("e", "rIC"), "node": ("ep", "r"), "php": ("r", "dcfz")}
+# The calls that start a command, by the module they belong to ("" is a call with no owner), and those whose name says enough.
+CODE_CALLS = {
+    "python": {"os": "system popen execl execle execlp execlpe execv execve execvp execvpe spawnl spawnle spawnlp spawnlpe spawnv "
+                     "spawnve spawnvp spawnvpe posix_spawn posix_spawnp popen2 popen3 popen4",
+               "subprocess": "run call Popen check_call check_output getoutput getstatusoutput", "commands": "getoutput getstatusoutput",
+               "pty": "spawn", "asyncio": "create_subprocess_shell create_subprocess_exec",
+               "*": "Popen check_call check_output getoutput getstatusoutput create_subprocess_shell create_subprocess_exec"},
+    "node": {"child_process": "exec execSync execFile execFileSync spawn spawnSync", "*": "execSync execFileSync spawnSync"},
+    "ruby": {"": "system exec spawn", "Kernel": "system exec spawn", "Process": "exec spawn", "IO": "popen", "PTY": "spawn",
+             "Open3": "capture2 capture2e capture3 popen2 popen2e popen3"},
+    "perl": {"": "system exec", "CORE": "system exec", "CORE::GLOBAL": "system exec"},
+    "php": {"": "system exec shell_exec passthru popen proc_open pcntl_exec"},
+}
+CODE_CALLS = dict([(k, dict([(m, frozenset(c.split())) for m, c in v.items()])) for k, v in CODE_CALLS.items()])
+CODE_SAME = frozenset(["dedent", "cleandoc", "str", "String", "bytes", "expanduser", "expandvars", "fspath", "Path", "b", "u"])
+CODE_SKIP = frozenset(["await", "new", "not", "my", "our", "local", "const", "let", "var", "typeof", "return", "async"])
+CODE_ENDS = frozenset(["or", "and", "if", "unless", "while", "until", "do", "for", "foreach", "then", "rescue", "end"])
+CODE_LIST = 1000            # items of one list; a longer one is unknown
+CODE_RE = {}                # compiled when the first program is read: most commands hold none
+UNKNOWN_TEXT = "{_}"
+MAX_SHOWN = 2000            # characters of programs repeated beside their commands
+
+
+def code_re():
+    """The patterns for program text. Each walks forward only, so reading costs no more than the length of the text."""
+    if CODE_RE:
+        return CODE_RE
+    import re
+    R = CODE_RE
+    R["any"] = re.compile(r"system|popen|Popen|exec|spawn|subprocess|getoutput|getstatusoutput|check_|child_process|passthru|Open3|`|qx|%x")
+    op = r"|->|::|\?\.|=>|===?|!==?|<=|>=|=~|\|\||&&|\*\*|\+=|\.=|\?\?|\+\+|(?s:.))"
+    name = {"python": r"[^\W\d]\w*", "node": r"(?:[^\W\d]|\$)[\w$]*", "ruby": r"[@$]{0,2}[^\W\d]\w*",
+            "perl": r"[$@]?[^\W\d]\w*(?:::\w+)*|[$@]\{\w+\}", "php": r"\$?[^\W\d]\w*"}
+    note = {"python": r"#[^\n]*|\\\n", "node": r"//[^\n]*|/\*(?s:.*?)\*/", "ruby": r"#[^\n]*|\\\n|(?m:^)=begin\b(?s:.*?)(?:\n=end\b|\Z)|(?m:^)__END__(?s:.*)",
+            "perl": r"\$#|#[^\n]*|(?m:^)=[a-z](?s:.*?)(?:\n=cut\b|\Z)|(?m:^)__(?:END|DATA)__(?s:.*)",
+            "php": r"//[^\n]*|#(?!\[)[^\n]*|/\*(?s:.*?)\*/"}
+    for lang in CODE_LANGS:
+        R[lang] = re.compile(r"(?P<gap>[ \t\r\f]+|" + note[lang] + r")|(?P<l>\n)|(?P<n>" + name[lang] + r")|(?P<v>\d[\w.]*)|(?P<o>[\"'`]" + op)
+    R["prefix"] = re.compile(r"(?i)(?:[rbuf]|br|rb|fr|rf)\Z")
+    R["end"] = dict([(q, re.compile(r"[^\\%s]*(?:\\(?s:.)[^\\%s]*)*[%s]" % (q, q, q))) for q in "'\"`/|!,"])
+    R["row"] = dict([(q, re.compile(r"[^\\%s\n]*(?:\\(?s:.)[^\\%s\n]*)*[%s]" % (q, q, q))) for q in "'\"/|!,#"])
+    R["triple"] = dict([(q, re.compile(r"[^\\%s]*(?:(?:\\(?s:.)|%s(?!%s))[^\\%s]*)*%s" % (q, q, q * 2, q, q * 3))) for q in "'\""])
+    R["escape"] = re.compile(r"\\(\r?\n|x[0-9a-fA-F]{1,2}|[ux]\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{1,3}|(?s:.))")
+    R["brace"] = re.compile(r"[{}]|\\(?s:.)|'[^'\\\n]*'|\"[^\"\\\n]*\"")
+    R["pair"] = dict([(a, re.compile(r"\\(?s:.)|[%s]" % re.escape(a + b))) for a, b in ("()", "[]", "{}", "<>")])
+    R["marked"] = re.compile(r"\s*([{(\[</|!,])")
+    R["here"] = re.compile(r"<<([~-]?)([\"'`]?)([^\W\d]\w*)\2")
+    R["here_php"] = re.compile(r"<<<()[ \t]*([\"']?)([^\W\d]\w*)\2")
+    R["hole"] = {"python": re.compile(r"\{\{|\}\}|\{"), "node": re.compile(r"\\(?s:.)|\$\{"), "ruby": re.compile(r"\\(?s:.)|#\{"),
+                 "perl": re.compile(r"\\(?s:.)|\$ENV\{['\"]?HOME['\"]?\}|\$\{\w+\}|\$[^\W\d]\w*"),
+                 "php": re.compile(r"\\(?s:.)|\$\{\w+\}|\{\$\w+\}|\$[^\W\d]\w*")}
+    R["word"] = re.compile(r"[$@]?\w+(?:\.\w+)*\Z")
+    R["home"] = re.compile(r"\bHOME\b|\bhomedir\b|Dir\.home\b|\.home\(\)")
+    R["percent"] = re.compile(r"%(?:\((\w+)\)|<(\w+)>)?[-+ 0#]*[\d.]*([sdrifgx%])")
+    R["field"] = re.compile(r"\{\{|\}\}|\{(\w*)[^{}]*\}")
+    R["shell"] = re.compile(r"shell['\"]?\s*(?:=>|[:=])\s*(?!false|False|0|None|null)")
+    return R
+
+
+def code_scripts(lang, args):
+    """The program given as an option (-c, -e, -r, --eval) in the words after the interpreter's name, None when it is read
+    from standard input, "" when it is in a file."""
+    flags, glued = CODE_FLAGS[lang]
+    found = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a.startswith("--"):
+            key, eq, val = a[2:].partition("=")
+            if key in ("eval", "print", "run") and lang in ("node", "php"):
+                found.append(val if eq else "".join(args[i:i + 1]))
+                i += 0 if eq else 1
+            continue
+        if len(a) < 2 or a[0] != "-":
+            return "\n".join(found) if found else None if a in ("-", "/dev/stdin") else ""
+        for k in range(1, len(a)):
+            if a[k] in flags:
+                found.append(a[k + 1:] or "".join(args[i:i + 1]))
+                i += 0 if a[k + 1:] else 1
+                break
+            if a[k] in glued:
+                i += 0 if a[k + 1:] or lang == "perl" else 1
+                break
+            if not a[k].isalpha():
+                break
+        if found and lang == "python":
+            break                   # what follows -c TEXT belongs to the program
+    return "\n".join(found) if found else None
+
+
+class Code(object):
+    """One program, cut into tokens, with the texts its variables are given. Tokens are (kind, value, start): n name, s string
+    (a list of texts and holes), w words, x text run by a shell, v number, o operator, l end of line."""
+
+    def __init__(self, ctx, lang, text):
+        self.ctx, self.lang, self.text, self.re = ctx, lang, text, code_re()
+        self.toks, self.match, self.vars, self.depth = [], {}, {}, 0
+        self.mods = dict([(m, m) for m in CODE_CALLS[lang]])
+        self.calls = {}             # another name for a call: from os import system as s
+        self.lost = {}              # how often the end of a string was not found
+        self.told = set()           # the variables all of whose values have been given out
+        self.read()
+
+    # ---- tokens
+    def find(self, kind, q, at):
+        """Where a string that starts at `at` and ends with q ends (the index after it), or -1. `kind` is "row" for a string that
+        stays on its line, else "end" or "triple". Looking is paid for. A quote that never closes from one place on does not close
+        from a later one either, so after three such places no more is looked for."""
+        if self.lost.get((kind, q), 0) > 2:
+            return -1
+        m = self.re[kind][q].match(self.text, at)
+        if m:
+            stop = m.end()
+        elif kind == "row":
+            stop = self.text.find("\n", at) % (len(self.text) + 1)
+        else:
+            stop = len(self.text)
+            self.lost[kind, q] = self.lost.get((kind, q), 0) + 1
+        self.ctx.scan(max(0, stop - at))
+        return m.end() if m else -1
+
+    def add(self, kind, value, at):
+        self.toks.append((kind, value, at))
+
+    def value_before(self):
+        """Whether the token before is a value, so that a / or a << after it is an operator."""
+        k, v, _ = self.toks[-1] if self.toks else ("l", "", 0)
+        return k in "svwx" and k != "" or k == "n" and v not in CODE_ENDS and v not in CODE_SKIP and v not in ("split", "in", "print", "puts") \
+            or k == "o" and v in (")", "]", "}")
+
+    def read(self):
+        text, n, lang = self.text, len(self.text), self.lang
+        pattern, opened, skip, i = self.re[lang], [], 0, 0
+        self.ctx.scan(n)
+        while i < n:
+            m = pattern.match(text, i)
+            kind, at, i = m.lastgroup, i, m.end()
+            if kind == "gap":
+                continue
+            v = m.group(0)
+            if kind == "l":
+                self.add("l", v, at)
+                if skip > i:                    # the bodies of the here-documents of this line
+                    i, skip = skip, 0
+                continue
+            if kind == "n" and i < n:
+                if text[i] in "'\"" and lang == "python" and self.re["prefix"].match(v):
+                    i = self.string(text[i], i, v.lower())
+                    continue
+                if lang in ("perl", "ruby") and v in ("q", "qq", "qw", "qx", "s", "tr", "y", "m", "qr") and not self.after_dot():
+                    j = self.marked(v, i) if lang == "perl" else -1
+                    if j > 0:
+                        i = j
+                        continue
+            if kind == "o":
+                if v in "'\"`" and (v != "`" or lang != "python"):
+                    i = self.string(v, at, "")
+                    continue
+                if v == "%" and lang == "ruby" and not self.value_before():
+                    k = text[i:i + 1]
+                    j = self.marked({"q": "q", "Q": "qq", "w": "qw", "W": "qw", "x": "qx", "r": "qr"}[k], i + 1) if k in tuple("qQwWxr") \
+                        else self.marked("qq", i) if k in ("(", "{", "[") else -1
+                    if j > 0:
+                        i = j
+                        continue
+                if v == "/" and lang != "python" and not self.value_before():
+                    j = self.find("row", "/", i)
+                    if j > 0:
+                        self.add("v", "", at)
+                        i = j
+                        continue
+                if v == "<" and text.startswith("<<", at) and lang in ("ruby", "perl", "php"):
+                    h = self.re["here_php" if lang == "php" else "here"].match(text, at)
+                    after = h and self.here(h, max(skip, text.find("\n", h.end()) + 1))
+                    if after:
+                        i, skip = h.end(), after
+                        continue
+                if v in ("(", "[", "{"):
+                    opened.append(len(self.toks))
+                elif v in (")", "]", "}") and opened:
+                    self.match[opened.pop()] = len(self.toks)
+            self.add(kind, v, at)
+
+    def after_dot(self):
+        return bool(self.toks) and self.toks[-1][1] in (".", "->", "&.", "{", "$")
+
+    def string(self, q, at, prefix):
+        """Read the string whose quote is at `at`. One that never ends is skipped to the end of its line."""
+        text, lang = self.text, self.lang
+        if lang == "python" and text.startswith(q * 3, at):
+            start, stop, width = at + 3, self.find("triple", q, at + 3), 3
+        elif lang == "node" and q == "`":
+            start, stop, width = at + 1, self.template(at + 1), 1
+        else:
+            start, stop, width = at + 1, self.find("row" if lang in ("python", "node") else "end", q, at + 1), 1
+        if stop < 0:
+            line = text.find("\n", at)
+            return len(text) if line < 0 else line
+        body = text[start:stop - width]
+        if lang in ("python", "node"):
+            pieces = self.pieces(body, "raw" if "r" in prefix else "full", "f" in prefix or q == "`")
+        else:
+            pieces = self.pieces(body, "few" if q == "'" else "full", q != "'")
+        self.add("x" if q == "`" and lang != "node" else "s", pieces, at)
+        return stop
+
+    def template(self, i):
+        """The end of a node `...` string, which may hold ${ } with quotes and braces of its own."""
+        text, begun = self.text, i
+        while i < len(text):
+            c = text[i]
+            if c == "`":
+                break
+            i = i + 2 if c == "\\" else self.hole_end(i + 2) if text.startswith("${", i) else i + 1
+        self.ctx.scan(i - begun)
+        return i + 1 if i < len(text) else -1
+
+    def hole_end(self, i):
+        """The index after the } that closes a hole whose text starts at i."""
+        begun, depth, n = i, 1, len(self.text)
+        while depth:
+            m = self.re["brace"].search(self.text, i)
+            if not m:
+                i = n
+                break
+            i = m.end()
+            depth += {"{": 1, "}": -1}.get(m.group(0), 0)
+        self.ctx.scan(i - begun)
+        return i
+
+    def marked(self, how, i):
+        """Read q(..), qq{..}, qw[..], qx(..), or a pattern (s/../../, tr, m, qr) whose mark stands at i: the index after it, or -1."""
+        m = self.re["marked"].match(self.text, i)
+        if not m or m.group(1) == "," and how in ("q", "s", "y", "m") or how in ("s", "tr", "y", "m", "qr") and self.value_before():
+            return -1
+        c, start = m.group(1), m.end()
+        if self.text.startswith("=>", m.start(1)) or c in "<" and how in ("s", "y", "m"):
+            return -1
+        close = {"(": ")", "[": "]", "{": "}", "<": ">"}.get(c)
+        if close:
+            depth, j = 1, start
+            while depth:
+                e = self.re["pair"][c].search(self.text, j)
+                if not e:
+                    self.ctx.scan(len(self.text) - start)
+                    return -1
+                j = e.end()
+                depth += {c: 1, close: -1}.get(e.group(0), 0)
+            self.ctx.scan(j - start)
+        else:
+            j = self.find("end" if how[0] == "q" and how != "qr" else "row", c, start)
+            if j > 0 and how in ("s", "tr", "y"):
+                j = self.find("row", c, j)
+            if j < 0:
+                return -1
+        body = self.text[start:j - 1]
+        if how == "qw":
+            self.add("w", body.split(), i)
+        elif how in ("q", "qq", "qx"):
+            self.add("x" if how == "qx" else "s", self.pieces(body, "few" if how == "q" else "full", how != "q"), i)
+        else:
+            self.add("v", "", i)
+        return j
+
+    def here(self, m, start):
+        """Read a here-document of ruby, perl or php whose body starts at `start`: the index after its end word, or 0."""
+        text, word, i, rows = self.text, m.group(3), start, []
+        while start and i < len(text):
+            e = text.find("\n", i)
+            e = len(text) if e < 0 else e
+            row = text[i:e]
+            bare = row.strip()
+            if bare == word or self.lang == "php" and bare.startswith(word) and not bare[len(word):len(word) + 1].isalnum():
+                quoted = m.group(2) == "'"
+                self.add("x" if m.group(2) == "`" else "s", self.pieces("".join(rows), "raw" if quoted else "full", not quoted), m.start())
+                self.ctx.scan(i - start)
+                return max(1, i + row.index(word) + len(word))
+            rows.append(row + "\n")
+            i = e + 1
+        self.ctx.scan(i - start)
+        return 0
+
+    # ---- strings
+    def pieces(self, body, how, holes):
+        """The body of a string as a list of texts and ("hole", source): how is raw, few (only \\\\ and the quote) or full."""
+        if not holes:
+            return [self.unescape(body, how)]
+        out, i, last = [], 0, 0
+        while True:
+            m = self.re["hole"][self.lang].search(body, i)
+            if not m:
+                out.append(self.unescape(body[last:], how))
+                return out
+            i, v = m.end(), m.group(0)
+            if v[0] == "\\":
+                continue
+            out.append(self.unescape(body[last:m.start()], how))
+            if v in ("{{", "}}"):
+                out.append(v[0])
+            elif v[-1] == "{" and v[0] != "$" or v == "${":
+                depth = 1
+                begun = i
+                while depth:
+                    e = self.re["brace"].search(body, i)
+                    if not e:
+                        i = len(body) + 1
+                        break
+                    i = e.end()
+                    depth += {"{": 1, "}": -1}.get(e.group(0), 0)
+                self.ctx.scan(i - begun)
+                out.append(("hole", body[begun:i - 1].strip()))
+            else:
+                out.append(("hole", v if "ENV" in v else "$" + v.strip("${}")))
+            last = i
+
+    def unescape(self, body, how):
+        if how == "raw" or "\\" not in body:
+            return body
+        lang = self.lang
+
+        def one(m):
+            c = m.group(1)
+            if how == "few":
+                return c if c in ("\\", "'") else m.group(0)
+            if c[-1] == "\n":
+                return {"perl": "\n", "php": m.group(0)}.get(lang, "")
+            if c[0] in "xuU" and len(c) > 1:
+                v = int(c[1:].strip("{}"), 16)
+                return chr(v) if v < 0x110000 else m.group(0)
+            if c[0] in "01234567":
+                return chr(int(c, 8))
+            if c in _SIMPLE_ESC and not (c in "eE" and lang in ("python", "node")):
+                return chr(_SIMPLE_ESC[c])
+            return c if c in "'\"`$" or lang not in ("python", "php") else m.group(0)
+        return self.re["escape"].sub(one, body)
+
+    def fill(self, pieces, at):
+        """The text of a string, with the holes whose value is known filled in."""
+        out = []
+        for p in pieces:
+            if not isinstance(p, str):
+                name = p[1]
+                v = self.lookup(name, at)
+                if self.re["home"].search(name):
+                    p = "$HOME"
+                elif isinstance(v, str):
+                    p = v
+                else:
+                    p = "{%s}" % name.lstrip("$@") if self.re["word"].match(name) else UNKNOWN_TEXT
+            out.append(p)
+        return self.fits("".join(out))
+
+    def fits(self, text):
+        self.ctx.tick((len(text) >> 10) + 1)
+        return text if len(text) <= MAX_DECODED else None
+
+    # ---- values: a text, a list of values, or None (unknown)
+    def lookup(self, name, at):
+        """What a variable holds at a place: the last value given to it before, else the first one after."""
+        given = self.vars.get(name)
+        if not given:
+            return None
+        k = len(given) - 1
+        while k > 0 and given[k][0] > at and k > len(given) - 40:
+            k -= 1
+        return given[k][1] if given[k][0] <= at else given[0][1]
+
+    def tok(self, i):
+        return self.toks[i] if 0 <= i < len(self.toks) else ("", "", len(self.text))
+
+    def name_at(self, i):
+        return self.toks[i][1] if 0 <= i < len(self.toks) and self.toks[i][0] == "n" else ""
+
+    def closing(self, i):
+        return self.match.get(i, len(self.toks))
+
+    def join(self, a, b):
+        if isinstance(a, list) or isinstance(b, list):
+            return a + b if isinstance(a, list) and isinstance(b, list) and len(a) + len(b) <= CODE_LIST else None
+        if a is None and b is None:
+            return None
+        return self.fits((UNKNOWN_TEXT if a is None else a) + (UNKNOWN_TEXT if b is None else b))
+
+    def expr(self, i, line=False, every=False):
+        """([value of each branch], index of the token that ends it) of the expression at i. `line`: a line end ends it. `every`: of
+        a variable by itself, every value the program gives it, not only the one it has there."""
+        found, have, cur, glue, lang = [], False, None, False, self.lang
+        plus = "." if lang in ("perl", "php") else "+"
+        name, j = self.chain(i)
+        if name and self.stops(j, line):
+            if not every or name in self.told:
+                return [self.lookup(name, self.tok(i)[2])], j
+            self.told.add(name)
+            return [v for _, v in self.vars.get(name, ())], j
+        while True:
+            k, v, _ = self.tok(i)
+            if not k or k == "o" and v in (",", ")", "]", "}", ";"):
+                break
+            if k == "l":
+                after = self.tok(i + 1)[1]
+                if line and not glue and not (after in (".", "+", "?.") and lang != "python"):
+                    break
+                i += 1
+                continue
+            if k == "n" and v in CODE_SKIP or k == "o" and v in ("*", "**", "&", "\\", "@", "!", "-") and not have:
+                i += 1
+                continue
+            if line and have and k == "n" and v in CODE_ENDS and lang != "python":
+                break
+            if k == "o" and v == plus:
+                glue = True
+                i += 1
+                continue
+            if k == "o" and v == "%" and have and lang in ("python", "ruby"):
+                right, i = self.primary(i + 1)
+                cur = self.percent(cur, right if isinstance(right, list) else [right]) if isinstance(cur, str) else None
+                continue
+            if k == "o" and v not in ("(", "[", "{") or k == "n" and v in ("if", "else", "or", "and", "in", "is", "unless"):
+                found += [cur] if have else []
+                have, cur, glue = False, None, False
+                i += 1
+                continue
+            value, i = self.primary(i)
+            if not have:
+                have, cur = True, self.join(UNKNOWN_TEXT, value) if glue and isinstance(value, str) else value
+            elif glue or isinstance(cur, str) and isinstance(value, str) and lang in ("python", "ruby"):
+                cur = self.join(cur, value)
+            else:
+                found.append(cur)
+                cur = value
+            glue = False
+        return found + ([cur] if have else []), i
+
+    def stops(self, i, line):
+        """Whether an expression ends at token i."""
+        while self.tok(i)[0] == "l" and not (line and self.tok(i + 1)[1] != "."):
+            i += 1
+        k, v, _ = self.tok(i)
+        return k in ("", "l") or k == "o" and v in (",", ")", "]", "}", ";")
+
+    def one(self, i, line=False):
+        """The value at i as one value: the first branch that is known."""
+        found, i = self.expr(i, line)
+        return next((v for v in found if v is not None), None), i
+
+    def chain(self, i):
+        """("a.b.c", the index after it) for the name that starts at i, or ("", i)."""
+        k, v, _ = self.tok(i)
+        if k != "n":
+            return "", i
+        parts = [v]
+        i += 1
+        dots = ("->", "::") if self.lang in ("perl", "php") else (".", "?.", "::")
+        while self.tok(i)[1] in dots and self.tok(i)[0] == "o" and self.tok(i + 1)[0] == "n":
+            parts.append(self.tok(i + 1)[1])
+            i += 2
+        return ".".join(parts), i
+
+    def items(self, i, every=False):
+        """([(name or None, [values])], the index after the closing bracket) for the brackets that open at i."""
+        end, out = self.closing(i), []
+        i += 1
+        while i < end and len(out) <= CODE_LIST:
+            k, v, _ = self.tok(i)
+            if k == "l" or k == "o" and v == ",":
+                i += 1
+                continue
+            name = None
+            if k == "n" and self.tok(i + 1)[1] == {"python": "=", "ruby": ":"}.get(self.lang):
+                name, i = v, i + 2
+            values, j = self.expr(i, False, every and not out)
+            out.append((name, values))
+            i = max(j, i + 1)
+            if self.tok(i)[1] in (")", "]", "}", ";") and i < end:
+                i += 1                          # a bracket that pairs with nothing
+        return out, end + 1
+
+    def first(self, items):
+        return [next((v for v in values if v is not None), None) for name, values in items if name is None]
+
+    def primary(self, i):
+        """(value, the index after it) of one operand with the calls on it."""
+        self.depth += 1
+        if self.depth > 60:
+            raise Bail()
+        self.ctx.tick(1)
+        k, v, at = self.tok(i)
+        begun, value, base = i, None, ""
+        if k == "s":
+            value, i = self.fill(v, at), i + 1
+        elif k in ("v", "w", "x", "l"):
+            value, i = {"v": v, "w": v}.get(k) or None, i + 1
+        elif k == "o" and v in ("(", "["):
+            items, i = self.items(i)
+            value = self.first(items)
+            if len(value) > CODE_LIST:
+                value = None
+            elif v == "(" and len(value) == 1 and self.tok(i - 2)[1] != ",":
+                value = value[0]
+        elif k == "o":
+            i = self.closing(i) + 1 if v == "{" else i + 1
+        elif k == "n":
+            base, i = self.chain(i)
+            called = base.rsplit(".", 1)[-1]
+            before, _, last = base.rpartition(".")
+            if self.tok(i)[0] == "s" and self.lang == "node":
+                value, i = self.fill(self.tok(i)[1], at), i + 1      # String.raw`...`
+            elif self.tok(i)[1] == "(" and self.tok(i)[0] == "o":
+                held = self.lookup(before, at) if before else None
+                items, i = self.items(i)
+                value = self.method(held, last, items) if held is not None else self.function(called, items)
+            else:
+                value = self.lookup(base, at)
+        while True:
+            k, v, _ = self.tok(i)
+            j = i + 1 if k == "l" and self.tok(i + 1)[1] in (".", "?.") and self.lang != "python" else i
+            if self.tok(j)[0] == "o" and self.tok(j)[1] in ((".", "?.") if self.lang not in ("perl", "php") else ("->",)) and self.tok(j + 1)[0] == "n":
+                name, i = self.tok(j + 1)[1], j + 2
+                items = []
+                if self.tok(i)[1] == "(" and self.tok(i)[0] == "o":
+                    items, i = self.items(i)
+                value = self.method(value, name, items)
+            elif k == "o" and v == "[" or k == "o" and v == "{" and base == "$ENV":
+                i = self.closing(i) + 1
+                value = value if isinstance(value, str) else None
+            elif k == "o" and v == "(":
+                i = self.closing(i) + 1
+                value = None
+            else:
+                break
+        if value is None and base and self.re["home"].search(self.text, at, self.tok(i)[2]) and self.tok(i)[2] - at < 60:
+            value = "$HOME"
+        self.depth -= 1
+        return value, max(i, begun + 1)
+
+    def function(self, name, items):
+        """What a call by name gives, for the few that only pass their text on."""
+        args = self.first(items)
+        if name in CODE_SAME:
+            return args[0] if args else None
+        if name == "array":
+            return args if len(args) <= CODE_LIST else None
+        if name in ("join", "implode") and args:
+            if self.lang in ("perl", "php"):
+                return self.glue(args[0], args[1] if len(args) == 2 and isinstance(args[1], list) else args[1:])
+            return self.glue("/", args)
+        if name in ("sprintf", "format") and args and isinstance(args[0], str):
+            return self.percent(args[0], args[1:])
+        if name == "split" and args and isinstance(args[0], str):
+            return self.words(args[0])
+        return None
+
+    def words(self, text):
+        found = text.split()
+        return found if len(found) <= CODE_LIST else None
+
+    def glue(self, between, parts):
+        if not isinstance(between, str) or not isinstance(parts, list) or any(isinstance(p, list) for p in parts):
+            return None
+        return self.fits(between.join([UNKNOWN_TEXT if p is None else p for p in parts])) if any(p is not None for p in parts) else None
+
+    def method(self, value, name, items):
+        """What a method of a known text or list gives. One that is not known here is taken to leave it as it is."""
+        args = self.first(items)
+        if isinstance(value, list):
+            return self.glue(args[0] if args else " " if self.lang == "ruby" else ",", value) if name == "join" else value
+        if not isinstance(value, str):
+            return None
+        if name == "join" and args:
+            return self.glue(value, args[0])
+        if name == "format" and self.lang == "python":
+            named = dict([(n, next((v for v in vs if v is not None), None)) for n, vs in items if n])
+            count = [0]
+
+            def one(m):
+                if not m.group(0).endswith("}") or m.group(0) in ("{{", "}}"):
+                    return m.group(0)[0]
+                key = m.group(1)
+                if not key:
+                    key, count[0] = str(count[0]), count[0] + 1
+                v = args[int(key)] if key.isdigit() and len(key) < 4 and int(key) < len(args) else named.get(key)
+                return v if isinstance(v, str) else UNKNOWN_TEXT
+            return self.fits(self.re["field"].sub(one, value))
+        if name in ("replace", "replaceAll", "gsub") and len(args) > 1 and isinstance(args[0], str) and args[0] and isinstance(args[1], str):
+            return self.fits(value.replace(args[0], args[1])) if len(value) * (len(args[1]) + 1) < 1 << 24 else None
+        if name == "split":
+            return self.words(value)
+        return value
+
+    def percent(self, text, values):
+        """text % values: %s, %d and %(name)s. A value that is not known is {_}."""
+        left = list(values)
+
+        def one(m):
+            if m.group(3) == "%":
+                return "%"
+            v = left.pop(0) if left and not (m.group(1) or m.group(2)) else None
+            return v if isinstance(v, str) else UNKNOWN_TEXT
+        return self.fits(self.re["percent"].sub(one, text))
+
+    # ---- names
+    def note(self):
+        """Go through the program once and keep what each variable is given and what each call is also called."""
+        level, i, python = 0, 0, self.lang == "python"
+        while i < len(self.toks):
+            k, v, at = self.toks[i]
+            if k == "o":
+                level += (v in ("(", "[", "{")) - (v in (")", "]", "}"))
+            elif k == "s" and self.lang == "node" and v and v[0] in ("child_process", "node:child_process"):
+                self.required(i)
+            elif k == "n" and python and v in ("import", "from") and self.tok(i - 1)[0] in ("l", "") + (("o",) if self.tok(i - 1)[1] in (";", ":") else ()):
+                i = self.imported(i)
+                continue
+            elif k == "n" and v in ("for", "foreach"):
+                self.loop(i)
+            elif k == "n" and self.tok(i - 1)[1] not in (".", "->", "?.") or k == "n" and i == 0:
+                self.given(i, at, python and level > 0)
+            i += 1
+
+    def given(self, i, at, inside):
+        name, j = self.chain(i)
+        k, v, _ = self.tok(j)
+        if v == ":" and self.lang == "python" and not inside and self.tok(j + 1)[0] == "n":
+            j = self.chain(j + 1)[1]            # c: str = "..."
+            k, v, _ = self.tok(j)
+        if k != "o":
+            return
+        old = self.vars.get(name)
+        if v == "=" and not inside:
+            call = self.call_named(j + 1)
+            if call:
+                self.calls[name] = call
+                return
+            values, _ = self.expr(j + 1, line=True)
+            values = [x for x in values if x is not None]
+            if values or old:
+                self.vars.setdefault(name, []).extend([(at, x) for x in values] or [(at, None)])
+        elif old and (v in ("+=", ".=") or v == "<" and self.tok(j + 1)[1] == "<"):
+            value, _ = self.one(j + (1 if v != "<" else 2), line=True)
+            grown = self.join(old[-1][1], value)
+            old[-1] = (old[-1][0], grown if not isinstance(grown, str) or len(grown) <= MAX_VAR else None)
+        elif v == "(" and name.rpartition(".")[2] in ("append", "push", "extend"):
+            old = self.vars.get(name.rpartition(".")[0])
+            if old and isinstance(old[-1][1], list):
+                more = self.first(self.items(j)[0])
+                more = more[0] if name.endswith("extend") and more and isinstance(more[0], list) else more
+                old[-1] = (old[-1][0], self.join(old[-1][1], more))
+
+    def loop(self, i):
+        """for c in ["..", ".."]: c is given each of them."""
+        at = self.toks[i][2]
+        j = i + 1
+        while j < i + 5 and (self.tok(j)[1] == "(" or self.tok(j)[0] == "n" and self.tok(j)[1] in CODE_SKIP):
+            j += 1
+        name, j = self.chain(j)
+        if name and self.tok(j)[1] in ("in", "of"):
+            j += 1
+        elif self.lang != "perl" or self.tok(j)[1] != "(":
+            return
+        value = self.one(j)[0] if self.tok(j)[1] != "(" else self.first(self.items(j)[0])
+        if isinstance(value, list):
+            self.vars.setdefault(name, []).extend([(at, x) for x in value if x is not None])
+
+    def imported(self, i):
+        """import a as b, c / from m import x as y, z: the index of the line end after it."""
+        words, module = [], ""
+        source = self.toks[i][1] == "from"
+        if source:
+            module, i = self.chain(i + 1)
+        else:
+            i += 1
+        if source and self.tok(i)[1] != "import":
+            return i
+        i += source
+        inside = self.tok(i)[1] == "("
+        stop = self.closing(i) if inside else len(self.toks)
+        i += inside
+        while i < stop and (inside or self.tok(i)[0] != "l" and self.tok(i)[1] != ";"):
+            name, j = self.chain(i)
+            if not name:
+                name, j = str(self.tok(i)[1]), i + 1
+            words.append(name)
+            i = j
+        calls = CODE_CALLS["python"].get(module, ())
+        for k, w in enumerate(words):
+            if k and words[k - 1] == "as":
+                continue
+            other = words[k + 2] if words[k + 1:k + 2] == ["as"] and k + 2 < len(words) else w
+            if source and w == "*":
+                self.calls.update([(c, c) for c in calls])
+            elif source and w in calls:
+                self.calls[other] = w
+            elif not source and w in CODE_CALLS["python"] and w != "*":
+                self.mods[other] = w
+        return i
+
+    def required(self, i):
+        """The names a node program gives child_process or its calls: `i` is the string that names the module."""
+        calls = CODE_CALLS["node"]["child_process"]
+        k, back = i - 1, 0
+        if self.tok(k)[1] == "(" and self.tok(k - 1)[1] in ("require", "import"):
+            k -= 2
+            while self.tok(k)[1] in ("await", "("):
+                k -= 1
+            if self.tok(k)[1] != "=":
+                return
+            if self.tok(i + 2)[1] == "." and self.name_at(i + 3) in calls and self.name_at(k - 1):
+                self.calls[self.name_at(k - 1)] = self.name_at(i + 3)     # const run = require("child_process").exec
+                return
+        elif self.tok(k)[1] != "from":
+            return
+        words = []
+        while k > 0 and back < 60:
+            k, back = k - 1, back + 1
+            kind, v, _ = self.toks[k]
+            if v in ("const", "let", "var", "import", ";") or kind == "l" and "{" in words or kind == "l" and "}" not in words:
+                break
+            if kind != "l":
+                words.insert(0, v if kind in "no" else "")
+        inner = words[words.index("{") + 1:words.index("}")] if "{" in words and "}" in words else []
+        for n, w in enumerate(inner):
+            if w in calls and (n == 0 or inner[n - 1] not in (":", "as")):
+                self.calls[inner[n + 2] if inner[n + 1:n + 2] and inner[n + 1] in (":", "as") and len(inner) > n + 2 else w] = w
+        outer = words[:words.index("{")] if "{" in words else words
+        for w in outer:
+            if w not in ("", "*", "as", ",", "{"):
+                self.mods[w] = "child_process"
+
+    def call_named(self, i):
+        """The call that `name = os.system` or `name = promisify(exec)` gives another name to, or None."""
+        name, j = self.chain(i)
+        if name.rpartition(".")[2] == "promisify" and self.tok(j)[1] == "(":
+            i = j + 1
+            name, j = self.chain(i)
+            if name == "require" and self.tok(j)[1] == "(":
+                last = self.name_at(self.closing(j) + 2)
+                return last if last in CODE_CALLS["node"]["child_process"] else None
+        if not name or not self.stops(j, True):
+            return None
+        return self.known_call(*name.rpartition(".")[::2])
+
+    def known_call(self, owner, name):
+        """The call that owner.name is, or None."""
+        table = CODE_CALLS[self.lang]
+        if not owner:
+            return self.calls.get(name) or (name if name in table.get("", ()) or name in table.get("*", ()) else None)
+        module = self.mods.get(owner) or self.mods.get(owner.rpartition(".")[2])
+        return name if module and module != "*" and name in table[module] or self.lang == "node" and owner != "this" and name in table["*"] else None
+
+    # ---- calls
+    def commands(self):
+        """The text of each command the program hands to a shell, in order and each once."""
+        self.note()
+        out, n = [], len(self.toks)
+        for i in range(n):
+            k, v, at = self.toks[i]
+            if k == "x":
+                out.append(self.fill(v, at))
+            if k != "n":
+                continue
+            before = self.tok(i - 1)[1] if i else ""
+            owner, name = "", v
+            if self.lang == "perl":
+                owner, _, name = v.rpartition("::")
+            if before in (".", "->", "::", "?.") and i > 1 and not (before == "." and self.lang in ("perl", "php")):
+                owner = self.owner(i - 2)
+            elif before in ("def", "function", "sub", "$", "@"):
+                continue
+            if name not in self.calls and not any(name in c for c in CODE_CALLS[self.lang].values()):
+                continue
+            call = self.known_call(owner, name)
+            if not call:
+                continue
+            j = i + 1
+            if self.tok(j)[1] == "(" and self.tok(j)[0] == "o":
+                items, end = self.items(j, True)
+            elif self.lang in ("ruby", "perl") and (self.tok(j)[0] in ("s", "w") or self.tok(j)[1] == "["
+                                                     or self.tok(j)[0] == "n" and self.tok(j)[1] not in CODE_ENDS):
+                items, end = self.bare(j)
+            else:
+                continue
+            out += self.started(call, items, j, end)
+        return [t for t in dict.fromkeys(out) if t and t.strip() and "\x00" not in t]
+
+    def owner(self, i):
+        """The name in front of the dot, or the module of require("m") and __import__("m") there."""
+        k, v, _ = self.tok(i)
+        if k == "n":
+            return v
+        if v == ")":
+            for a in range(i - 1, max(-1, i - 4), -1):
+                if self.match.get(a) == i and self.tok(a - 1)[1] in ("require", "__import__", "import_module", "import") and self.tok(a + 1)[0] == "s":
+                    return "".join([p for p in self.tok(a + 1)[1] if isinstance(p, str)]).replace("node:", "")
+        return "?"
+
+    def bare(self, i):
+        """The arguments of a call without brackets, up to the end of the line."""
+        out = []
+        while True:
+            values, j = self.expr(i, True, not out)
+            out.append((None, values))
+            i = max(j, i + 1)
+            if self.tok(j)[1] != "," or self.tok(j)[0] != "o":
+                return out, i
+            while self.tok(i)[0] == "l":
+                i += 1
+
+    def option(self, i, end, names):
+        """The value of an option such as input= or {input: ..} between two tokens."""
+        for j in range(i, min(end, len(self.toks))):
+            k, v, _ = self.toks[j]
+            if k == "n" and v in names and self.tok(j + 1)[1] in ("=", ":", "=>"):
+                return self.one(j + 2)[0]
+        return None
+
+    def started(self, call, items, i, end):
+        """The command lines one call starts, as shell text."""
+        source = self.text[self.tok(i)[2]:self.tok(min(end, len(self.toks)))[2]]
+        named = [vs for n, vs in items if n in ("args", "cmd", "command")]
+        rest = [vs for n, vs in items if n is None]
+        if call.startswith(("spawnl", "spawnv", "spawnp")) and self.lang == "python":
+            rest = rest[1:]
+        if self.lang == "ruby" and "{" in (self.tok(i)[1], self.tok(i + 1)[1]):
+            rest = rest[1:]                     # the variables for the command: system({"A" => "b"}, "...")
+        if not rest:
+            rest = named
+        if not rest:
+            return []
+        one = [next((v for v in vs if v is not None), None) for vs in rest]
+        by_shell = bool(self.re["shell"].search(source))
+        found = []
+        if call.startswith(("execv", "spawnv", "posix_spawn", "pcntl_exec")) or self.lang == "node" and call.startswith(("spawn", "execFile")):
+            given = one[1] if len(one) > 1 and isinstance(one[1], list) else []
+            given = given[1:] if self.lang == "python" else given
+            found = [[v] + given if given or by_shell or not isinstance(v, str) else v for v in rest[0]]
+            if by_shell:
+                found = [" ".join([UNKNOWN_TEXT if x is None else x for x in v if not isinstance(x, list)]) for v in found if isinstance(v, list)]
+        elif call.startswith(("execl", "spawnl")):
+            found = [one[:1] + one[2:]]
+        elif call == "create_subprocess_exec" or self.lang in ("ruby", "perl") and len(one) > 1 and call != "popen":
+            found = [one[:-1] if one[-1] is None else one]
+        else:
+            for v in rest[0]:
+                found += [v] + ([v[0]] if isinstance(v, list) and v and by_shell else [])
+        given = self.option(i, end, ("input", "stdin_data"))
+        out = []
+        for v in found:
+            simple = isinstance(v, list) and all([isinstance(w, str) and quote_min(w) == w for w in v])
+            v = self.argv(v) if isinstance(v, list) else v
+            if not v:
+                continue
+            if (simple or v in source) and "\n" not in v and "\\" not in v and not isinstance(given, str):
+                continue                        # one line, spelled out in the call: every guard reads that by itself
+            if isinstance(given, str) and "\n" not in v:
+                mark = "END_OF_INPUT"
+                while mark in given:
+                    mark += "_"
+                v = "%s <<'%s'\n%s\n%s" % (v, mark, given, mark)
+            out.append(v)
+        return out
+
+    def argv(self, words):
+        """A list of arguments as shell text, "" when it is not known. Of a shell's, what stands before the unknown is enough."""
+        words = [w if isinstance(w, str) else None for w in words]
+        if None in words:
+            words = words[:words.index(None)]
+            if len(words) < 3 or basename(words[0]) not in SHELLS:
+                return ""
+        return " ".join(['"$HOME"'.join([quote_min(p) if p else "" for p in w.split("$HOME")]) or "''" for w in words])
+
+
+def code_commands(ctx, name, vals, info):
+    """The commands that a program given to python, perl, ruby, node or php hands to a shell, as shell text, or []."""
+    lang = next(x for x in CODE_LANGS if name.startswith(x))
+    text = code_scripts(lang, vals[1:])
+    if text is None:
+        text = info.stdin_text(ctx)
+    if not text or not code_re()["any"].search(text):
+        return []
+    if (lang, text) not in ctx.programs:
+        if ctx.reader is None:
+            ctx.reader = Ctx()      # reading programs has a budget of its own: a long one leaves the rest of the command its share
+        ctx.programs[lang, text] = Code(ctx.reader, lang, text).commands()
+    return ctx.programs[lang, text]
+
+
+def run_code(ctx, name, argv, info):
+    """Those commands re-spelled, each in a shell of its own, as one text: "" for none. One that cannot be read to its end
+    (an open quote) is also written as the shell gets it, so that the guards read it line by line."""
+    outs = []
+    for text in code_commands(ctx, name, [vtext(w) for w in argv], info):
+        ctx.code = True
+        if not ctx.show_code:
+            return ""
+        unread, ctx.unread = ctx.unread, False
+        r = run_text(ctx, {}, text, fresh={})
+        if ctx.unread or r is None:
+            mark = "END_OF_COMMAND"
+            while mark in text:
+                mark += "_"
+            outs.append("bash <<'%s'\n%s\n%s" % (mark, text, mark))
+        outs.append(r or ":")
+        ctx.unread = ctx.unread or unread
+    if outs:
+        ctx.shown.append("\n".join(outs))
+    return "\n".join(outs)
+
+
 # ---- wrappers: each takes the value list and returns (index of the wrapped command, indexes of VAR=val words)
 SPAWNERS = frozenset(["env", "nohup", "nice", "ionice", "timeout", "stdbuf", "setsid", "busybox", "sudo", "doas"])
 
@@ -4050,7 +4989,7 @@ def norm(s):
     return "".join([ch for ch in s if ch not in " \t\r\n;"])
 
 
-def _plain(command, state, perl_env=False):
+def _plain(command, state, perl_env=False, show_code="", programs=None):
     if not isinstance(command, str) or not command.strip():
         return ""
     PERL_ENV[0] = perl_env or perl_env_named(command)
@@ -4062,6 +5001,8 @@ def _plain(command, state, perl_env=False):
         state["gave_up"] = True     # a NUL cannot be part of a command either shell runs
         return ""
     ctx = Ctx()
+    ctx.show_code = show_code
+    ctx.programs = programs or {}
     try:
         try:
             lst = Parser(ctx, command).parse_all()
@@ -4075,14 +5016,24 @@ def _plain(command, state, perl_env=False):
     if ctx.pending:
         out += "\n" + "".join(ctx.pending)
         ctx.pending = []
+    for extra in dict.fromkeys(ctx.shown):
+        ctx.scan(len(out))
+        if extra not in out:            # x=$(python3 ...) and the like stay as written: what runs in there comes last
+            out += "\n" + extra
     # functions defined but never called stay as written: the definition is part of the command
     out = out.strip()
     if PERL_UNWRAPPED[0] and not PERL_ENV[0] and perl_env_named(out):
-        return _plain(command, state, perl_env=True)    # a PERL* variable came to light: keep perl as written
+        return _plain(command, state, True, show_code, programs)    # a PERL* variable came to light: keep perl as written
     if len(out) > 2 * MAX_INPUT:
         state["gave_up"] = True
         return ""
-    if out == "" or norm(out) == norm(drop_trailing_backslash(command)):
+    same = out == "" or norm(out) == norm(drop_trailing_backslash(command))
+    if ctx.code and not show_code:
+        # Read once more, now with the commands that a python, perl, ruby, node or php program starts. Such a program was judged
+        # as written, so a long one is left out of the plain spelling, to save time, unless something else was re-spelled.
+        long = sum([len(p) for _, p in ctx.programs]) > MAX_SHOWN
+        return _plain(command, state, perl_env, "instead" if same and long else "beside", ctx.programs)
+    if same:
         state["unsure"] = ctx.unread
         return ""
     return keep_override_prefix(command, out)

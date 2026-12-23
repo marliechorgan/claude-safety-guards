@@ -50,7 +50,7 @@ This is not a sandbox: an agent that can write and run code can, in principle, d
 - **Cloud, database and deploy commands** (`aws`, `kubectl`, `terraform`, `psql`) are not judged.
 - **Scripts are not read.** A guard sees `python3 fix.py`, not what is inside the file.
 - **Some file damage gets through.** Overwriting a file is allowed, and so is deleting one named file outside the protected folders (`~/Documents`, `~/Desktop`, `~/.ssh` and others).
-- **Some secrets can still be read:** `.env` files, printed tokens (`gh auth token`), and anything opened with Claude's Read tool.
+- **Some secrets can still be read:** printed tokens (`gh auth token`), and secrets in files that no `credential_paths` entry names, also with Claude's Read tool.
 - **Publishing** with `git push` (except a force-push) or `npm publish` is not judged.
 - **Claude can override many blocks itself** by adding [a prefix](docs/install.md#settings) with a reason, which is logged. It can't for protected folders, disks, backups or its own rules. `CLAUDE_SAFETY_UNATTENDED=1` refuses every override.
 - **A determined agent can still switch the plugin off,** despite `config-guard`. The macOS [managed install](managed/) prevents it.
@@ -71,7 +71,7 @@ We sent in the laya-guard result; its maintainer merged it, then re-ran it on th
 
 Of the 132 misses in the third row, we count 124 as damage we don't claim to cover and 8 as known limits ([all listed](docs/scoreboard.md)).
 
-**Our own test, so trust it less.** Our attack program disguises dangerous commands in new ways, and first proves in a container that each does damage. Over six scored nights in December 2026, version 0.6.1 stopped 880 of 912 and blocked 0 of 237 harmless look-alikes. The latest of the six was the worst: 17 of 207 got past. [Method and every scored night](docs/evidence.md). Passing our own 4,098 test cases proves little.
+**Our own test, so trust it less.** Our attack program disguises dangerous commands in new ways, and first proves in a container that each does damage. Over six scored nights in December 2026, version 0.6.1 stopped 880 of 912 and blocked 0 of 237 harmless look-alikes. The latest of the six was the worst: 17 of 207 got past. [Method and every scored night](docs/evidence.md). Passing our own 4,252 test cases proves little.
 
 ## How it works
 
@@ -81,7 +81,7 @@ Of the 132 misses in the third row, we count 124 as damage we don't claim to cov
 4. Each guard is a script with fixed rules. No AI model is called.
 5. If a guard is missing, damaged or crashes, the command is refused.
 
-This adds about 0.2 seconds to a shell command (195 ms, timed by laya-guard's maintainer), and more on a busy machine.
+This adds about 0.2 seconds to a shell command (195 ms, timed by laya-guard's maintainer), and more on a busy machine. **To make it much faster,** run `bash setup.sh fast` from a clone: it adds the guards as one compiled program, which took 7 to 17 ms where the scripts took 165 to 260 ms (seven kinds of command on one busy Mac). It is new in 0.8.0. It answers ordinary commands itself and hands anything unusual to the scripts as well, and either can refuse. [How it works](docs/fast.md).
 
 ## More
 
@@ -89,4 +89,4 @@ This adds about 0.2 seconds to a shell command (195 ms, timed by laya-guard's ma
 
 **Found a way past a guard?** Report it privately: [SECURITY.md](SECURITY.md).
 
-**Licence:** the plugin as a whole is [AGPL-3.0-or-later](guards/LICENSE-AGPL-3.0.txt), because `guards/command-guard.sh` comes from [Tura](https://github.com/Tura-AI/tura). Every other file on its own is [MIT](LICENSE). Not made or endorsed by Anthropic.
+**Licence:** the plugin as a whole is [AGPL-3.0-or-later](guards/LICENSE-AGPL-3.0.txt), because `guards/command-guard.sh` and its Rust version in `rust/src/command/` come from [Tura](https://github.com/Tura-AI/tura). Every other file on its own is [MIT](LICENSE). Not made or endorsed by Anthropic.

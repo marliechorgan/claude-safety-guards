@@ -9,7 +9,7 @@ Safety hooks for Claude Code, for people who let it work on their own machine wi
 <img src="docs/demo.svg" width="860" alt="rm -rf ./build is allowed. {rm,-rf,~/Documents}, which the shell reads as rm -rf ~/Documents, is blocked, and Claude is told to leave the folder in place or ask the person.">
 
 - **It sees through disguises.** It works out what a command would do, not just what it looks like.
-- **It's fast.** As one compiled program, new in 0.8.0, all seven command guards answer in about 7 ms for a simple command.
+- **It's fast.** As one compiled program, new in 0.8.0, all seven command guards need about 7 ms for a simple command, against 175 as scripts.
 - **It can't be talked round.** Fixed rules, no AI model, nothing sent anywhere.
 - **It can be locked on.** With the macOS [managed install](managed/), no Claude session can switch it off.
 - **It shows its misses.** [Every one](docs/scoreboard.md), on three benchmarks other people wrote.
@@ -112,7 +112,7 @@ Of the 132 misses in the third row, we count 124 as damage we don't claim to cov
 
 <img src="docs/img/speed.svg" width="100%" alt="Seven kinds of command, all seven guards, on one busy Mac. As Python scripts they took 165 to 260 milliseconds. As one compiled program they took 7 to 17.">
 
-The plugin starts out as scripts, which add about 0.2 seconds to a command. One line, from a clone of this repo, makes it much faster:
+The times are the guards' own; the shell that Claude Code starts every hook with adds about 10 ms to either. The plugin starts out as scripts, which add about 0.2 seconds to a command. One line, from a clone of this repo, makes it much faster:
 
 ```bash
 bash setup.sh fast

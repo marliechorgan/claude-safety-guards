@@ -134,6 +134,9 @@ build() {
     [ -f "$PLUGIN/guards/$g" ] || die "missing $PLUGIN/guards/$g (it runs the guards)"
     cp "$PLUGIN/guards/$g" "$out/hooks/guards/$g"
   done
+  if [ -f "$PLUGIN/guards/swarm-judge" ]; then           # the compiled judge.py, when this copy of the plugin has one
+    cp "$PLUGIN/guards/swarm-judge" "$out/hooks/guards/swarm-judge"
+  fi
   cp "$PLUGIN"/lib/*.py "$out/hooks/lib/" 2>/dev/null || die "missing $PLUGIN/lib (safety-config.py)"
   for g in $(guards); do
     if [ -f "$PLUGIN/guards/$g" ]; then
@@ -250,7 +253,7 @@ selftest() {
 # live SETTINGS: what guards this Mac now, shown on one harmless and one harmful command.
 live() {
   local form; form="$(form_of "$1")"
-  say "LIVE: version $(cat "$HOOKS/VERSION" 2>/dev/null || echo unknown), $form ($([ "$form" = one-program ] && echo judge.py || echo guard-run.sh))"
+  say "LIVE: version $(cat "$HOOKS/VERSION" 2>/dev/null || echo unknown), $form ($([ "$form" != one-program ] && echo guard-run.sh || { [ -x "$HOOKS/guards/swarm-judge" ] && echo "swarm-judge, compiled" || echo judge.py; }))"
   answers "$HOOKS" "$1"
 }
 
@@ -350,6 +353,11 @@ verify() {
       say "  DRIFT: $g differs from the plugin (re-run install.sh)"; bad=1
     fi
   done
+  if [ -f "$PLUGIN/guards/swarm-judge" ]; then
+    cmp -s "$PLUGIN/guards/swarm-judge" "$HOOKS/guards/swarm-judge" || { say "  DRIFT: swarm-judge differs from the plugin (re-run install.sh)"; bad=1; }
+  elif [ -e "$HOOKS/guards/swarm-judge" ]; then
+    say "  DRIFT: swarm-judge is installed and this plugin has none (re-run install.sh)"; bad=1
+  fi
   # 3. The launcher and the settings file match this package.
   tmp="$(mktemp -d)"; build "$tmp" "$HOOKS" "$LOGDIR" >/dev/null
   cmp -s "$tmp/hooks/managed-guard" "$HOOKS/managed-guard" || { say "  DRIFT: managed-guard differs from the template"; bad=1; }

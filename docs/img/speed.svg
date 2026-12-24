@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 560" width="1280" height="560" role="img" aria-labelledby="t d" font-family="Manrope, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<title id="t">How long a command waits for the guards</title>
+<desc id="d">Seven kinds of command, all seven guards. As scripts they took 165 to 260 milliseconds; as one compiled program, 7 to 17.</desc>
+<rect width="1280" height="560" rx="12" fill="#ffffff"/>
+<text x="36" y="52" font-size="27" font-weight="700" fill="#111111">How long a command waits for the guards</text>
+<rect x="36" y="74" width="16" height="16" fill="#c9c9c3"/><text x="60" y="88" font-size="18" fill="#44443f">as Python scripts</text><rect x="230" y="74" width="16" height="16" fill="#1d7a46"/><text x="254" y="88" font-size="18" fill="#44443f">as one compiled program, new in 0.8.0</text>
+<text x="312" y="137" font-size="19" fill="#111111" text-anchor="end">ls</text>
+<rect x="330" y="112" width="552.1" height="17" fill="#c9c9c3"/><text x="890.1" y="126" font-size="16" fill="#44443f">175 ms</text>
+<rect x="330" y="132" width="23.0" height="17" fill="#1d7a46"/><text x="361.0" y="146" font-size="16" font-weight="700" fill="#1d7a46">7 ms</text>
+<text x="312" y="194" font-size="19" fill="#111111" text-anchor="end">git status</text>
+<rect x="330" y="169" width="625.2" height="17" fill="#c9c9c3"/><text x="963.2" y="183" font-size="16" fill="#44443f">198 ms</text>
+<rect x="330" y="189" width="27.1" height="17" fill="#1d7a46"/><text x="365.1" y="203" font-size="16" font-weight="700" fill="#1d7a46">9 ms</text>
+<text x="312" y="251" font-size="19" fill="#111111" text-anchor="end">a search</text>
+<rect x="330" y="226" width="571.4" height="17" fill="#c9c9c3"/><text x="909.4" y="240" font-size="16" fill="#44443f">181 ms</text>
+<rect x="330" y="246" width="24.3" height="17" fill="#1d7a46"/><text x="362.3" y="260" font-size="16" font-weight="700" fill="#1d7a46">8 ms</text>
+<text x="312" y="308" font-size="19" fill="#111111" text-anchor="end">a build</text>
+<rect x="330" y="283" width="566.0" height="17" fill="#c9c9c3"/><text x="904.0" y="297" font-size="16" fill="#44443f">180 ms</text>
+<rect x="330" y="303" width="23.0" height="17" fill="#1d7a46"/><text x="361.0" y="317" font-size="16" font-weight="700" fill="#1d7a46">7 ms</text>
+<text x="312" y="365" font-size="19" fill="#111111" text-anchor="end">a commit, long message</text>
+<rect x="330" y="340" width="820.0" height="17" fill="#c9c9c3"/><text x="1158.0" y="354" font-size="16" fill="#44443f">260 ms</text>
+<rect x="330" y="360" width="43.5" height="17" fill="#1d7a46"/><text x="381.5" y="374" font-size="16" font-weight="700" fill="#1d7a46">14 ms</text>
+<text x="312" y="422" font-size="19" fill="#111111" text-anchor="end">a Python script inside</text>
+<rect x="330" y="397" width="742.8" height="17" fill="#c9c9c3"/><text x="1080.8" y="411" font-size="16" fill="#44443f">236 ms</text>
+<rect x="330" y="417" width="54.5" height="17" fill="#1d7a46"/><text x="392.5" y="431" font-size="16" font-weight="700" fill="#1d7a46">17 ms</text>
+<text x="312" y="479" font-size="19" fill="#111111" text-anchor="end">a refused command</text>
+<rect x="330" y="454" width="520.0" height="17" fill="#c9c9c3"/><text x="858.0" y="468" font-size="16" fill="#44443f">165 ms</text>
+<rect x="330" y="474" width="25.5" height="17" fill="#1d7a46"/><text x="363.5" y="488" font-size="16" font-weight="700" fill="#1d7a46">8 ms</text>
+<text x="36" y="540" font-size="15" fill="#6b6b65">All seven guards, middle value of 25 runs each, one busy Mac (Apple chip), 23 December 2026. Unusual commands, about 1 in 100, go to the scripts as well.</text>
+</svg>

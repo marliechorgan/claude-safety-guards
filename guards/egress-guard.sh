@@ -985,7 +985,7 @@ def script_commands(name, script):
         return arg
     squeezed = re.sub(r"\s+", "", script).lower()
     # find each call with the whitespace inside its name ignored
-    index = [i for i, c in enumerate(script) if not c.isspace()]
+    index = [i for i, c in enumerate(script) if not c.isspace() for _ in c.lower()]     # one letter can become two
     for marker in EXEC_CALLS + tuple(alias_markers(script)):
         at = squeezed.find(marker)
         while at >= 0:

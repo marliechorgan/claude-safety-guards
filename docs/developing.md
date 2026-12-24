@@ -39,6 +39,7 @@ tests/       the test cases for every guard, and tests for the wrapper, its seco
 setup.sh     install, update, uninstall, doctor, self-test and first-run replay in one command
 setup/       the doctor and the self-test
 test-kit/    tools to attack your own guards and replay real commands (disguises.py: the disguise stages)
+rust/        the same guards as one compiled program, and compare/, which holds it against judge.py ([fast.md](fast.md))
 managed/     macOS installer that makes the guards impossible for a session to switch off
 docs/        every guard in full, the evidence, the layers, the known limits, the scoreboard and the pictures (docs/img/)
 ```
@@ -49,6 +50,7 @@ docs/        every guard in full, the evidence, the layers, the known limits, th
 
 - `judge.py` runs the Python in the guard's `.sh` file as it is, so a change there needs nothing else.
 - A change to the shell lines above the Python does: `judge.py` does that work itself. `test_judge.py` fails until `SETTINGS` in `judge.py` and the hash in the test are brought in line.
+- The compiled program in `rust/` has to follow every change to a guard or to `lib/`. The `fast` checks on GitHub compare the two on every push and fail until they agree.
 - A new shell guard needs an entry in `SETTINGS`, and its name in the hooks of `hooks/hooks.json` and `managed/managed-settings.json`.
 
 ## Compare two releases

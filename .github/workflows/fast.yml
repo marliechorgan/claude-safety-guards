@@ -1,0 +1,104 @@
+name: fast
+# The compiled program (rust/): built on each system, held against guards/judge.py, and on a version tag added to that release.
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: fast-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    name: build, ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, name: macos-arm64}
+          - {os: macos-15-intel, name: macos-x86_64}
+          - {os: ubuntu-22.04, name: linux-x86_64}
+          - {os: ubuntu-22.04-arm, name: linux-arm64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and unit tests
+        working-directory: rust          # rustup takes the version named in rust-toolchain.toml from here
+        run: |
+          cargo build --release --locked
+          cargo test --release --locked --lib
+          mkdir -p ../out && cp target/release/swarm-judge ../out/swarm-judge-${{ matrix.name }} && cp target/release/swarm-batch ../out/
+      - uses: actions/upload-artifact@v4
+        with: {name: '${{ matrix.name }}', path: out, if-no-files-found: error}
+  same:
+    name: the same answers as judge.py, ${{ matrix.name }} ${{ matrix.part }}
+    needs: [build]
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [macos-arm64, macos-x86_64, linux-x86_64, linux-arm64]
+        part: [0, 1, 2]
+        include:
+          - {name: macos-arm64, os: macos-latest}
+          - {name: macos-x86_64, os: macos-15-intel}
+          - {name: linux-x86_64, os: ubuntu-22.04}
+          - {name: linux-arm64, os: ubuntu-22.04-arm}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: '${{ matrix.name }}', path: out}
+      - name: Put the program where a plugin has it
+        run: |
+          chmod 755 out/*; cp out/swarm-judge-${{ matrix.name }} guards/swarm-judge
+          { echo "SWARM_JUDGE=$PWD/guards/swarm-judge"; echo "SWARM_BATCH=$PWD/out/swarm-batch"; echo "HYBRID=$(command -v python3)"; } >> "$GITHUB_ENV"
+      - name: Every test case, with all the guards, as the hook starts them
+        run: |
+          bad=0; p=()
+          for k in 0 1 2; do python3 rust/compare/whole.py $((${{ matrix.part }} + 3 * k)) 9 & p+=($!); done
+          for x in "${p[@]}"; do wait "$x" || bad=1; done
+          exit $bad
+      - name: Made-up scripts, each guard
+        if: ${{ !cancelled() }}
+        run: |
+          # new scripts on every push; a release is compared on the same ones each time
+          bad=0; base=$((GITHUB_RUN_NUMBER * 2700)); [ "$GITHUB_REF_TYPE" != tag ] || base=0
+          for g in command config credential egress git icloud-walk listen-bind; do
+            bash rust/compare/slices.sh $g-guard random 900 3 "$RUNNER_TEMP/out" $((base + ${{ matrix.part }} * 900)) || bad=1
+          done
+          exit $bad
+      - name: The self-test, and a program that allows everything is caught
+        if: ${{ !cancelled() && matrix.part == 0 }}
+        run: |
+          python3 -I -S setup/selftest.py --root .
+          if SWARM_JUDGE=/usr/bin/true python3 rust/compare/whole.py 0 60 > /dev/null; then echo "the comparison did not go red"; exit 1; fi
+  release:
+    name: add the programs to the release
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: [same]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {path: out}
+      - run: |
+          mkdir files && cp out/*/swarm-judge-* rust/THIRD-PARTY.txt guards/LICENSE-AGPL-3.0.txt files/
+          (cd files && sha256sum swarm-judge-* > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/attest-build-provenance@v2
+        with: {subject-path: 'files/swarm-judge-*'}
+      - name: Upload; a release that is not there yet is made as a draft
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$GITHUB_REF_NAME" --notes ""
+          gh release upload "$GITHUB_REF_NAME" files/* --clobber --repo "$GITHUB_REPOSITORY"
+        env: {GH_TOKEN: '${{ github.token }}'}

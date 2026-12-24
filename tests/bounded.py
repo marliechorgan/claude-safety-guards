@@ -29,8 +29,8 @@ def tree(root, seen):
         grew = bool(more)
     alive = {pid for pid, _, _ in rows}
     left = (known & alive) - {root}
-    seen.clear()
-    seen.update(left)
+    seen.update(left)               # never empty in between: started() asks from another thread whether anything is left, and a
+    seen.intersection_update(left)  # no there has the log writer killed half-way through its rows
     return sum(rss for pid, _, rss in rows if pid in known) // 1024
 
 

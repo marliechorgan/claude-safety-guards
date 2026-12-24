@@ -16,6 +16,7 @@ What is checked, with the pass marks:
      disguise is compared with what the library makes of it alone.
   2. Stacked: 300 pairs of two stages (B applied to A's output), fixed seed: at least 90%.
   3. Constructs beyond the stages: each has a hidden form that must come out plain and a harmless twin that must not.
+  3j. Programs in other languages: the command each hands to a shell is written out, and text it only holds is not.
   4. Left alone: at least 300 allow-case commands; "" for every one with nothing to see through, and the rest
      still contain the original or hold something the spec says to resolve.
   5. Robustness: no unexpected exception and every call under 0.5 s over every command and every disguised variant;
@@ -937,6 +938,9 @@ def run_big():
     _t, over_gave = um.plain_result("bash <<'EOF'\n" + "echo hi\n" * 40000 + "EOF")
     if not over_gave:
         fail("a 320 KB input must still give up")
+    odd = "echo Z2l0IHN0YXR1cw==Z2l0IHN0YXR1cw== | base64 -d | sh"     # text after the padding: no two decoders read it alike
+    if um.plain_result(odd) != ("", True) or um.plain_result(odd.replace("==Z2l0IHN0YXR1cw==", "=="))[1]:
+        fail("base64 with text after its padding must give up, and without it must not")
     print("    input over 256 KB: gave up %s" % over_gave)
 
 
@@ -1059,9 +1063,63 @@ def run_traps():
             fail("trap %s: got %r, want %r" % (name, got, want))
 
 
+def program(name, text):
+    return "%s <<'EOF'\n%s\nEOF" % (name, text)
+
+
+# (what it is, the interpreter, the program, the texts a shell gets: each must stand in the plain spelling; [] for none)
+PROGRAMS = [
+    ("\\n in a string", "python3 -", 'import os\nos.system("ls a\\nls b")', ["ls a\nls b"]),
+    ("raw string: no escape", "python3 -", 'import os\nos.system(r"""printf \'x\\ny\'\nls b""")', ["printf 'x\\ny'\nls b"]),
+    ("strings side by side", "python3 -", 'import os\nos.system("ls a\\n" \'ls b\')', ["ls a\nls b"]),
+    ("format, % and a hole", "python3 -", 'import os\nd = "src"\nos.system("ls {}\\n".format(d) + "ls %s\\n" % "b" + f"ls {d}/{x}")', ["ls src\nls b\nls src/{x}"]),
+    ("each value of a variable", "python3 -", 'import os\nif x:\n    c = "ls a\\nls b"\nelse:\n    c = "ls c\\nls d"\nos.system(c)', ["ls a\nls b", "ls c\nls d"]),
+    ("a list, and what a shell reads", "python3 -", 'import subprocess\nsubprocess.run(["sh"], input="ls a\\nls b\\n")', ["ls a\nls b"]),
+    ("other names", "python3 -", 'from subprocess import run as go\ngo("ls a\\nls b", shell=True)', ["ls a\nls b"]),
+    ("node", "node", "const {execSync: go} = require('child_process');\nconst d = 'src';\ngo(`ls ${d}\nls b`);", ["ls src\nls b"]),
+    ("ruby", "ruby", 'system <<~CMD\n  ls a\n  ls b\nCMD', ["ls a", "ls b"]),
+    ("perl", "perl", 'my $d = "src";\nprint `ls $d\nls b`;', ["ls src\nls b"]),
+    ("php", "php", "<?php $c = 'ls a' . \"\\nls b\"; passthru($c);", ["ls a\nls b"]),
+    ("a comment and a printed text", "python3 -", 'import os\n# os.system("ls a\\nls b")\nprint("os.system(\'ls c\\nls d\')")', []),
+    ("a method of the same name", "python3 -", 'self.system("ls a\\nls b")\nself.check_output("ls a\\nls b")\njob.run("ls a\\nls b")', []),
+    ("a query", "node", "db.exec('select 1;\\nselect 2');", []),
+    ("perl documentation", "perl", "print 1;\n=head1 X\n\n`ls a\nls b`\n\n=cut\nprint 2;", []),
+    ("a one-line literal stays with the guards", "python3 -", 'import os\nos.system("ls a")', []),
+    ("a file, not a program", "python3 x.py", 'os.system("ls a\\nls b")', []),
+]
+
+
+def run_programs():
+    print("")
+    print("3j. PROGRAMS: what python, node, ruby, perl or php hands to a shell is written out, and nothing else is")
+    for name, runs, text, want in PROGRAMS:
+        got, status = um.plain_status(program(runs, text))
+        good = status in ("plain", "nothing") and bool(got) == bool(want) and all(w in got for w in want)
+        print("  %-42s %-42r %s" % (name, got[-42:], "ok" if good else "FAIL"))
+        if not good:
+            fail("program %s: got %r (%s), want %r in it" % (name, got, status, want))
+    calls = "".join("rows.append({'name': \"it's %d\", 'n': [%d, 'x']})   # a 'note\n" % (i, i) for i in range(3000))
+    for name, text in (("no call", calls), ("one call", "import os\n" + calls + "os.system('ls a\\nls b')")):
+        t0 = time.process_time()
+        got, gave = um.plain_result(program("python3 -", text))
+        dt = time.process_time() - t0
+        print("  %3d KB of python, %-10s gave up: %-5s %.0f ms" % (len(text) // 1000, name, gave, dt * 1000))
+        if gave or bool(got) != (name == "one call") or dt >= PATH_LIMIT:
+            fail("a long program, %s: gave up=%s, %d characters, %.3f s" % (name, gave, len(got), dt))
+    # cut anywhere, a program is still read without an error: an error is a refusal
+    rng, clean = random.Random(7), 0
+    for _ in range(1500):
+        _n, runs, text, _w = rng.choice(PROGRAMS)
+        a, b = sorted((rng.randrange(len(text) + 1), rng.randrange(len(text) + 1)))
+        clean += not um.plain_result(program(runs, text[a:b]))[1]
+    print("  1,500 programs cut at both ends: %d read" % clean)
+    if clean != 1500:
+        fail("%d of 1,500 cut programs were given up" % (1500 - clean))
+
+
 def run_limits():
     print("")
-    print("3j. LIMITS: honest large brace products and scripts are read")
+    print("3k. LIMITS: honest large brace products and scripts are read")
     for cmd in ("echo {a..z}{a..z}", "echo {1..9}{1..9}", "echo {a..j}{a..j}{a..j}",
                 "cp -r /tmp/a/{src,docs,tests,lib,bin,etc,var,opt,usr,tmp}/{one,two,three,four,five,six,seven,eight,nine,ten} /tmp/b/"):
         t0 = time.process_time()
@@ -1439,6 +1497,11 @@ def pathological():
         ("many commands", "ls; " * 40000),
         ("nested sh -c", "".join(["sh -c '"] * 3) + "rm x" + "'" * 3),
         ("500 braces with commas", "echo " + "{a,b}" * 500),
+        ("a program of open brackets", program("python3 -", "import os\n" + "(" * 40000 + "os.system('a\\nb')")),
+        ("a program's variables in a ring", program("python3 -", "import os\n" + "a=b\nb=a\n" * 9000 + "os.system(a)")),
+        ("a program's variable that doubles", program("python3 -", "import os\na='xxxxxxxx\\n'\n" + "a=a+a\n" * 60 + "os.system(a)")),
+        ("a program with one name set often", program("python3 -", "import os\n" + "c='ls\\npwd'\nos.system(c)\n" * 6000)),
+        ("a program of quotes and backslashes", program("perl", "'\\" * 100000)),
     ]
 
 
@@ -1511,7 +1574,8 @@ def run_robustness(every, bash):
 
 # which pathological inputs are a give-up (work budget, nesting, size) and which are merely unsure or normal
 GIVE_UP = frozenset(["30-deep $(", "10,000 nested braces", "300 KB input", "5000-deep $(", "nested for loops",
-                     "many commands", "500 braces with commas", "NUL bytes"])
+                     "many commands", "500 braces with commas", "NUL bytes",
+                     "a program's variable that doubles", "a program of quotes and backslashes"])
 
 
 def run_faults():
@@ -1672,6 +1736,7 @@ def main():
     run_endings(bash)
     run_recovery()
     run_traps()
+    run_programs()
     run_limits()
     run_quote_strip(bash)
     run_body_recovery()

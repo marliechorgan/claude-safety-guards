@@ -53,6 +53,8 @@ Install and update end in a self-test and exit non-zero if a guard fails it. The
 
 A plugin's hooks can be switched off by a determined agent. The `--managed` forms close that on macOS: they install a root-owned copy that no session can turn off. They need your password and your own terminal, not a Claude session. See [managed/](../managed/).
 
+**Much faster guards:** `bash setup.sh fast` puts the compiled program in the installed plugin, and `bash setup.sh fast --off` takes it out. [What it does and how it is checked](fast.md).
+
 Three more commands, all read-only:
 
 - `bash setup.sh doctor` prints every place a guard is wired, each hook's timeout and failure setting, and flags a guard that runs twice or a missing file.

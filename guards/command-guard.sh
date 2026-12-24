@@ -2496,7 +2496,7 @@ def compute(data):
         stripped, index_map = [], []
         for idx, ch in enumerate(text):
             if not ch.isspace():
-                stripped.append(ch.lower()); index_map.append(idx)
+                stripped.append(ch.lower()); index_map += [idx] * len(ch.lower())     # one letter can become two
         stripped = "".join(stripped)
         for marker in markers:
             frm = 0

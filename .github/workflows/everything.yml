@@ -18,8 +18,8 @@ defaults:
   run:
     shell: bash      # with pipefail: a check that fails before a | is a failure
 env:
-  LAST: v0.7.0
-  KEPT_RUN: "51057351102"      # the round that released LAST: fuzz/reuse.py takes over its macOS answers
+  LAST: v0.7.1
+  KEPT_RUN: "51203379711"      # the round that released LAST: fuzz/reuse.py takes over its macOS answers
   BARE: v0.6.5                 # the last release that ran planted copies and missed changed settings: the checks for both must be red on it
 jobs:
   gate:
@@ -431,15 +431,15 @@ jobs:
         with: {fetch-depth: 0}
       - name: From nothing and from three older releases, side by side; and once with a fault planted, which must be seen
         run: |
-          for v in v0.6.1 v0.6.5 v0.7.0; do git worktree add -q "$RUNNER_TEMP/$v" $v; done
+          for v in v0.6.1 v0.6.5 v0.7.1; do git worktree add -q "$RUNNER_TEMP/$v" $v; done
           python3 fuzz/installer.py . fresh > fresh.txt 2>&1 & a=$!
           python3 fuzz/installer.py . v0.6.1 "$RUNNER_TEMP/v0.6.1" > v0.6.1.txt 2>&1 & b=$!
           python3 fuzz/installer.py . v0.6.5 "$RUNNER_TEMP/v0.6.5" > v0.6.5.txt 2>&1 & c=$!
-          python3 fuzz/installer.py . v0.7.0 "$RUNNER_TEMP/v0.7.0" > v0.7.0.txt 2>&1 & d=$!
-          python3 fuzz/installer.py . v0.7.0 "$RUNNER_TEMP/v0.7.0" --control > planted.txt 2>&1 & e=$!
+          python3 fuzz/installer.py . v0.7.1 "$RUNNER_TEMP/v0.7.1" > v0.7.1.txt 2>&1 & d=$!
+          python3 fuzz/installer.py . v0.7.1 "$RUNNER_TEMP/v0.7.1" --control > planted.txt 2>&1 & e=$!
           bad=0
           for p in $a $b $c $d $e; do wait $p || bad=1; done
-          for f in fresh v0.6.1 v0.6.5 v0.7.0 planted; do echo "=== $f"; cat $f.txt; done
+          for f in fresh v0.6.1 v0.6.5 v0.7.1 planted; do echo "=== $f"; cat $f.txt; done
           exit $bad
   verdict:
     name: 9 every job finished and is green

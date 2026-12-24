@@ -372,6 +372,69 @@ def test_setup_sh(base):
     check("setup.sh: an unknown option changes nothing", rc == 1 and calls == "", out + calls)
 
 
+def test_fast(base):
+    """setup.sh fast: the compiled program goes in only when it matches its checksum and passes the self-test. Stand-ins here:
+    a script that hands the call to judge.py, one that allows everything."""
+    import hashlib
+    import platform
+    d = os.path.join(base, "fast")
+    root = os.path.join(d, "plugin")
+    copy_plugin(root)
+    for rel in (".claude-plugin", "hooks"):
+        shutil.copytree(os.path.join(ROOT, rel), os.path.join(root, rel), dirs_exist_ok=True)
+    with open(os.path.join(ROOT, ".claude-plugin", "plugin.json")) as fh:
+        version = json.load(fh)["version"]
+    home, rel = os.path.join(d, "home"), os.path.join(d, "releases", "v" + version)
+    write(os.path.join(home, ".claude", "plugins", "installed_plugins.json"), json.dumps(
+        {"version": 2, "plugins": {"safety@swarm-protect": [{"scope": "user", "installPath": root}]}}))
+    arm = platform.machine() in ("arm64", "aarch64")
+    name = "swarm-judge-%s-%s" % ("macos" if sys.platform == "darwin" else "linux", "arm64" if arm else "x86_64")
+    to = os.path.join(root, "guards", "swarm-judge")
+    env = dict(os.environ, HOME=home, CLAUDE_SAFETY_RELEASES="file://" + os.path.join(d, "releases"))
+
+    def fast(program, *args, **kw):
+        if program is not None:
+            write(os.path.join(rel, name), program)
+            write(os.path.join(rel, "SHA256SUMS"), "%s  %s\n" % (kw.get("sum") or hashlib.sha256(program.encode()).hexdigest(), name))
+        return run(["bash", os.path.join(ROOT, "setup.sh"), "fast"] + list(args), env=env, cwd=d)
+
+    def hook(command, **more):
+        with open(os.path.join(root, "hooks", "hooks.json")) as fh:
+            line = next(h["command"] for g in json.load(fh)["hooks"]["PreToolUse"] for h in g["hooks"] if g["matcher"] == "Bash|Monitor")
+        call = json.dumps({"tool_name": "Bash", "cwd": d, "tool_input": {"command": command}})
+        p = bounded.run(["/bin/sh", "-c", line], input=call, text=True, env=dict(env, CLAUDE_PLUGIN_ROOT=root, CLAUDE_SAFETY_LOG_DIR="/dev/null/none", **more))
+        return p.returncode, "MARK" in p.stderr
+    good = '#!/bin/bash\necho MARK >&2\nexec "$SWARM_PYTHON" -I -S "$(dirname "$0")/judge.py" "$@"\n'
+    check("hook line: without the program judge.py answers", (hook("ls"), hook("git reset --hard")) == ((0, False), (2, False)))
+    rc, out = fast(good, sum="0" * 64)
+    check("setup.sh fast: a download that does not match its checksum is not put in", rc == 1 and "checksum" in out and not os.path.exists(to), out)
+    rc, out = fast("#!/bin/bash\nexit 0\n")
+    check("setup.sh fast: a program that allows everything is taken out again", rc == 1 and "taken out" in out and not os.path.exists(to), out)
+    rc, out = fast(good)
+    check("setup.sh fast: a good program goes in", rc == 0 and os.access(to, os.X_OK), out)
+    check("hook line: with the program it is the one that answers", (hook("ls"), hook("git reset --hard")) == ((0, True), (2, True)))
+    # no python3 on PATH: the program has to be told so, or it would answer an unusual call alone
+    write(to, '#!/bin/sh\n[ "$SWARM_PYTHON" = none ] && exit 2\nexit 0\n')
+    nowhere = os.path.join(d, "nowhere")
+    os.makedirs(nowhere)
+    check("hook line: a missing python3 is passed on as missing", (hook("ls", PATH=nowhere)[0], hook("ls")[0]) == (2, 0))
+    write(to, "")
+    check("hook line: an empty program is passed over", os.access(to, os.X_OK) and (hook("ls"), hook("git reset --hard")) == ((0, False), (2, False)))
+    os.remove(to)
+    os.makedirs(to)
+    check("hook line: a folder of that name is passed over", (hook("ls"), hook("git reset --hard")) == ((0, False), (2, False)))
+    rc, out = fast(None)
+    check("setup.sh fast: a folder of that name is named", rc == 1 and "is a folder" in out, out)
+    os.rmdir(to)
+    write(to, "not a program")
+    os.chmod(to, 0o755)
+    check("hook line: a program that cannot run is never an allow", hook("ls")[0] not in (0, 2))
+    rc, out = fast(None, "--off")
+    check("setup.sh fast --off: the program is gone and judge.py answers", rc == 0 and not os.path.exists(to) and hook("ls") == (0, False), out)
+    rc, out = fast(None, "--nope")
+    check("setup.sh fast: an unknown option changes nothing", rc == 1 and not os.path.exists(to), out)
+
+
 def placement(target, fn="place"):
     """Run one function from managed/install.sh's placement block against a made-up target folder."""
     script = ('eval "$(sed -n \'/^# BEGIN placement/,/^# END placement/p\' "$1")"; '
@@ -602,6 +665,7 @@ def main():
         test_selftest(base)
         test_first_run(base)
         test_setup_sh(base)
+        test_fast(base)
         test_managed_placement(base)
         test_hooks_block_on_failure(base)
         test_hooks_tell_the_wrapper_their_timeout(base)

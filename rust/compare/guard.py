@@ -6,7 +6,7 @@ is taken out. SOURCE "cases" runs the two programs themselves, one process each,
 Any other source gives commands, judged in a made-up repository (so that "does this branch exist" has an answer) and, with
 --lease, under a config that refuses --force-with-lease. Nothing in a command is run.
 
-Exit 1 on any difference in verdict or rule. SWARM_BATCH / SWARM_JUDGE name other Rust programs (for a planted fault).
+Exit 1 on any difference in verdict or rule, but for a call both refuse where the scripts gave up and the program names a rule. SWARM_BATCH / SWARM_JUDGE name other Rust programs (for a planted fault).
 """
 import json
 import os
@@ -181,6 +181,9 @@ def lines_not_run(path):
     print("lines of %s with code: %d, not reached yet: %d" % (inputs.GUARD, len(code), len(left)))
 
 
+GAVE_UP = "refused by both, the scripts gave up"
+
+
 def kind(py, rs):
     if py[0] == 2 and rs[0] == 0:
         return "refusal lost"
@@ -188,7 +191,8 @@ def kind(py, rs):
         return "refusal added"
     if py[0] != rs[0]:
         return "broke"
-    return "other rule"
+    # both refuse: the scripts because they gave up (which some versions of Python do sooner), the program by a rule
+    return GAVE_UP if py[1] == "TOO_COMPLEX" else "other rule"
 
 
 def run_cases(show, part=0, parts=1):
@@ -307,7 +311,7 @@ def main(argv):
         lines_not_run(lines_file)
     print("%s %d+%d: %d compared, %d differ %s | python refused %d, by rule %s" % (
         source, start, count, n, sum(kinds.values()), kinds or "", blocked, {r: v for r, v in rules.items() if r}))
-    return 1 if kinds or (not n and start == 0) else 0         # a slice past the end of a source holds nothing
+    return 1 if set(kinds) - {GAVE_UP} or (not n and start == 0) else 0         # a slice past the end of a source holds nothing
 
 
 if __name__ == "__main__":

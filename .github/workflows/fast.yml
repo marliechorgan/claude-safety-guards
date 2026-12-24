@@ -67,9 +67,10 @@ jobs:
       - name: Made-up scripts, each guard
         if: ${{ !cancelled() }}
         run: |
-          bad=0
+          # new scripts on every push; a release is compared on the same ones each time
+          bad=0; base=$((GITHUB_RUN_NUMBER * 2700)); [ "$GITHUB_REF_TYPE" != tag ] || base=0
           for g in command config credential egress git icloud-walk listen-bind; do
-            bash rust/compare/slices.sh $g-guard random 900 3 "$RUNNER_TEMP/out" $((${{ matrix.part }} * 900 + ${{ github.run_number }} * 2700)) || bad=1
+            bash rust/compare/slices.sh $g-guard random 900 3 "$RUNNER_TEMP/out" $((base + ${{ matrix.part }} * 900)) || bad=1
           done
           exit $bad
       - name: The self-test, and a program that allows everything is caught

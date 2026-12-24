@@ -43,6 +43,8 @@ Middle values of 25 runs each, all seven guards, on one busy Mac (Apple chip), 2
 | a small Python script in the command | 236 ms | 17 ms |
 | a refused command | 165 ms | 8 ms |
 
+These are the guards' own times. Claude Code starts every hook through a shell, which adds to both: about 10 ms on the same Mac, so `ls` waited 27 ms in all with the program in a fresh install, on a busy night.
+
 ## How it is checked
 
 - On every push, GitHub builds it on four systems and compares it with `judge.py` on every test case and on made-up scripts for each guard. Any other verdict fails the check.
